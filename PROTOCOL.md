@@ -35,7 +35,7 @@ The protocol exists to connect people who are far from each other through real l
 1. **Letters, not chat.** A letter is a whole message from one person to one person. It cannot be edited after sending. There is no thread of quick replies.
 2. **No signals about the recipient.** The protocol has no read receipts, no delivery receipts, no presence and no typing indicators. A sender learns only that a letter came back undelivered after 7 days.
 3. **The server forgets.** A post office relays sealed envelopes and deletes them as soon as they are picked up. It keeps no archive, no sent mail, no contacts and no IP logs.
-4. **The server cannot read.** Letters are end-to-end encrypted with post-quantum hybrid cryptography. A fully compromised post office cannot read letters and cannot silently impersonate a user.
+4. **The server cannot read.** Letters are end-to-end encrypted with post-quantum hybrid cryptography. A fully compromised post office cannot read letters. It cannot silently impersonate a user either, with one gap until key transparency ([section 16](#16-key-transparency)) is in place: for the first letter to a new contact, the sender's client trusts the identity key that the recipient's post office hands out, unless the fingerprint came from an invitation link, a QR code or a compared safety code. From the second letter on, a changed key raises a warning ([section 7.3](#73-opening)).
 5. **Forward secrecy.** Every letter is sealed to a one-time prekey that the recipient deletes after opening it.
 6. **The user owns their identity.** An identity is a key on the user's devices. An address only says where to deliver. A user can move to another post office and keep their contacts.
 7. **Bounded servers.** A post office has a fixed amount of storage. It never grows with the number of users or undelivered letters.
@@ -366,8 +366,8 @@ Clients talk only to their own post office. A sender's post office makes all req
 
 When an envelope arrives at the recipient's post office:
 
-1. If any recipient device holds an open connection ([section 9.6](#96-receive-envelopes)), the post office streams the envelope to it without writing it to disk.
-2. Otherwise the post office stores it in the cache and wakes the devices with an empty push signal ([section 11](#11-push-gateway)).
+1. The post office writes the envelope to the cache before it answers the sender, so every accepted envelope survives a restart and the answer does not reveal whether a device is connected.
+2. If any recipient device holds an open connection ([section 9.6](#96-receive-envelopes)), the post office passes the envelope to it at once. Otherwise it wakes the devices with an empty push signal ([section 11](#11-push-gateway)).
 3. The envelope is deleted when every active device has acknowledged it, or 7 days after arrival, whichever comes first.
 4. If at least one device acknowledged it, the remaining devices get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)). If no device acknowledged it within 7 days, the post office sends a return ([section 8.4](#84-returns)).
 
