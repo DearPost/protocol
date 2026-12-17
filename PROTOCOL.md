@@ -133,7 +133,7 @@ To find the post office for `domain`, a client or post office:
 1. Looks up the DNS SRV record `_dearpost._tcp.<domain>`. If it exists, the post office is at `https://<target>:<port>`.
 2. Otherwise fetches `https://<domain>/.well-known/dearpost`.
 
-The request carries the domain as a query parameter, `/.well-known/dearpost?domain=<domain>`, because one post office can serve many domains from one host. The answer MUST have `Content-Type: application/cbor`. An HTTP 404, a refused connection, a missing DNS name or a page of another type means there is no post office. A timeout or a 5xx answer means the post office exists but is down.
+The request carries the domain as a query parameter, `/.well-known/dearpost?domain=<domain>`, because one post office can serve many domains from one host. The answer MUST have `Content-Type: application/cbor`. An HTTP 404, a refused connection, a missing DNS name or any other non-5xx answer of another type means there is no post office. A timeout or any 5xx answer, whatever its type, means the post office exists but is down, never that there is none.
 
 The result is a signed **office descriptor**:
 
@@ -410,7 +410,7 @@ All client requests go to the client's own post office over HTTPS. Request and r
 
 A post office decides how to protect registration. The DearPost post office requires:
 
-- Sign in with Apple or Google. The post office stores only a salted hash of the account's stable identifier (`sub`) and allows at most 3 addresses per account.
+- Sign in with Apple or Google. The post office stores only a keyed hash (HMAC, with a secret key that stays on the server) of the account's stable identifier (`sub`) and allows at most 3 addresses per account.
 - Platform attestation that the request comes from the genuine DearPost app on a real device (App Attest on iOS, Play Integrity on Android).
 
 Registration creates the address, the first device certificate, the signed address record and the first batch of prekeys:
