@@ -123,7 +123,9 @@ func Seal(o SealOptions) (Envelope, error) {
 	for _, dev := range active {
 		pk, ok := byDevice[string(dev.DeviceID)]
 		if !ok {
-			return Envelope{}, fmt.Errorf("dearpost: no prekey for device %x", dev.DeviceID)
+			// The office had no prekey for this device. It will get the
+			// letter from another device of the recipient over the LAN.
+			continue
 		}
 		if err := pk.Verify(dev.DeviceKey); err != nil {
 			return Envelope{}, err
@@ -148,6 +150,9 @@ func Seal(o SealOptions) (Envelope, error) {
 			return Envelope{}, err
 		}
 		env.Keys = append(env.Keys, SealedKey{DeviceID: dev.DeviceID, PrekeyID: pk.PrekeyID, Enc: enc, SealedKey: sealed})
+	}
+	if len(env.Keys) == 0 {
+		return Envelope{}, errors.New("dearpost: no prekey for any recipient device")
 	}
 	if size := len(MustMarshal(env)); size > MaxEnvelopeSize {
 		return Envelope{}, fmt.Errorf("dearpost: envelope is %d bytes, over the %d limit", size, MaxEnvelopeSize)
