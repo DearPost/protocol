@@ -369,7 +369,7 @@ When an envelope arrives at the recipient's post office:
 1. If any recipient device holds an open connection ([section 9.6](#96-receive-envelopes)), the post office streams the envelope to it without writing it to disk.
 2. Otherwise the post office stores it in the cache and wakes the devices with an empty push signal ([section 11](#11-push-gateway)).
 3. The envelope is deleted when every active device has acknowledged it, or 7 days after arrival, whichever comes first.
-4. If at least one device acknowledged it, the remaining devices get the letter from that device over the local network. If no device acknowledged it within 7 days, the post office sends a return ([section 8.4](#84-returns)).
+4. If at least one device acknowledged it, the remaining devices get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)). If no device acknowledged it within 7 days, the post office sends a return ([section 8.4](#84-returns)).
 
 ### 8.3. Bounded cache and backpressure
 
@@ -391,6 +391,16 @@ A return carries no content. The sender's post office passes it to the sender's 
 There are no delivery receipts. No return within 7 days means the letter was picked up.
 
 Letters from a sender the recipient has blocked are discarded silently and do not produce a return.
+
+### 8.5. Between the owner's devices
+
+An envelope does not always reach every device of the recipient. The post office deletes it once one device has acknowledged it and the others have not picked it up in time ([section 8.2](#82-direct-pass-and-cache)), and a sender leaves out devices that have no prekey ([section 9.4](#94-claim-prekeys)). The owner's devices therefore pass letters to each other.
+
+- Synchronisation between the owner's devices is not part of the post office protocol. A post office MUST NOT take part in it and never stores letters for it.
+- A client SHOULD synchronise directly over the local network when the devices are near each other.
+- A client SHOULD also synchronise through an end-to-end encrypted copy in the user's own cloud storage (for example iCloud or Google Drive) when the user has more than one device. The key for this copy is kept in the platform's end-to-end encrypted keychain, next to the identity key ([section 6.1](#61-identity-key)). The storage provider sees only sizes and times.
+- A letter that arrives by synchronisation is shown at the device's next delivery hour, like any other letter.
+- The format of the encrypted copy is client-specific. Interoperability between clients of different vendors on one user's devices is out of scope for v0.1.
 
 ## 9. Client API
 
@@ -478,7 +488,7 @@ Lookups count toward the first-contact budget ([section 13.2](#132-first-letters
 prekey-bundle = { "record": address-record, "prekeys": [* prekey] }
 ```
 
-A device that has no prekey at the moment is left out. The sender seals for the devices that are in the bundle; the others get the letter from those devices over the local network.
+A device that has no prekey at the moment is left out. The sender seals for the devices that are in the bundle; the others get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
 
 ### 9.5. Send an envelope
 
