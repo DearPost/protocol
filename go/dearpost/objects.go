@@ -361,3 +361,24 @@ type PrekeyBundle struct {
 	Record  AddressRecord `cbor:"record"`
 	Prekeys []Prekey      `cbor:"prekeys"`
 }
+
+// SignedBytesOf returns the exact bytes a signature of obj covers, for test
+// vectors and other implementations to compare against.
+func SignedBytesOf(objectType string, obj any) ([]byte, error) {
+	switch o := obj.(type) {
+	case DeviceCertificate:
+		return SignedBytes(objectType, o.unsigned())
+	case AddressRecord:
+		return SignedBytes(objectType, o.unsigned())
+	case Prekey:
+		return SignedBytes(objectType, o.unsigned())
+	case OfficeDescriptor:
+		return SignedBytes(objectType, o.unsigned())
+	case SignedLetter:
+		return SignedBytes(objectType, o.unsigned())
+	case RequestToSign:
+		return SignedBytes(objectType, o)
+	default:
+		return nil, errors.New("dearpost: unknown object type")
+	}
+}
