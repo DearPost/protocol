@@ -1,0 +1,121 @@
+package dearpost
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+// HTTP headers used to authenticate requests (sections 9.2 and 10.1).
+const (
+	HeaderDevice    = "DearPost-Device"
+	HeaderOffice    = "DearPost-Office"
+	HeaderSignature = "DearPost-Signature"
+	HeaderNonce     = "DearPost-Nonce"
+	HeaderTime      = "DearPost-Time"
+	ContentType     = "application/cbor"
+	MaxClockSkew    = 5 * time.Minute
+)
+
+// RequestToSign is the object covered by a request signature.
+type RequestToSign struct {
+	Method     string `cbor:"method"`
+	Path       string `cbor:"path"`
+	Time       uint64 `cbor:"time"`
+	Nonce      []byte `cbor:"nonce"`
+	BodySHA256 []byte `cbor:"body_sha256"`
+	Signer     string `cbor:"signer"` // base64url device id, or office domain
+}
+
+var b64 = base64.RawURLEncoding
+
+// B64 encodes bytes as unpadded base64url.
+func B64(b []byte) string { return b64.EncodeToString(b) }
+
+// FromB64 decodes unpadded base64url.
+func FromB64(s string) ([]byte, error) { return b64.DecodeString(s) }
+
+// SignRequest adds authentication headers to an HTTP request.
+// signerHeader is HeaderDevice or HeaderOffice; signer is its value.
+func SignRequest(req *http.Request, body []byte, signerHeader, signer string, key *SigningKey, now time.Time) error {
+	nonce := RandomBytes(16)
+	sum := sha256.Sum256(body)
+	obj := RequestToSign{
+		Method:     req.Method,
+		Path:       req.URL.EscapedPath(),
+		Time:       uint64(now.Unix()),
+		Nonce:      nonce,
+		BodySHA256: sum[:],
+		Signer:     signer,
+	}
+	sig, err := signObject(key, TypeRequest, obj)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(signerHeader, signer)
+	req.Header.Set(HeaderTime, strconv.FormatUint(obj.Time, 10))
+	req.Header.Set(HeaderNonce, B64(nonce))
+	req.Header.Set(HeaderSignature, B64(MustMarshal(sig)))
+	return nil
+}
+
+// ParsedRequestAuth is what a server extracts before it knows the key.
+type ParsedRequestAuth struct {
+	Signer string
+	Nonce  []byte
+	Time   time.Time
+	sig    HybridSignature
+	obj    RequestToSign
+}
+
+// ParseRequestAuth reads authentication headers. The caller looks up the
+// public key for Signer and calls Verify.
+func ParseRequestAuth(req *http.Request, body []byte, signerHeader string, now time.Time) (*ParsedRequestAuth, error) {
+	signer := req.Header.Get(signerHeader)
+	if signer == "" {
+		return nil, errors.New("dearpost: missing " + signerHeader)
+	}
+	ts, err := strconv.ParseUint(req.Header.Get(HeaderTime), 10, 64)
+	if err != nil {
+		return nil, errors.New("dearpost: bad " + HeaderTime)
+	}
+	t := time.Unix(int64(ts), 0)
+	if d := now.Sub(t); d > MaxClockSkew || d < -MaxClockSkew {
+		return nil, errors.New("dearpost: request time outside the allowed window")
+	}
+	nonce, err := FromB64(req.Header.Get(HeaderNonce))
+	if err != nil || len(nonce) != 16 {
+		return nil, errors.New("dearpost: bad nonce")
+	}
+	rawSig, err := FromB64(req.Header.Get(HeaderSignature))
+	if err != nil {
+		return nil, errors.New("dearpost: bad signature encoding")
+	}
+	var sig HybridSignature
+	if err := Unmarshal(rawSig, &sig); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(body)
+	return &ParsedRequestAuth{
+		Signer: signer,
+		Nonce:  nonce,
+		Time:   t,
+		sig:    sig,
+		obj: RequestToSign{
+			Method:     req.Method,
+			Path:       req.URL.EscapedPath(),
+			Time:       ts,
+			Nonce:      nonce,
+			BodySHA256: sum[:],
+			Signer:     signer,
+		},
+	}, nil
+}
+
+// Verify checks the request signature against the signer's public key.
+func (p *ParsedRequestAuth) Verify(key HybridPublicKey) error {
+	return verifyObject(key, TypeRequest, p.obj, p.sig)
+}

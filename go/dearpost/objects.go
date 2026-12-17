@@ -1,0 +1,363 @@
+package dearpost
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Object type names used for domain separation of signatures.
+const (
+	TypeDeviceCertificate = "device-certificate"
+	TypeAddressRecord     = "address-record"
+	TypePrekey            = "prekey"
+	TypeSignedLetter      = "signed-letter"
+	TypeOfficeDescriptor  = "office-descriptor"
+	TypeRequest           = "request"
+)
+
+// Prekey kinds.
+const (
+	PrekeyOneTime    = "one-time"
+	PrekeyLastResort = "last-resort"
+)
+
+// Letter types.
+const (
+	LetterTypeLetter   = "letter"
+	LetterTypeMove     = "move"
+	LetterTypeOldEmail = "old-email"
+)
+
+// Sizes.
+const (
+	DeviceIDSize    = 16
+	EnvelopeIDSize  = 16
+	MaxEnvelopeSize = 32 << 20
+	EnvelopeTTL     = 7 * 24 * time.Hour
+)
+
+// DeviceCertificate binds a device key to an identity (section 6.2).
+type DeviceCertificate struct {
+	V           string          `cbor:"v"`
+	Address     string          `cbor:"address"`
+	DeviceID    []byte          `cbor:"device_id"`
+	DeviceKey   HybridPublicKey `cbor:"device_key"`
+	Created     uint64          `cbor:"created"`
+	ActiveFrom  uint64          `cbor:"active_from"`
+	IdentityKey HybridPublicKey `cbor:"identity_key"`
+	Sig         HybridSignature `cbor:"sig"`
+}
+
+func (c DeviceCertificate) unsigned() any {
+	return struct {
+		V           string          `cbor:"v"`
+		Address     string          `cbor:"address"`
+		DeviceID    []byte          `cbor:"device_id"`
+		DeviceKey   HybridPublicKey `cbor:"device_key"`
+		Created     uint64          `cbor:"created"`
+		ActiveFrom  uint64          `cbor:"active_from"`
+		IdentityKey HybridPublicKey `cbor:"identity_key"`
+	}{c.V, c.Address, c.DeviceID, c.DeviceKey, c.Created, c.ActiveFrom, c.IdentityKey}
+}
+
+// Sign signs the certificate with the identity key.
+func (c *DeviceCertificate) Sign(identity *SigningKey) error {
+	c.IdentityKey = identity.Public()
+	sig, err := signObject(identity, TypeDeviceCertificate, c.unsigned())
+	c.Sig = sig
+	return err
+}
+
+// Verify checks the certificate signature against its identity key.
+func (c DeviceCertificate) Verify() error {
+	if len(c.DeviceID) != DeviceIDSize {
+		return errors.New("dearpost: bad device_id")
+	}
+	return verifyObject(c.IdentityKey, TypeDeviceCertificate, c.unsigned(), c.Sig)
+}
+
+// AddressRecord lists the identity key and devices of an address (section 6.4).
+type AddressRecord struct {
+	Address     string              `cbor:"address"`
+	Version     uint64              `cbor:"version"`
+	IdentityKey HybridPublicKey     `cbor:"identity_key"`
+	Devices     []DeviceCertificate `cbor:"devices"`
+	Revoked     [][]byte            `cbor:"revoked"`
+	Sig         HybridSignature     `cbor:"sig"`
+}
+
+func (r AddressRecord) unsigned() any {
+	return struct {
+		Address     string              `cbor:"address"`
+		Version     uint64              `cbor:"version"`
+		IdentityKey HybridPublicKey     `cbor:"identity_key"`
+		Devices     []DeviceCertificate `cbor:"devices"`
+		Revoked     [][]byte            `cbor:"revoked"`
+	}{r.Address, r.Version, r.IdentityKey, r.Devices, r.Revoked}
+}
+
+// Sign signs the record with the identity key.
+func (r *AddressRecord) Sign(identity *SigningKey) error {
+	r.IdentityKey = identity.Public()
+	sig, err := signObject(identity, TypeAddressRecord, r.unsigned())
+	r.Sig = sig
+	return err
+}
+
+// Verify checks the record signature and every device certificate.
+func (r AddressRecord) Verify() error {
+	addr, err := NormalizeAddress(r.Address)
+	if err != nil || addr != r.Address {
+		return ErrAddressSyntax
+	}
+	if r.Version == 0 {
+		return errors.New("dearpost: address record version must start at 1")
+	}
+	if err := verifyObject(r.IdentityKey, TypeAddressRecord, r.unsigned(), r.Sig); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, d := range r.Devices {
+		if err := d.Verify(); err != nil {
+			return err
+		}
+		if d.Address != r.Address || !d.IdentityKey.Equal(r.IdentityKey) {
+			return errors.New("dearpost: device certificate does not match the record")
+		}
+		if seen[string(d.DeviceID)] {
+			return errors.New("dearpost: duplicate device_id")
+		}
+		seen[string(d.DeviceID)] = true
+	}
+	return nil
+}
+
+// Device returns the certificate for a device id, if present.
+func (r AddressRecord) Device(id []byte) (DeviceCertificate, bool) {
+	for _, d := range r.Devices {
+		if bytes.Equal(d.DeviceID, id) {
+			return d, true
+		}
+	}
+	return DeviceCertificate{}, false
+}
+
+// IsRevoked reports whether a device id is revoked.
+func (r AddressRecord) IsRevoked(id []byte) bool {
+	for _, x := range r.Revoked {
+		if bytes.Equal(x, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// ActiveDevices returns devices that are not revoked and whose active_from
+// has passed at time now.
+func (r AddressRecord) ActiveDevices(now time.Time) []DeviceCertificate {
+	var out []DeviceCertificate
+	for _, d := range r.Devices {
+		if !r.IsRevoked(d.DeviceID) && d.ActiveFrom <= uint64(now.Unix()) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// Prekey is a published KEM public key of a device (section 6.3).
+type Prekey struct {
+	DeviceID []byte          `cbor:"device_id"`
+	PrekeyID uint64          `cbor:"prekey_id"`
+	Kind     string          `cbor:"kind"`
+	Public   []byte          `cbor:"public"`
+	Expires  uint64          `cbor:"expires,omitempty"`
+	Sig      HybridSignature `cbor:"sig"`
+}
+
+func (p Prekey) unsigned() any {
+	return struct {
+		DeviceID []byte `cbor:"device_id"`
+		PrekeyID uint64 `cbor:"prekey_id"`
+		Kind     string `cbor:"kind"`
+		Public   []byte `cbor:"public"`
+		Expires  uint64 `cbor:"expires,omitempty"`
+	}{p.DeviceID, p.PrekeyID, p.Kind, p.Public, p.Expires}
+}
+
+// Sign signs the prekey with the device key.
+func (p *Prekey) Sign(device *SigningKey) error {
+	sig, err := signObject(device, TypePrekey, p.unsigned())
+	p.Sig = sig
+	return err
+}
+
+// Verify checks the prekey signature against the device key.
+func (p Prekey) Verify(deviceKey HybridPublicKey) error {
+	if p.Kind != PrekeyOneTime && p.Kind != PrekeyLastResort {
+		return errors.New("dearpost: unknown prekey kind")
+	}
+	if len(p.Public) != KEMPublicKeySize {
+		return errors.New("dearpost: bad prekey size")
+	}
+	return verifyObject(deviceKey, TypePrekey, p.unsigned(), p.Sig)
+}
+
+// Photo is an image inside a letter.
+type Photo struct {
+	MediaType string `cbor:"media_type"`
+	Data      []byte `cbor:"data"`
+}
+
+// Letter is the plaintext a person writes (section 7.1).
+type Letter struct {
+	V           string  `cbor:"v"`
+	Type        string  `cbor:"type"`
+	From        string  `cbor:"from"`
+	To          string  `cbor:"to"`
+	Written     uint64  `cbor:"written"`
+	Body        string  `cbor:"body"`
+	Photos      []Photo `cbor:"photos"`
+	InviteToken []byte  `cbor:"invite_token,omitempty"`
+	MoveTo      string  `cbor:"move_to,omitempty"`
+	Subject     string  `cbor:"subject,omitempty"`
+}
+
+// SeenHead is a key transparency tree head seen by the sender (section 16.8).
+type SeenHead struct {
+	Domain string          `cbor:"domain"`
+	Epoch  uint64          `cbor:"epoch"`
+	Chain  []byte          `cbor:"chain"`
+	Sig    HybridSignature `cbor:"sig"`
+}
+
+// SignedLetter is the letter with the sender's certificate and signature.
+// It is what gets encrypted inside an envelope.
+type SignedLetter struct {
+	Letter     Letter            `cbor:"letter"`
+	SenderCert DeviceCertificate `cbor:"sender_cert"`
+	EnvelopeID []byte            `cbor:"envelope_id"`
+	SeenHeads  []SeenHead        `cbor:"seen_heads"`
+	Sig        HybridSignature   `cbor:"sig"`
+}
+
+func (s SignedLetter) unsigned() any {
+	return struct {
+		Letter     Letter            `cbor:"letter"`
+		SenderCert DeviceCertificate `cbor:"sender_cert"`
+		EnvelopeID []byte            `cbor:"envelope_id"`
+		SeenHeads  []SeenHead        `cbor:"seen_heads"`
+	}{s.Letter, s.SenderCert, s.EnvelopeID, s.SeenHeads}
+}
+
+// SealedKey is the content key sealed to one recipient device.
+type SealedKey struct {
+	DeviceID  []byte `cbor:"device_id"`
+	PrekeyID  uint64 `cbor:"prekey_id"`
+	Enc       []byte `cbor:"enc"`
+	SealedKey []byte `cbor:"sealed_key"`
+}
+
+// Envelope is a sealed letter with routing data (section 7.2).
+type Envelope struct {
+	V          string      `cbor:"v"`
+	EnvelopeID []byte      `cbor:"envelope_id"`
+	To         string      `cbor:"to"`
+	Keys       []SealedKey `cbor:"keys"`
+	Nonce      []byte      `cbor:"nonce"`
+	Ciphertext []byte      `cbor:"ciphertext"`
+}
+
+// CheckShape validates the envelope structure without decrypting it.
+func (e Envelope) CheckShape() error {
+	if e.V != Version {
+		return fmt.Errorf("dearpost: unsupported envelope version %q", e.V)
+	}
+	if len(e.EnvelopeID) != EnvelopeIDSize || len(e.Nonce) != 12 || len(e.Keys) == 0 {
+		return errors.New("dearpost: malformed envelope")
+	}
+	if _, err := NormalizeAddress(e.To); err != nil {
+		return err
+	}
+	return nil
+}
+
+// OfficeDescriptor describes a post office for one domain (section 5.1).
+type OfficeDescriptor struct {
+	V           string          `cbor:"v"`
+	Domain      string          `cbor:"domain"`
+	API         string          `cbor:"api"`
+	DomainKey   HybridPublicKey `cbor:"domain_key"`
+	PushGateway string          `cbor:"push_gateway,omitempty"`
+	VRFKey      []byte          `cbor:"vrf_key,omitempty"`
+	KT          bool            `cbor:"kt"`
+	ValidUntil  uint64          `cbor:"valid_until"`
+	Sig         HybridSignature `cbor:"sig"`
+}
+
+func (d OfficeDescriptor) unsigned() any {
+	return struct {
+		V           string          `cbor:"v"`
+		Domain      string          `cbor:"domain"`
+		API         string          `cbor:"api"`
+		DomainKey   HybridPublicKey `cbor:"domain_key"`
+		PushGateway string          `cbor:"push_gateway,omitempty"`
+		VRFKey      []byte          `cbor:"vrf_key,omitempty"`
+		KT          bool            `cbor:"kt"`
+		ValidUntil  uint64          `cbor:"valid_until"`
+	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.ValidUntil}
+}
+
+// Sign signs the descriptor with the domain key.
+func (d *OfficeDescriptor) Sign(domainKey *SigningKey) error {
+	d.DomainKey = domainKey.Public()
+	sig, err := signObject(domainKey, TypeOfficeDescriptor, d.unsigned())
+	d.Sig = sig
+	return err
+}
+
+// Verify checks the descriptor signature and validity period.
+func (d OfficeDescriptor) Verify(now time.Time) error {
+	if d.ValidUntil < uint64(now.Unix()) {
+		return errors.New("dearpost: office descriptor expired")
+	}
+	return verifyObject(d.DomainKey, TypeOfficeDescriptor, d.unsigned(), d.Sig)
+}
+
+// ReturnNotice tells a sender that an envelope was not picked up (section 8.4).
+type ReturnNotice struct {
+	EnvelopeID []byte `cbor:"envelope_id"`
+	Reason     string `cbor:"reason"`
+}
+
+// Return reasons.
+const (
+	ReturnExpired  = "expired"
+	ReturnRejected = "rejected"
+)
+
+// Delivery is an envelope passed between post offices (section 10.2).
+type Delivery struct {
+	Envelope Envelope `cbor:"envelope"`
+	From     string   `cbor:"from"`
+}
+
+// FederatedReturn carries a return notice to the sender's post office.
+type FederatedReturn struct {
+	Return ReturnNotice `cbor:"return"`
+	To     string       `cbor:"to"`
+}
+
+// Invitation is the content of an invitation link (section 7.5).
+type Invitation struct {
+	Address             string `cbor:"address"`
+	IdentityFingerprint []byte `cbor:"identity_fingerprint"`
+	Token               []byte `cbor:"token"`
+}
+
+// PrekeyBundle is the answer to a prekey claim: one prekey per active device.
+type PrekeyBundle struct {
+	Record  AddressRecord `cbor:"record"`
+	Prekeys []Prekey      `cbor:"prekeys"`
+}

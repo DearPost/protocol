@@ -1,0 +1,92 @@
+package dearpost
+
+import (
+	"crypto/sha256"
+	"errors"
+	"strings"
+)
+
+// Address errors.
+var (
+	ErrAddressSyntax   = errors.New("dearpost: invalid address")
+	ErrAddressReserved = errors.New("dearpost: address is reserved")
+)
+
+// RequiredReservedNames must be reserved on every domain (RFC 2142, RFC 5321).
+var RequiredReservedNames = []string{"postmaster", "abuse", "hostmaster", "webmaster", "security", "noc"}
+
+// NormalizeAddress lowercases an address and checks its syntax:
+// local part of 3 to 32 characters from [a-z0-9._-], starting and ending
+// with a letter or digit, without two dots in a row; ASCII domain.
+func NormalizeAddress(addr string) (string, error) {
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	at := strings.LastIndexByte(addr, '@')
+	if at < 0 {
+		return "", ErrAddressSyntax
+	}
+	local, domain := addr[:at], addr[at+1:]
+	if err := checkLocal(local); err != nil {
+		return "", err
+	}
+	if err := checkDomain(domain); err != nil {
+		return "", err
+	}
+	return local + "@" + domain, nil
+}
+
+// SplitAddress returns the local part and domain of a normalized address.
+func SplitAddress(addr string) (local, domain string) {
+	at := strings.LastIndexByte(addr, '@')
+	if at < 0 {
+		return addr, ""
+	}
+	return addr[:at], addr[at+1:]
+}
+
+// AddressHash is SHA-256 of the normalized address, used for the
+// permanent no-reuse set and for block lists.
+func AddressHash(normalized string) []byte {
+	h := sha256.Sum256([]byte(normalized))
+	return h[:]
+}
+
+func isAlnum(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+
+func checkLocal(local string) error {
+	if len(local) < 3 || len(local) > 32 {
+		return ErrAddressSyntax
+	}
+	if !isAlnum(local[0]) || !isAlnum(local[len(local)-1]) {
+		return ErrAddressSyntax
+	}
+	for i := 0; i < len(local); i++ {
+		c := local[i]
+		switch {
+		case isAlnum(c), c == '-', c == '_':
+		case c == '.':
+			if local[i-1] == '.' {
+				return ErrAddressSyntax
+			}
+		default:
+			return ErrAddressSyntax
+		}
+	}
+	return nil
+}
+
+func checkDomain(domain string) error {
+	if len(domain) < 3 || len(domain) > 253 || !strings.Contains(domain, ".") {
+		return ErrAddressSyntax
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return ErrAddressSyntax
+		}
+		for i := 0; i < len(label); i++ {
+			if !isAlnum(label[i]) && label[i] != '-' {
+				return ErrAddressSyntax
+			}
+		}
+	}
+	return nil
+}

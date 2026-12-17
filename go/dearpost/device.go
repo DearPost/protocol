@@ -1,0 +1,127 @@
+package dearpost
+
+import (
+	"errors"
+	"sync"
+	"time"
+)
+
+// Device holds the private state of one installation: identity key (shared
+// by all devices of a person), device key, and private prekeys.
+type Device struct {
+	Address  string
+	Identity *SigningKey
+	Key      *SigningKey
+	ID       []byte
+	Cert     DeviceCertificate
+
+	mu         sync.Mutex
+	nextPrekey uint64
+	prekeys    map[uint64][]byte // prekey id -> seed
+	lastResort map[uint64]bool   // ids of last-resort prekeys, never deleted on use
+}
+
+// NewDevice creates a device for an identity. If identity is nil, a new
+// identity is created (the first device of a person).
+func NewDevice(address string, identity *SigningKey, now time.Time) (*Device, error) {
+	addr, err := NormalizeAddress(address)
+	if err != nil {
+		return nil, err
+	}
+	if identity == nil {
+		if identity, err = NewSigningKey(); err != nil {
+			return nil, err
+		}
+	}
+	key, err := NewSigningKey()
+	if err != nil {
+		return nil, err
+	}
+	d := &Device{Address: addr, Identity: identity, Key: key, ID: RandomBytes(DeviceIDSize), prekeys: map[uint64][]byte{}, lastResort: map[uint64]bool{}, nextPrekey: 1}
+	d.Cert = DeviceCertificate{
+		V:          Version,
+		Address:    addr,
+		DeviceID:   d.ID,
+		DeviceKey:  key.Public(),
+		Created:    uint64(now.Unix()),
+		ActiveFrom: uint64(now.Unix()),
+	}
+	if err := d.Cert.Sign(identity); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// NewRecord builds and signs an address record with the given devices.
+func NewRecord(identity *SigningKey, address string, version uint64, devices []DeviceCertificate, revoked [][]byte) (AddressRecord, error) {
+	r := AddressRecord{Address: address, Version: version, Devices: devices, Revoked: revoked}
+	err := r.Sign(identity)
+	return r, err
+}
+
+// MakePrekeys creates n one-time prekeys and, if lastResort is true, a new
+// last-resort prekey valid for 7 days. Private seeds stay in the device.
+func (d *Device) MakePrekeys(n int, lastResort bool, now time.Time) ([]Prekey, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []Prekey
+	mk := func(kind string, expires uint64) error {
+		pair, err := NewPrekeyPair()
+		if err != nil {
+			return err
+		}
+		id := d.nextPrekey
+		d.nextPrekey++
+		p := Prekey{DeviceID: d.ID, PrekeyID: id, Kind: kind, Public: pair.Public, Expires: expires}
+		if err := p.Sign(d.Key); err != nil {
+			return err
+		}
+		d.prekeys[id] = pair.Seed
+		out = append(out, p)
+		if kind == PrekeyLastResort {
+			// Previous last-resort seeds stay so that envelopes still in
+			// flight can be opened. ExpireLastResort removes old ones.
+			d.lastResort[id] = true
+		}
+		return nil
+	}
+	for i := 0; i < n; i++ {
+		if err := mk(PrekeyOneTime, 0); err != nil {
+			return nil, err
+		}
+	}
+	if lastResort {
+		if err := mk(PrekeyLastResort, uint64(now.Add(7*24*time.Hour).Unix())); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Open decrypts an envelope and deletes the one-time prekey it used, so the
+// envelope can never be opened again (forward secrecy).
+func (d *Device) Open(env Envelope) (SignedLetter, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	opened, err := Open(env, d.Address, d.ID, func(id uint64) ([]byte, bool) {
+		s, ok := d.prekeys[id]
+		return s, ok
+	})
+	if err != nil {
+		return SignedLetter{}, err
+	}
+	if !d.lastResort[opened.PrekeyID] {
+		delete(d.prekeys, opened.PrekeyID)
+	}
+	return opened.Signed, nil
+}
+
+// PrekeyCount returns how many private prekeys the device still holds.
+func (d *Device) PrekeyCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.prekeys)
+}
+
+// ErrNoDevice is returned when a device is missing from a record.
+var ErrNoDevice = errors.New("dearpost: device not in record")
