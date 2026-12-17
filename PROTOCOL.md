@@ -74,7 +74,16 @@ Only standard, published algorithms are used. Implementations MUST NOT substitut
 | Hashing | SHA-256 |
 | Transport | TLS 1.3. Implementations SHOULD offer the X25519MLKEM768 hybrid key exchange. |
 
-A hybrid public signing key is the pair `(ed25519_pub, mldsa65_pub)`. A hybrid signature is the pair `(ed25519_sig, mldsa65_sig)`.
+A hybrid public signing key is the pair `(ed25519_pub, mldsa65_pub)`. A hybrid signature is the pair `(ed25519_sig, mldsa65_sig)`. Both are encoded as CBOR maps:
+
+```
+hybrid-public-key = { "ed25519": bstr .size 32, "mldsa65": bstr .size 1952 }
+hybrid-signature  = { "ed25519": bstr .size 64, "mldsa65": bstr .size 3309 }
+```
+
+ML-DSA-65 is used in its pure form with an empty context string. A hybrid private signing key is stored as a 64-byte seed: 32 bytes for Ed25519 followed by the 32-byte ML-DSA-65 seed (FIPS 204 `KeyGen_internal`).
+
+X-Wing private keys are stored as their 32-byte seed. The HPKE KEM identifier for X-Wing is `0x647a`, as assigned in the X-Wing draft and used by CryptoKit and CIRCL.
 
 ### 3.2. Encoding
 
@@ -123,6 +132,8 @@ To find the post office for `domain`, a client or post office:
 
 1. Looks up the DNS SRV record `_dearpost._tcp.<domain>`. If it exists, the post office is at `https://<target>:<port>`.
 2. Otherwise fetches `https://<domain>/.well-known/dearpost`.
+
+The request carries the domain as a query parameter, `/.well-known/dearpost?domain=<domain>`, because one post office can serve many domains from one host. The answer MUST have `Content-Type: application/cbor`. An HTTP 404, a refused connection, a missing DNS name or a page of another type means there is no post office. A timeout or a 5xx answer means the post office exists but is down.
 
 The result is a signed **office descriptor**:
 
@@ -392,7 +403,24 @@ A post office decides how to protect registration. The DearPost post office requ
 - Sign in with Apple or Google. The post office stores only a salted hash of the account's stable identifier (`sub`) and allows at most 3 addresses per account.
 - Platform attestation that the request comes from the genuine DearPost app on a real device (App Attest on iOS, Play Integrity on Android).
 
-Registration creates the address, the first device certificate, the signed address record and the first batch of prekeys.
+Registration creates the address, the first device certificate, the signed address record and the first batch of prekeys:
+
+`POST /v0/register` (not signed by a device, since the device is not known yet)
+
+```
+register-request = {
+  "record": address-record,          ; version 1, exactly one device, active now
+  "prekeys": [* prekey],             ; of that device, with one last-resort prekey
+  "attestation": {
+    "kind": "app-attest" / "play-integrity" / "none",
+    "token": bstr,                   ; platform attestation
+    "sign_in": "apple" / "google",
+    "id_token": bstr                 ; from Sign in with Apple or Google
+  }
+}
+```
+
+The answer is `201` with a `lookup-response`, `409` with `name-taken` or `name-reserved`, or `403` when the post office does not accept registrations. Post offices with open registration (for tests and private use) accept `"kind": "none"`.
 
 ### 9.2. Authentication
 
@@ -400,20 +428,57 @@ Every request is signed by the device key:
 
 ```
 DearPost-Device: <base64url(device_id)>
-DearPost-Signature: <base64url(hybrid-signature)>
+DearPost-Time: <Unix time, decimal>
+DearPost-Nonce: <base64url(16 random bytes)>
+DearPost-Signature: <base64url(cbor(hybrid-signature))>
 ```
 
-The signature covers the method, path, a `Date` header within 5 minutes of the server time, a random nonce and the SHA-256 of the body. The post office rejects replayed nonces within the time window.
+base64url is unpadded. The signature is made as in [section 3.2](#32-encoding) with object type `request` over:
+
+```
+request = {
+  "method": tstr,                    ; e.g. "POST"
+  "path": tstr,                      ; escaped path without the query
+  "time": uint,                      ; as in DearPost-Time
+  "nonce": bstr .size 16,
+  "body_sha256": bstr .size 32,      ; SHA-256 of the body, of the empty string if none
+  "signer": tstr                     ; the DearPost-Device (or DearPost-Office) header value
+}
+```
+
+The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes.
+
+Errors are answered with a CBOR body:
+
+```
+error-response = { "error": tstr, "message": tstr }
+```
+
+| `error` | Meaning |
+|---|---|
+| `no-such-address` | The post office exists and has no such address: ordinary email. |
+| `no-post-office` | The domain has no post office: ordinary email. |
+| `office-down` | The post office exists but does not answer. Never fall back to ordinary email. |
+| `cache-full` | 503 with `Retry-After`. |
+| `rate-limited` | 429 with `Retry-After`. |
+| `no-prekeys` | No recipient device has a prekey right now. 503 with `Retry-After`. |
+| `unauthorized`, `forbidden`, `conflict`, `bad-request`, `name-taken`, `name-reserved` | As named. |
 
 ### 9.3. Look up an address
 
-`GET /v0/address/{address}` returns the `address-record` and a `kt-proof` ([section 16.5](#165-proofs-for-senders)), or 404 if the address does not exist at that post office. A post office whose descriptor has `"kt": false` omits the proof. Once a client has seen `"kt": true` for a post office, it MUST NOT accept records from that post office without a valid proof. For addresses on other domains, the post office performs discovery and the lookup itself.
+`GET /v0/address/{address}` returns `lookup-response = { "record": address-record, "kt_proof": bstr }` with the `kt-proof` ([section 16.5](#165-proofs-for-senders)), or 404 if the address does not exist at that post office. A post office whose descriptor has `"kt": false` omits the proof. Once a client has seen `"kt": true` for a post office, it MUST NOT accept records from that post office without a valid proof. For addresses on other domains, the post office performs discovery and the lookup itself.
 
 Lookups count toward the first-contact budget ([section 13.2](#132-first-letters)).
 
 ### 9.4. Claim prekeys
 
 `POST /v0/address/{address}/prekeys` returns one prekey for each active device of the address. One-time prekeys are deleted on hand-out.
+
+```
+prekey-bundle = { "record": address-record, "prekeys": [* prekey] }
+```
+
+A device that has no prekey at the moment is left out. The sender seals for the devices that are in the bundle; the others get the letter from those devices over the local network.
 
 ### 9.5. Send an envelope
 
@@ -430,16 +495,37 @@ Lookups count toward the first-contact budget ([section 13.2](#132-first-letters
 
 A device opens a WebSocket at `GET /v0/stream`. The post office sends cached envelopes and then streams new ones as they arrive. The device acknowledges each envelope by id after storing it, and the post office deletes it once all active devices have acknowledged it.
 
+Each WebSocket message is one binary CBOR frame:
+
+```
+stream-message = {
+  "t": "item" / "prekeys-low" / "ack",
+  "item": inbox-item,                ; "item", office to device
+  "count": uint,                     ; "prekeys-low": one-time prekeys left
+  "ack": ack                         ; "ack", device to office
+}
+inbox-item = {
+  "kind": "envelope" / "return",
+  "envelope": envelope,              ; kind "envelope"
+  "return": return-notice            ; kind "return"
+}
+ack = { "kind": "envelope" / "return", "id": bstr .size 16 }
+```
+
+A device that cannot hold a connection open (for example, an app woken briefly by a push signal) uses `GET /v0/inbox`, which returns `{ "items": [* inbox-item] }`, and `POST /v0/inbox/ack` with `{ "acks": [* ack] }`.
+
 ### 9.7. Device management
 
 - `PUT /v0/address-record` uploads a new signed address record (add or revoke a device). With key transparency enabled, the response is a `pending-binding` ([section 16.4](#164-pending-bindings)).
 - `GET /v0/kt/history` returns all versions of the device owner's address record from the last 30 days, with proofs ([section 16.6](#166-monitoring-by-the-owner)).
-- `POST /v0/prekeys` uploads one-time prekeys or a new last-resort prekey.
+- `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers `{ "one_time_left": uint }`.
+- A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)).
+- `POST /v0/push` registers `{ "handle": bstr }`, the device's opaque push gateway handle ([section 11](#11-push-gateway)).
 - `POST /v0/rebind` and `POST /v0/rebind/cancel` implement [section 6.7](#67-losing-everything-and-rebinding-an-address).
 
 ### 9.8. Block and report
 
-- `POST /v0/blocks` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes.
+- `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes. `POST /v0/blocks/remove` takes it off.
 - `POST /v0/reports` reports a sender as abusive. The report contains the sender address and envelope id, never the letter. The post office forwards it to the sender's post office ([section 13.3](#133-reports)).
 
 ## 10. Federation API
@@ -453,7 +539,7 @@ DearPost-Office: <sender domain>
 DearPost-Signature: <base64url(hybrid-signature)>
 ```
 
-The signature covers the same fields as in [section 9.2](#92-authentication). The receiving post office verifies it against the sender domain's office descriptor.
+The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time` and `DearPost-Nonce` headers. The receiving post office verifies it against the office descriptor of the named domain. For a delivery, the domain MUST be the domain of the `from` address.
 
 ### 10.2. Deliver an envelope
 
@@ -474,7 +560,7 @@ The receiving post office uses `from` for budgets, blocks and reports. The recip
 
 ### 10.4. Returns and reports
 
-`POST /v0/federation/returns` carries `return-notice` objects. `POST /v0/federation/reports` carries abuse reports.
+`POST /v0/federation/returns` carries `{ "return": return-notice, "to": tstr }`, where `to` is the sender address. `POST /v0/federation/reports` carries abuse reports.
 
 ## 11. Push gateway
 
@@ -732,8 +818,8 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 
 ## 18. Open items
 
-- Exact CBOR field keys and CDDL schemas for all objects.
-- HPKE KEM identifier for X-Wing once the draft is final.
+- Complete CDDL schemas and published test vectors. Field names are the CBOR text keys shown in this document.
+- Confirm the HPKE KEM identifier for X-Wing (`0x647a`) when the draft is final.
 - Format of the recovery code.
 - Exact first-contact budget defaults for the reference post office.
 - Federation endpoints for witnesses and auditors.
