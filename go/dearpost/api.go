@@ -62,9 +62,11 @@ type PrekeysUpload struct {
 	Prekeys []Prekey `cbor:"prekeys"`
 }
 
-// PrekeysStatus answers POST /v0/prekeys.
+// PrekeysStatus answers POST /v0/prekeys and POST /v0/prekeys/replace
+// (section 6.3). Both values are read in the same transaction as the change.
 type PrekeysStatus struct {
-	OneTimeLeft int `cbor:"one_time_left"`
+	OneTimeLeft  int    `cbor:"one_time_left"`
+	NextPrekeyID uint64 `cbor:"next_prekey_id"` // one more than the highest prekey id accepted from the device
 }
 
 // Item kinds delivered to devices.

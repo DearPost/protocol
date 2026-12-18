@@ -19,6 +19,7 @@ type Device struct {
 	nextPrekey uint64
 	prekeys    map[uint64][]byte // prekey id -> seed
 	lastResort map[uint64]bool   // ids of last-resort prekeys, never deleted on use
+	stock      stock             // what the device knows about its prekeys at the post office (stock.go)
 }
 
 // NewDevice creates a device for an identity. If identity is nil, a new
@@ -60,10 +61,18 @@ func NewRecord(identity *SigningKey, address string, version uint64, devices []D
 }
 
 // MakePrekeys creates n one-time prekeys and, if lastResort is true, a new
-// last-resort prekey valid for 7 days. Private seeds stay in the device.
+// last-resort prekey valid for LastResortLifetime. Private seeds stay in the
+// device. It makes nothing if the ids would pass MaxPrekeyID.
 func (d *Device) MakePrekeys(n int, lastResort bool, now time.Time) ([]Prekey, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	count := uint64(max(n, 0))
+	if lastResort {
+		count++
+	}
+	if count > 0 && d.nextPrekey+count-1 > MaxPrekeyID {
+		return nil, ErrPrekeyIDsUsedUp
+	}
 	var out []Prekey
 	mk := func(kind string, expires uint64) error {
 		pair, err := NewPrekeyPair()
@@ -77,10 +86,11 @@ func (d *Device) MakePrekeys(n int, lastResort bool, now time.Time) ([]Prekey, e
 			return err
 		}
 		d.prekeys[id] = pair.Seed
+		d.stock.made(p)
 		out = append(out, p)
 		if kind == PrekeyLastResort {
 			// Previous last-resort seeds stay so that envelopes still in
-			// flight can be opened. ExpireLastResort removes old ones.
+			// flight can be opened. PrunePrekeys removes old ones.
 			d.lastResort[id] = true
 		}
 		return nil
@@ -91,7 +101,7 @@ func (d *Device) MakePrekeys(n int, lastResort bool, now time.Time) ([]Prekey, e
 		}
 	}
 	if lastResort {
-		if err := mk(PrekeyLastResort, uint64(now.Add(7*24*time.Hour).Unix())); err != nil {
+		if err := mk(PrekeyLastResort, uint64(now.Add(LastResortLifetime).Unix())); err != nil {
 			return nil, err
 		}
 	}
@@ -112,6 +122,7 @@ func (d *Device) Open(env Envelope) (SignedLetter, error) {
 	}
 	if !d.lastResort[opened.PrekeyID] {
 		delete(d.prekeys, opened.PrekeyID)
+		d.stock.opened(opened.PrekeyID)
 	}
 	return opened.Signed, nil
 }

@@ -277,7 +277,7 @@ Each device publishes prekeys to its post office:
 ```
 prekey = {
   "device_id": bstr .size 16,
-  "prekey_id": uint,
+  "prekey_id": uint,                 ; strictly increasing per device, see below
   "kind": "one-time" / "last-resort",
   "public": bstr,                    ; X-Wing public key
   "expires": uint,                   ; last-resort only
@@ -290,6 +290,41 @@ prekey = {
 - A post office MUST hand out each one-time prekey at most once and delete it immediately.
 - When a device has no one-time prekeys left, the post office hands out the last-resort prekey.
 - After opening an envelope, the device MUST delete the private part of the one-time prekey it used. After that, nothing can open that envelope again.
+
+A post office never tells a device which of its prekeys were claimed, only how many one-time prekeys it still holds. The rules below let the device tell which, so that it can delete the private parts of claimed prekeys that no letter it received used, and they bound how long any private part lives.
+
+**Numbering.** A device numbers its prekeys, one-time and last-resort alike, with strictly increasing `prekey_id`s across all its requests (registration, uploads and stock replaces) and never uses an id twice, also after a restore from a backup. Ids are below 2^53. For each device the post office keeps `next_prekey_id`: one more than the highest `prekey_id` it ever accepted from that device, 0 before the first. It never lowers it, even when those prekeys are gone. A request that carries a prekey below `next_prekey_id` is refused whole with `409 conflict`, and one that carries two prekeys with the same id or an id of 2^53 or more with `400 bad-request`; neither stores anything.
+
+**Hand-out order.** A post office MUST hand out a device's one-time prekeys in ascending `prekey_id` order: every one-time prekey it hands out ([sections 9.4](#94-claim-prekeys) and [10.3](#103-look-up-and-claim-prekeys)) is the lowest it holds for that device. It removes a device's one-time prekeys only by handing them out, by a stock replace, which removes all of them ([section 9.9](#99-replace-the-prekey-stock)), and when the device leaves the address record. It never drops single ones otherwise: an upload that would take the device's stock over the post office's limit (at least 200 one-time prekeys) is refused whole, with `400 bad-request` if the request alone carries more one-time prekeys than the limit, otherwise with `409 conflict`. With the numbering, the one-time prekeys a post office holds are always the highest of those it accepted since the last stock replace. A post office whose database is restored from a backup MUST delete all one-time prekeys before it serves again, or it would hand out a second time those it handed out after the backup was made; its devices then see an unexpected status and replace their stocks.
+
+**Status.** Uploads and stock replaces are answered with:
+
+```
+prekeys-status = {
+  "one_time_left": uint,             ; one-time prekeys of the device that the post office holds
+  "next_prekey_id": uint             ; see Numbering
+}
+```
+
+Both values are read in the same transaction as the change. An upload with no prekeys changes nothing and answers the current status.
+
+**What a device may infer.** A device sends its prekey requests one at a time. It keeps the set A of one-time prekey ids that its post office accepted (answered 2xx) since its last stock replace or its registration, and the highest prekey id the post office accepted. When a `prekeys-status` answers one of its own requests and its `next_prekey_id` is one more than that highest id, then at the moment of the answer:
+
+- the post office held exactly the `one_time_left` highest ids of A;
+- every lower id of A had been claimed by a sender, and stays claimed.
+
+Nothing else supports an inference: not the `count` of a `prekeys-low` message ([section 9.6](#96-receive-envelopes)), which may have been counted before an upload and only asks the device to refill; not which envelopes arrive; not a status received while another prekey request of the device has no answer. A device has **lost track** of its stock when an upload got no answer (its prekeys may or may not be stored) or was refused with `409 conflict`, when `next_prekey_id` is not the value it expects, or when `one_time_left` is larger than A. It then replaces its stock ([section 9.9](#99-replace-the-prekey-stock)) and infers nothing until the replace is answered.
+
+**Deleting private parts.** A device deletes the private part of a one-time prekey at once when it has opened an envelope sealed to it ([section 7.3](#73-opening)); it opens an envelope when it receives it, not at the delivery hour. Otherwise it deletes the private part of a prekey 16 days after it learned that the post office no longer hands that prekey out: not earlier, since a letter sealed to it may still come, and not later. It deletes by its clock only after a signed request to its post office succeeded since it started, which shows that its clock is within 5 minutes of the post office's ([section 9.2](#92-authentication)): a clock far ahead would delete private parts that letters still need. A post office no longer hands out:
+
+- a one-time prekey that was claimed, as inferred above;
+- a one-time prekey accepted before a stock replace, once the replace is answered: the device cannot tell which of them were claimed just before the replace, so it treats them all alike;
+- a prekey of a request that was refused with a 4xx answer and that the device does not send again: it was never stored;
+- a last-resort prekey after its `expires`, or once the post office accepted a newer last-resort prekey of the device that expires no earlier.
+
+16 days is the longest a letter sealed to a claimed prekey can take to reach the device. A sender MUST NOT send an envelope more than 7 days after it claimed the prekeys it is sealed to: a letter not accepted by then goes to Returned ([section 8.4](#84-returns)). A post office holds an envelope for at most 7 days ([section 8.2](#82-storing-an-envelope)), and 2 days cover clocks and sweeps. Deleting earlier could make a letter unopenable. Keeping longer weakens forward secrecy for letters the device never received, such as those only the owner's other devices picked up.
+
+**Hard bound.** A device replaces its whole one-time stock at least every 7 days, together with its last-resort prekey ([section 9.9](#99-replace-the-prekey-stock)). A device that checks its stock daily starts the rotation once the stock is 6 days old, so one missed check still rotates in time, and makes each last-resort prekey valid for 8 days, so the rotation that brings the next one comes before it expires and the post office always has a valid one. Every one-time prekey then leaves the post office at most 7 days after it was uploaded, and its private part is deleted at most 23 days after it was uploaded, whatever the post office reports and in whatever order it hands prekeys out. A last-resort prekey's private part is deleted at most 23 days after it was made, or 24 if no rotation replaced it before it expired. A device that could not reach its post office for longer replaces its stock as soon as it can, and the bound runs from that replace. A post office that breaks the hand-out order or reports wrong counts can make letters unopenable, as it could by dropping them, but it cannot make a device keep the private part of a claimed prekey any longer.
 
 ### 6.4. Address record
 
@@ -735,7 +770,7 @@ Lookups count toward the first-contact budget ([section 13.2](#132-first-letters
 
 ### 9.4. Claim prekeys
 
-`POST /v0/address/{address}/prekeys` returns one prekey for each active device of the address. One-time prekeys are deleted on hand-out.
+`POST /v0/address/{address}/prekeys` returns one prekey for each active device of the address. One-time prekeys are deleted on hand-out, lowest `prekey_id` first ([section 6.3](#63-prekeys)).
 
 ```
 prekey-bundle = { "record": address-record, "prekeys": [* prekey] }
@@ -836,7 +871,8 @@ An acknowledgement counts only from a device the item waits for. Acknowledging a
 
 - `PUT /v0/address-record` uploads a new signed address record (add or revoke a device). With key transparency enabled, the response is a `pending-binding` ([section 16.4](#164-pending-bindings)).
 - `GET /v0/kt/history` returns all versions of the device owner's address record from the last 30 days, with proofs ([section 16.6](#166-monitoring-by-the-owner)).
-- `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers `{ "one_time_left": uint }`.
+- `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole with `409 conflict`.
+- `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.9](#99-replace-the-prekey-stock)).
 - A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)).
 - `GET /v0/push/gateways` returns `{ "gateways": [* push-gateway-descriptor] }`, the push gateways this post office signals through ([section 11.3](#113-gateway-descriptor)). It answers 503 `push-unavailable` when it uses gateways but holds no valid descriptor of any of them, and an empty list when it uses none.
 - `POST /v0/push` registers the device for push signals with `{ "gateway": tstr, "sealed": sealed-push-token }` ([section 11.4](#114-sealed-token-and-handle)). `gateway` is the `url` of one of the gateways above. The post office forwards the sealed token to that gateway, keeps the handle it returns for the device in place of any earlier one, and answers `{ "expires": uint }`. A 400 or 403 from the gateway is passed on to the device; any other failure is 503 `push-unavailable`. A device registering many times an hour gets 429.
@@ -849,6 +885,43 @@ An acknowledgement counts only from a device the item waits for. Acknowledging a
 
 - `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes. `POST /v0/blocks/remove` takes it off.
 - `POST /v0/reports` reports a sender as abusive. The report contains the sender address and envelope id, never the letter. The post office forwards it to the sender's post office ([section 13.3](#133-reports)).
+
+### 9.9. Replace the prekey stock
+
+`POST /v0/prekeys/replace` swaps the whole one-time stock of a device in one transaction: the post office deletes every one-time prekey it holds for the device and stores the new ones, or it changes nothing.
+
+```
+prekey-replace = {
+  "address": tstr,                   ; the device's own address
+  "prekeys": [+ prekey]              ; the new one-time stock, plus at most one last-resort prekey
+}
+```
+
+- The request is authenticated like every device request ([section 9.2](#92-authentication)): its signature covers a fresh time and nonce, the path, the signing device and the SHA-256 of the body. The body names the device's address, so a replace made for one post office is refused by any other.
+- Every prekey belongs to the signing device and is signed by its device key. There are 1 to 200 one-time prekeys, never more than the post office's stock limit, and at most one last-resort prekey, which is taken as in an upload. All ids are distinct and not below the device's `next_prekey_id` ([section 6.3](#63-prekeys)). The body is at most 1 MiB.
+- The answer is `200` with a `prekeys-status` ([section 6.3](#63-prekeys)). The post office then holds the request's one-time prekeys, less any claimed since, and `next_prekey_id` is one more than the request's highest id.
+- A device sends a replace after a restore from a backup, whose private parts may not match the prekeys at its post office; when it has lost track of its stock ([section 6.3](#63-prekeys)); and at least every 7 days as rotation, with its new last-resort prekey in the same request.
+
+**Rotation.** Rotation gives every private part a hard upper life ([section 6.3](#63-prekeys)) at a cost in traffic, not in storage. The old stock leaves in the same transaction in which the new one arrives, so a device never has more than the stock limit and two last-resort prekeys at its post office, however often it rotates: about 470 KB at the usual 100 one-time prekeys of about 4.7 KB each, at most about 1 MB. A post office's storage for prekeys grows with the number of devices only ([section 1](#1-design-principles), bounded servers). A weekly rotation sends about 470 KB a week from each device and costs its post office about 100 signature checks.
+
+**Retries.** A device writes the private parts and the exact bytes of a replace to its storage before it sends it, and keeps them until it gets an answer. After a lost answer, a 5xx or a 429 it sends the same bytes again, with new headers, and no other prekey request in between. A post office keeps for each device the SHA-256 of the body of the last replace it applied. A request with that body is answered `200` with the current status and changes nothing. The post office checks this before its limits and before the signatures of the prekeys, so a retry is cheap and a replace takes effect at most once. An older replace sent again is refused by its ids.
+
+**Limits.** A post office limits replaces per device (the reference post office: 12 at once, then one an hour) and answers `429 rate-limited` with `Retry-After` above the limit. Retries of the last applied replace do not count.
+
+**Answers.**
+
+| Status | `error` | Meaning | The device |
+|---|---|---|---|
+| 200 | | Applied, now or before. | Treats every one-time prekey accepted before the replace as no longer handed out ([section 6.3](#63-prekeys)), holds the new ones as its stock and checks the status. |
+| 400, 413 | `bad-request` | Malformed or over 1 MiB: another address, a prekey of another device or with a bad signature, too few or too many prekeys, a repeated id or one of 2^53 or more, an expired last-resort prekey. Nothing changed. | Does not send these bytes again. Builds a new replace with new prekeys. Repeated 400s are a bug to report. |
+| 401 | `unauthorized` | Bad signature, time or nonce, or the device is not active in the address record. Nothing changed. | Checks its clock and sends the same bytes again with new headers. A revoked device stops. |
+| 409 | `conflict` | An id is below `next_prekey_id`: the post office accepted higher ids than the device knows of, for example from before a restore from a backup. Nothing changed. | Asks for the status (an upload with no prekeys), numbers its prekeys from `next_prekey_id` on and sends a new replace. |
+| 429 | `rate-limited` | Too many replaces. | Sends the same bytes again after `Retry-After`. |
+| 5xx, none | | Unknown whether it was applied. | Keeps everything and sends the same bytes again, with growing delays. |
+
+The prekeys of a refused request were never stored; the device deletes their private parts as section 6.3 says. The last-resort rules of section 6.3 hold as they are: a replace without a last-resort prekey leaves the current one in place.
+
+**What the post office learns.** Nothing new. As with uploads, it sees that the device is active and how many prekeys it holds; a replace outside the weekly rotation may hint that a device was restored or lost an answer, without saying which. It keeps no more than before: the prekeys themselves, and per device `next_prekey_id` and the hash of the last replace ([section 14](#14-what-a-post-office-sees-and-stores)).
 
 ## 10. Federation API
 
@@ -1166,7 +1239,8 @@ Prekeys are handed out only to authenticated devices and post offices. A request
 | Return notices (envelope id, reason, sender address) | Yes | Until the sender's devices take them, or for 7 days while they are sent to the sender's post office |
 | Aggregate counters for operations (envelopes accepted and refused, cache use) | Yes | As the operator keeps metrics; never per address or per IP |
 | Public keys and address records | Yes | Yes |
-| One-time prekeys | Yes | Until handed out |
+| One-time prekeys | Yes | Until handed out or replaced |
+| Per device: `next_prekey_id` and the SHA-256 of its last stock replace | Yes | While the device is in the address record |
 | Keyed hash of the registration account and the number of addresses issued to it | Yes | Yes |
 | Which address was registered with which account hash | Yes | Yes, for rebinding ([section 6.7](#67-losing-everything-and-rebinding-an-address)) |
 | App Attest public keys and counters | Yes | Until unused for 2 years |

@@ -548,7 +548,8 @@ func (c *Client) UploadPrekeys(ctx context.Context, n int, lastResort bool) (int
 		return 0, err
 	}
 	var out dearpost.PrekeysStatus
-	err = c.do(ctx, http.MethodPost, "/v0/prekeys", dearpost.PrekeysUpload{Prekeys: keys}, &out, true)
+	err = c.do(ctx, http.MethodPost, dearpost.PathPrekeys, dearpost.PrekeysUpload{Prekeys: keys}, &out, true)
+	c.settleUpload(keys, out, err)
 	return out.OneTimeLeft, err
 }
 

@@ -30,3 +30,13 @@ ML-DSA and CryptoKit's Ed25519 signatures are randomized, so signatures are chec
 1. Derive `kem_public` from `kem_seed`, decode the descriptor, re-encode it to the same bytes, produce `descriptor_signed` and verify the signature with the key derived from `signing_seed`.
 2. Build the HPKE info string `info` for `office_domain` and open `sealed` with `kem_seed`: the plaintext is `cbor`.
 3. Seal a push token with the descriptor for `office_domain` that `go run ./go/cmd/dearpost-vectors open-push <file>` opens.
+
+## Prekey stock
+
+`prekeys-v0.1.json` is written by `go run ./go/cmd/dearpost-vectors gen-prekeys`. It holds a stock replace from Bob's device of `v0.1.json` (PROTOCOL.md, sections 6.3 and 9.9). Every implementation must:
+
+1. Decode `replace.body`, encode it again to the same bytes, derive each prekey's public key from `prekey_seeds` and verify every prekey signature at `replace.now`.
+2. Produce the same request signed bytes (`request.signed`) and verify `request.signature` with Bob's device key.
+3. Decode `status.cbor` and encode it again to the same bytes.
+4. Post offices: refuse each body in `refused` with its `status` and `error` when the device's `next_prekey_id` is 24.
+5. Devices: for each `inference` case, with `accepted` one-time prekeys and a last-resort prekey with id `highest` accepted since the last replace, apply `status` and find exactly the `claimed` ids, or that the device lost track.

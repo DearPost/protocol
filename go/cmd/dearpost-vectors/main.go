@@ -7,6 +7,7 @@
 //	dearpost-vectors open <file with hex envelope>
 //	dearpost-vectors gen-push > ../testvectors/push-v0.1.json
 //	dearpost-vectors open-push <file with hex sealed push token>
+//	dearpost-vectors gen-prekeys > ../testvectors/prekeys-v0.1.json
 package main
 
 import (
@@ -210,6 +211,8 @@ func main() {
 		genPush()
 	case "open-push":
 		openPush(os.Args[2])
+	case "gen-prekeys":
+		genPrekeys()
 	default:
 		os.Exit(2)
 	}

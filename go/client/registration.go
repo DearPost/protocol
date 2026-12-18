@@ -79,7 +79,7 @@ func (c *Client) RegisterWith(ctx context.Context, opt RegisterOptions) (dearpos
 	if c.PendingRegistration != nil {
 		rec, err := c.sendRegistration(ctx, c.PendingRegistration)
 		switch {
-		case !refused(err):
+		case !registrationRefused(err):
 			return rec, err
 		case mayBeOwn(err):
 			return c.adoptOwn(ctx, err)
@@ -107,7 +107,7 @@ func (c *Client) RegisterWith(ctx context.Context, opt RegisterOptions) (dearpos
 	case af < at.Add(-certProbeAge).Unix():
 		rec, err := c.registerOnce(ctx, opt, at, nil)
 		switch {
-		case err == nil || !refused(err):
+		case err == nil || !registrationRefused(err):
 			return rec, err
 		case mayBeOwn(err):
 			return c.adoptOwn(ctx, err)
@@ -154,7 +154,7 @@ func buildAgain(err error) bool {
 // taken is returned.
 func (c *Client) adoptOwn(ctx context.Context, taken error) (dearpost.AddressRecord, error) {
 	rec, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil && !refused(err) {
+	if err != nil && !registrationRefused(err) {
 		return dearpost.AddressRecord{}, err
 	}
 	if err != nil || !rec.IdentityKey.Equal(c.Device.Identity.Public()) {
@@ -219,7 +219,7 @@ func (c *Client) registerOnce(ctx context.Context, opt RegisterOptions, at time.
 func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.AddressRecord, error) {
 	var out dearpost.LookupResponse
 	err := c.send(ctx, http.MethodPost, "/v0/register", body, &out, false)
-	if err == nil || refused(err) {
+	if err == nil || registrationRefused(err) {
 		c.PendingRegistration = nil
 	}
 	if err != nil {
@@ -231,12 +231,20 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 	if out.Record.Address != c.Device.Address || !out.Record.IdentityKey.Equal(c.Device.Identity.Public()) {
 		return out.Record, errors.New("dearpost: the post office answered with another record")
 	}
+	// The prekeys of the accepted request are the device's first stock;
+	// they are read from the bytes sent, which may be a request kept from
+	// before a restart.
+	var req dearpost.RegisterRequest
+	if err := dearpost.Unmarshal(body, &req); err == nil {
+		c.Device.RegisteredPrekeys(req.Prekeys, c.Now())
+	}
 	return out.Record, nil
 }
 
-// refused reports whether err is the post office's final answer to a
-// request: not a lost connection, nor an answer to try again later.
-func refused(err error) bool {
+// registrationRefused reports whether err is the post office's final answer
+// to a registration request: not a lost connection, nor an answer to try
+// again later.
+func registrationRefused(err error) bool {
 	var e *APIError
 	if !errors.As(err, &e) {
 		return false
@@ -284,6 +292,9 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 	}
 	var out dearpost.LookupResponse
 	err = c.do(ctx, http.MethodPost, "/v0/rebind/commit", dearpost.RebindCommit{Ticket: t.Ticket, Record: rec, Prekeys: keys}, &out, false)
+	if err == nil {
+		c.Device.RegisteredPrekeys(keys, c.Now())
+	}
 	return out.Record, err
 }
 
