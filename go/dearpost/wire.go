@@ -92,6 +92,7 @@ func readHeadArg(data []byte) (arg uint64, n int, err error) {
 // whose length alone is decoded.
 type envelopeFields struct {
 	V          string        `cbor:"v"`
+	Kind       string        `cbor:"kind,omitempty"`
 	EnvelopeID []byte        `cbor:"envelope_id"`
 	To         string        `cbor:"to"`
 	Keys       []SealedKey   `cbor:"keys"`
@@ -102,21 +103,29 @@ type envelopeFields struct {
 // envelopeFrame returns the deterministic encoding of an envelope with a
 // ciphertext of n bytes, split around the ciphertext: data is head ||
 // ciphertext || tail. Map keys sort by their encoded bytes (RFC 8949,
-// section 4.2.1), so the order is v, to, keys, nonce, ciphertext,
-// envelope_id.
+// section 4.2.1), so the order is v, to, keys, kind (old email only),
+// nonce, ciphertext, envelope_id.
 func envelopeFrame(e *Envelope, n uint64) (head, tail []byte, err error) {
 	keys, err := Marshal(e.Keys)
 	if err != nil {
 		return nil, nil, err
 	}
-	head = make([]byte, 0, 64+len(e.V)+len(e.To)+len(keys)+len(e.Nonce))
-	head = appendHead(head, majorMap, 6)
+	fields := uint64(6)
+	if e.Kind != "" {
+		fields++
+	}
+	head = make([]byte, 0, 64+len(e.V)+len(e.To)+len(keys)+len(e.Kind)+len(e.Nonce))
+	head = appendHead(head, majorMap, fields)
 	head = appendText(head, "v")
 	head = appendText(head, e.V)
 	head = appendText(head, "to")
 	head = appendText(head, e.To)
 	head = appendText(head, "keys")
 	head = append(head, keys...)
+	if e.Kind != "" {
+		head = appendText(head, "kind")
+		head = appendText(head, e.Kind)
+	}
 	head = appendText(head, "nonce")
 	head = appendBytes(head, e.Nonce)
 	head = appendText(head, "ciphertext")
@@ -130,14 +139,15 @@ func envelopeFrame(e *Envelope, n uint64) (head, tail []byte, err error) {
 // without copying the ciphertext: the Ciphertext of the result is a slice
 // of data. It fails unless data is exactly the deterministic encoding of
 // the envelope it describes (no other field, order or form), so a post
-// office may store and pass on data itself. It does not check the shape;
+// office may store and pass on data itself. It reads letters and the old
+// email a post office seals (section 12.5); it does not check the shape,
 // see CheckShape.
 func ParseEnvelope(data []byte) (Envelope, error) {
 	var f envelopeFields
 	if err := Unmarshal(data, &f); err != nil {
 		return Envelope{}, err
 	}
-	e := Envelope{V: f.V, EnvelopeID: f.EnvelopeID, To: f.To, Keys: f.Keys, Nonce: f.Nonce}
+	e := Envelope{V: f.V, Kind: f.Kind, EnvelopeID: f.EnvelopeID, To: f.To, Keys: f.Keys, Nonce: f.Nonce}
 	head, tail, err := envelopeFrame(&e, uint64(f.Ciphertext))
 	if err != nil {
 		return Envelope{}, err
@@ -455,7 +465,7 @@ func DeliveryPrefix(from string, meta, sum []byte) []byte {
 // It returns the sender address as written, the meta (nil if none), the
 // SHA-256 the delivery names for its envelope, and the length of the
 // prefix. Meta must be one well-formed CBOR item of at most
-// MaxDeliveryMeta bytes.
+// MaxMeta bytes.
 func ParseDeliveryPrefix(r io.Reader) (from string, meta, sum []byte, n int, err error) {
 	var b [9]byte
 	read := func(k int) ([]byte, error) {
@@ -538,7 +548,7 @@ func ParseDeliveryPrefix(r io.Reader) (from string, meta, sum []byte, n int, err
 		if err := expect(appendText(nil, "meta")); err != nil {
 			return "", nil, nil, n, err
 		}
-		size, err := length(majorBytes, "meta", MaxDeliveryMeta)
+		size, err := length(majorBytes, "meta", MaxMeta)
 		if err != nil {
 			return "", nil, nil, n, err
 		}

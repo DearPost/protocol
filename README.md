@@ -6,11 +6,11 @@ This repository holds the open protocol:
 
 - [PROTOCOL.md](PROTOCOL.md): the specification, draft v0.1.
 - [go/](go/): the reference implementation in Go:
-  - `dearpost`: protocol objects and cryptography;
+  - `dearpost`: protocol objects and cryptography: letters and envelopes, old email sealed by a post office, acceptances that tell replies from first letters, reports and address settings;
   - `kt`: key transparency (section 16): the sparse Merkle tree and its proofs, head rules, the sender's verifier, the owner's monitor, the witness's audit of an epoch, gossip checks and evidence;
   - `vrf`: ECVRF-EDWARDS25519-SHA512-TAI (RFC 9381), tested against the RFC's vectors;
   - `client`: a simple client that verifies every lookup against the log before it seals a letter, and keeps what it verified in a file (`LoadKT`).
-- [testvectors/](testvectors/): cross-implementation vectors: `v0.1.json` for objects, signatures and sealing, `kt-v0.1.json` for key transparency.
+- [testvectors/](testvectors/): cross-implementation vectors: `v0.1.json` for objects, signatures and sealing, `kt-v0.1.json` for key transparency, `oldmail-v0.1.json` for old email, settings, acceptances and reports.
 
 ## Cryptography at a glance
 

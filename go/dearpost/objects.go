@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,8 @@ const (
 	TypeRegisterRequest   = "register-request"
 	TypeRebindRequest     = "rebind-request"
 	TypeMovePointer       = "move-pointer"
+	TypeOldEmail          = "old-email"
+	TypeAddressSettings   = "address-settings"
 )
 
 // Prekey kinds.
@@ -28,9 +31,16 @@ const (
 
 // Letter types.
 const (
-	LetterTypeLetter   = "letter"
-	LetterTypeMove     = "move"
-	LetterTypeOldEmail = "old-email"
+	LetterTypeLetter = "letter"
+	LetterTypeMove   = "move"
+)
+
+// Envelope kinds (section 7.2). A letter envelope has no "kind"; an old
+// email envelope is made only by the recipient's own post office (section
+// 12.4) and never travels between post offices.
+const (
+	EnvelopeKindLetter   = ""
+	EnvelopeKindOldEmail = "old-email"
 )
 
 // Sizes.
@@ -261,7 +271,6 @@ type Letter struct {
 	Photos      []Photo `cbor:"photos"`
 	InviteToken []byte  `cbor:"invite_token,omitempty"`
 	MoveTo      string  `cbor:"move_to,omitempty"`
-	Subject     string  `cbor:"subject,omitempty"`
 }
 
 // SignedLetter is the letter with the sender's certificate and signature.
@@ -294,6 +303,7 @@ type SealedKey struct {
 // Envelope is a sealed letter with routing data (section 7.2).
 type Envelope struct {
 	V          string      `cbor:"v"`
+	Kind       string      `cbor:"kind,omitempty"` // EnvelopeKindLetter or EnvelopeKindOldEmail
 	EnvelopeID []byte      `cbor:"envelope_id"`
 	To         string      `cbor:"to"`
 	Keys       []SealedKey `cbor:"keys"`
@@ -305,7 +315,7 @@ type Envelope struct {
 // encoding, for sizing buffers.
 func (e *Envelope) SizeHint() int {
 	const field = 24 // key, type and length bytes of one field
-	n := 8 + 6*field + len(e.V) + len(e.EnvelopeID) + len(e.To) + len(e.Nonce) + len(e.Ciphertext)
+	n := 8 + 7*field + len(e.V) + len(e.Kind) + len(e.EnvelopeID) + len(e.To) + len(e.Nonce) + len(e.Ciphertext)
 	for _, k := range e.Keys {
 		n += 8 + 4*field + len(k.DeviceID) + len(k.Enc) + len(k.SealedKey)
 	}
@@ -316,10 +326,17 @@ func (e *Envelope) SizeHint() int {
 // encoding, computed without encoding it: the size that the limit of
 // section 7.4 applies to.
 func (e *Envelope) EncodedSize() int {
-	n := cborHead(6) + cborText("v") + cborText("envelope_id") + cborText("to") +
+	fields := uint64(6)
+	if e.Kind != "" {
+		fields++
+	}
+	n := cborHead(fields) + cborText("v") + cborText("envelope_id") + cborText("to") +
 		cborText("keys") + cborText("nonce") + cborText("ciphertext") +
 		cborText(e.V) + cborBytes(e.EnvelopeID) + cborText(e.To) +
 		cborBytes(e.Nonce) + cborBytes(e.Ciphertext) + cborHead(uint64(len(e.Keys)))
+	if e.Kind != "" {
+		n += cborText("kind") + cborText(e.Kind)
+	}
 	for _, k := range e.Keys {
 		n += cborHead(4) + cborText("device_id") + cborText("prekey_id") + cborText("enc") + cborText("sealed_key") +
 			cborBytes(k.DeviceID) + cborHead(k.PrekeyID) + cborBytes(k.Enc) + cborBytes(k.SealedKey)
@@ -351,11 +368,19 @@ func (e Envelope) CheckShape() error {
 	if e.V != Version {
 		return fmt.Errorf("dearpost: unsupported envelope version %q", e.V)
 	}
+	if e.Kind != EnvelopeKindLetter && e.Kind != EnvelopeKindOldEmail {
+		return fmt.Errorf("dearpost: unknown envelope kind %q", e.Kind)
+	}
 	if len(e.EnvelopeID) != EnvelopeIDSize || len(e.Nonce) != 12 || len(e.Keys) == 0 {
 		return errors.New("dearpost: malformed envelope")
 	}
-	if _, err := NormalizeAddress(e.To); err != nil {
-		return err
+	for _, k := range e.Keys {
+		if len(k.DeviceID) != DeviceIDSize {
+			return errors.New("dearpost: malformed envelope key")
+		}
+	}
+	if to, err := NormalizeAddress(e.To); err != nil || to != e.To {
+		return ErrAddressSyntax
 	}
 	if e.EncodedSize() > MaxEnvelopeSize {
 		return ErrEnvelopeTooLarge
@@ -431,13 +456,14 @@ const (
 	ReturnClosed   = "closed"   // the address was closed (section 5.3)
 )
 
-// Delivery is an envelope passed between post offices (section 10.2).
-// SHA256 is the hash of the envelope's encoding: it names the envelope
-// before its bytes arrive, so a retry is answered without them (section
-// 8.2), and the receiving post office checks it against them. Meta, if
-// any, is what the sending post office says about the envelope besides
-// its sender: deterministic CBOR of at most MaxDeliveryMeta bytes, outside
-// the envelope, so the envelope arrives as the device sealed it.
+// Delivery is an envelope passed between post offices (section 10.2), as
+// its sender's device posted it. SHA256 is the hash of the envelope's
+// encoding: it names the envelope before its bytes arrive, so a retry is
+// answered without them (section 8.2), and the receiving post office
+// checks it against them. Everything else the sending post office tells
+// about it is in Meta, the encoding of a DeliveryMeta of at most MaxMeta
+// bytes, outside the envelope, so the envelope arrives as the device
+// sealed it and is the last field of the encoding.
 type Delivery struct {
 	Envelope Envelope `cbor:"envelope"`
 	From     string   `cbor:"from"`
@@ -445,20 +471,55 @@ type Delivery struct {
 	SHA256   []byte   `cbor:"sha256"`
 }
 
-// MaxDeliveryMeta bounds the meta of a delivery (section 10.2).
-const MaxDeliveryMeta = 4 << 10
-
 // FederatedReturn carries a return notice to the sender's post office.
 type FederatedReturn struct {
 	Return ReturnNotice `cbor:"return"`
 	To     string       `cbor:"to"`
 }
 
-// Invitation is the content of an invitation link (section 7.5).
+// Invitation is the content of an invitation link (section 7.5). Token is
+// absent in links that a post office puts into refusals of old email
+// (section 12.3): such a link lets anyone write, and the letter goes to
+// Requests like any first letter.
 type Invitation struct {
 	Address             string `cbor:"address"`
 	IdentityFingerprint []byte `cbor:"identity_fingerprint"`
-	Token               []byte `cbor:"token"`
+	Token               []byte `cbor:"token,omitempty"`
+}
+
+// InviteLinkBase is the default prefix of invitation links.
+const InviteLinkBase = "https://dearpost.app/invite"
+
+// Link returns the invitation link: base, "#", base64url(cbor(invitation)).
+// The part after "#" is never sent to a web server.
+func (i Invitation) Link(base string) string {
+	if base == "" {
+		base = InviteLinkBase
+	}
+	return base + "#" + B64(MustMarshal(i))
+}
+
+// ParseInvitationLink decodes the invitation from a link made by Link.
+func ParseInvitationLink(link string) (Invitation, error) {
+	_, frag, ok := strings.Cut(link, "#")
+	if !ok {
+		return Invitation{}, errors.New("dearpost: not an invitation link")
+	}
+	raw, err := FromB64(frag)
+	if err != nil {
+		return Invitation{}, err
+	}
+	var inv Invitation
+	if err := Unmarshal(raw, &inv); err != nil {
+		return Invitation{}, err
+	}
+	if a, err := NormalizeAddress(inv.Address); err != nil || a != inv.Address {
+		return Invitation{}, ErrAddressSyntax
+	}
+	if len(inv.IdentityFingerprint) != 32 || (inv.Token != nil && len(inv.Token) != 16) {
+		return Invitation{}, errors.New("dearpost: malformed invitation")
+	}
+	return inv, nil
 }
 
 // PrekeyBundle is the answer to a prekey claim: one prekey per active device.
@@ -489,6 +550,10 @@ func SignedBytesOf(objectType string, obj any) ([]byte, error) {
 	case RebindRequest:
 		return SignedBytes(objectType, o.bindingInput())
 	case MovePointer:
+		return SignedBytes(objectType, o.unsigned())
+	case OldEmail:
+		return SignedBytes(objectType, o.unsigned())
+	case AddressSettings:
 		return SignedBytes(objectType, o.unsigned())
 	default:
 		return nil, errors.New("dearpost: unknown object type")

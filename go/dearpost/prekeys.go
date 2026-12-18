@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Prekey stock rules (PROTOCOL.md, sections 6.3 and 9.9).
+// Prekey stock rules (PROTOCOL.md, sections 6.3 and 9.10).
 const (
 	// PathPrekeys uploads prekeys; with no prekeys it answers the status.
 	PathPrekeys = "/v0/prekeys"
@@ -49,7 +49,7 @@ const (
 	LastResortLifetime = StockRotation + UpkeepEvery
 )
 
-// PrekeyReplace is the body of POST /v0/prekeys/replace (section 9.9): the
+// PrekeyReplace is the body of POST /v0/prekeys/replace (section 9.10): the
 // new one-time stock of the signing device, and at most one last-resort
 // prekey. It is authenticated by the request signature (section 9.2).
 type PrekeyReplace struct {

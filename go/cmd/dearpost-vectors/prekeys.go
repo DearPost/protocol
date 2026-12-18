@@ -12,7 +12,7 @@ import (
 // Prekey stock vectors (testvectors/prekeys-v0.1.json): a signed stock
 // replace from Bob's device of v0.1.json, its request signature, a
 // prekeys-status, replaces a post office must refuse, and inference cases
-// for the device side (PROTOCOL.md, sections 6.3 and 9.9).
+// for the device side (PROTOCOL.md, sections 6.3 and 9.10).
 
 const replaceTime = created + 600
 
@@ -84,7 +84,7 @@ func genPrekeys() {
 	}
 
 	v := map[string]any{
-		"description": "DearPost v0.1 prekey stock vectors (PROTOCOL.md, sections 6.3 and 9.9). Bob's keys are those of v0.1.json. All byte strings are hex. Signatures with ML-DSA are randomized, so check them by verifying, not by comparing bytes.",
+		"description": "DearPost v0.1 prekey stock vectors (PROTOCOL.md, sections 6.3 and 9.10). Bob's keys are those of v0.1.json. All byte strings are hex. Signatures with ML-DSA are randomized, so check them by verifying, not by comparing bytes.",
 		"bob": map[string]string{
 			"address":            recipient,
 			"device_seed":        hx(bob.device.Seed()),

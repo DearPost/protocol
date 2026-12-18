@@ -62,6 +62,11 @@ const (
 	ErrCodeKTBehind      = "kt-behind"      // 503 + Retry-After: a witness is still auditing earlier epochs
 	ErrCodeKTFork        = "kt-fork"        // 409: a witness accepted a different head of this epoch
 	ErrCodeKTRejected    = "kt-rejected"    // 422: a witness refuses a head or update that breaks the rules
+
+	// ErrCodeFirstLetterLimit: the sender wrote to many new people today
+	// (section 13.2). The letter stays in transit and is sent again after
+	// Retry-After.
+	ErrCodeFirstLetterLimit = "first-letter-limit"
 )
 
 // PrekeysUpload is the body of POST /v0/prekeys.
@@ -103,6 +108,14 @@ type InboxItem struct {
 	Domain   *DomainAlert  `cbor:"domain,omitempty"`
 	EnvID    []byte        `cbor:"id,omitempty"`
 	Size     uint64        `cbor:"size,omitempty"`
+	// ReportTag is set only on first letters (section 13.2), the only
+	// letters that can be reported. The device keeps it with the letter
+	// and sends it back in a report (section 9.8).
+	ReportTag []byte `cbor:"report_tag,omitempty"`
+	// Acceptances come with a letter: the statements of the sender's and
+	// the recipient's post offices that the sender wrote to the recipient
+	// (section 13.2). The client keeps them for its answers to the sender.
+	Acceptances []Acceptance `cbor:"acceptances,omitempty"`
 }
 
 // SizeHint is an upper bound of the length of the item's CBOR encoding.
@@ -119,6 +132,10 @@ func (i *InboxItem) SizeHint() int {
 	}
 	if i.Domain != nil {
 		n += 96 + len(i.Domain.ID) + len(i.Domain.Domain) + len(i.Domain.Event)
+	}
+	n += 24 + len(i.ReportTag)
+	for _, a := range i.Acceptances {
+		n += 96 + len(a.V) + len(a.From) + len(a.To) + len(a.Office) + len(a.Tag)
 	}
 	return n
 }

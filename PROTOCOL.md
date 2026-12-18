@@ -57,9 +57,13 @@ The protocol exists to connect people who are far from each other through real l
 | Envelope | A sealed letter plus the routing data a post office needs. |
 | Cache | The fixed-size storage where a post office holds every envelope it accepted until the recipient's devices pick it up or it expires. |
 | Return | A notice to the sender that an envelope was not picked up within 7 days. |
+| Acceptance | A post office's statement that one address wrote to another, issued with every letter and checked only by the post office that issued it. |
+| First letter | An envelope without a valid acceptance stating that its recipient wrote to its sender: the start of a conversation the recipient has not accepted. |
+| Report tag | An opaque tag on a delivered letter that lets the recipient report it to their post office. |
 | Old email | Ordinary SMTP email. In the user interface this is called "Old Email". |
 | Push gateway | A server run by the publisher of an app that wakes the app's devices through Apple and Google push services on behalf of any post office. |
 | Push handle | An opaque string, issued by a push gateway, that lets one post office wake one device without knowing its push token. |
+| Front mail server | An ordinary mail server that receives SMTP for a domain and passes old email for DearPost addresses to the post office. |
 
 ## 3. Cryptography and encoding
 
@@ -96,6 +100,8 @@ signed_bytes = "DearPost-v0.1:" || object_type || 0x00 || cbor(object without "s
 ```
 
 `object_type` is the ASCII name of the object, for example `device-certificate` or `envelope-header`. CBOR is chosen over JSON because post-quantum keys and signatures are large and must be signed byte for byte.
+
+A map key names a field exactly as written in this document, case included: a key that differs from a field name only in case is a field the reader does not know.
 
 Objects in this document are shown in CDDL-like notation. Field names are encoded as text strings in v0.1. Integer keys MAY replace them in a later version to save space.
 
@@ -301,7 +307,7 @@ A post office never tells a device which of its prekeys were claimed, only how m
 
 **Numbering.** A device numbers its prekeys, one-time and last-resort alike, with strictly increasing `prekey_id`s across all its requests (registration, uploads and stock replaces) and never uses an id twice, also after a restore from a backup. Ids are below 2^53. For each device the post office keeps `next_prekey_id`: one more than the highest `prekey_id` it ever accepted from that device, 0 before the first. It never lowers it, even when those prekeys are gone. A request that carries a prekey below `next_prekey_id` is refused whole with `409 conflict`, and one that carries two prekeys with the same id or an id of 2^53 or more with `400 bad-request`; neither stores anything.
 
-**Hand-out order.** A post office MUST hand out a device's one-time prekeys in ascending `prekey_id` order: every one-time prekey it hands out ([sections 9.4](#94-claim-prekeys) and [10.3](#103-look-up-and-claim-prekeys)) is the lowest it holds for that device. It removes a device's one-time prekeys only by handing them out, by a stock replace, which removes all of them ([section 9.9](#99-replace-the-prekey-stock)), and when the device leaves the address record. It never drops single ones otherwise: an upload that would take the device's stock over the post office's limit (at least 200 one-time prekeys) is refused whole, with `400 bad-request` if the request alone carries more one-time prekeys than the limit, otherwise with `409 conflict`. With the numbering, the one-time prekeys a post office holds are always the highest of those it accepted since the last stock replace. A post office whose database is restored from a backup MUST delete all one-time prekeys before it serves again, or it would hand out a second time those it handed out after the backup was made; its devices then see an unexpected status and replace their stocks.
+**Hand-out order.** A post office MUST hand out a device's one-time prekeys in ascending `prekey_id` order: every one-time prekey it hands out ([sections 9.4](#94-claim-prekeys) and [10.3](#103-look-up-and-claim-prekeys)) is the lowest it holds for that device. It removes a device's one-time prekeys only by handing them out, by a stock replace, which removes all of them ([section 9.10](#910-replace-the-prekey-stock)), and when the device leaves the address record. It never drops single ones otherwise: an upload that would take the device's stock over the post office's limit (at least 200 one-time prekeys) is refused whole, with `400 bad-request` if the request alone carries more one-time prekeys than the limit, otherwise with `409 conflict`. With the numbering, the one-time prekeys a post office holds are always the highest of those it accepted since the last stock replace. A post office whose database is restored from a backup MUST delete all one-time prekeys before it serves again, or it would hand out a second time those it handed out after the backup was made; its devices then see an unexpected status and replace their stocks.
 
 **Status.** Uploads and stock replaces are answered with:
 
@@ -319,7 +325,7 @@ Both values are read in the same transaction as the change. An upload with no pr
 - the post office held exactly the `one_time_left` highest ids of A;
 - every lower id of A had been claimed by a sender, and stays claimed.
 
-Nothing else supports an inference: not the `count` of a `prekeys-low` message ([section 9.6](#96-receive-envelopes)), which may have been counted before an upload and only asks the device to refill; not which envelopes arrive; not a status received while another prekey request of the device has no answer. A device has **lost track** of its stock when an upload got no answer (its prekeys may or may not be stored) or was refused with `409 conflict`, when `next_prekey_id` is not the value it expects, or when `one_time_left` is larger than A. It then replaces its stock ([section 9.9](#99-replace-the-prekey-stock)) and infers nothing until the replace is answered.
+Nothing else supports an inference: not the `count` of a `prekeys-low` message ([section 9.6](#96-receive-envelopes)), which may have been counted before an upload and only asks the device to refill; not which envelopes arrive; not a status received while another prekey request of the device has no answer. A device has **lost track** of its stock when an upload got no answer (its prekeys may or may not be stored) or was refused with `409 conflict`, when `next_prekey_id` is not the value it expects, or when `one_time_left` is larger than A. It then replaces its stock ([section 9.10](#910-replace-the-prekey-stock)) and infers nothing until the replace is answered.
 
 **Deleting private parts.** A device deletes the private part of a one-time prekey at once when it has opened an envelope sealed to it ([section 7.3](#73-opening)); it opens an envelope when it receives it, not at the delivery hour. Otherwise it deletes the private part of a prekey 16 days after it learned that the post office no longer hands that prekey out: not earlier, since a letter sealed to it may still come, and not later. It deletes by its clock only after a signed request to its post office succeeded since it started, which shows that its clock is within 5 minutes of the post office's ([section 9.2](#92-authentication)): a clock far ahead would delete private parts that letters still need. A post office no longer hands out:
 
@@ -330,7 +336,7 @@ Nothing else supports an inference: not the `count` of a `prekeys-low` message (
 
 16 days is the longest a letter sealed to a claimed prekey can take to reach the device. A sender MUST NOT send an envelope more than 7 days after it claimed the prekeys it is sealed to: a letter not accepted by then goes to Returned ([section 8.4](#84-returns)). A post office holds an envelope for at most 7 days ([section 8.2](#82-storing-an-envelope)), and 2 days cover clocks and sweeps. Deleting earlier could make a letter unopenable. Keeping longer weakens forward secrecy for letters the device never received, such as those only the owner's other devices picked up.
 
-**Hard bound.** A device replaces its whole one-time stock at least every 7 days, together with its last-resort prekey ([section 9.9](#99-replace-the-prekey-stock)). A device that checks its stock daily starts the rotation once the stock is 6 days old, so one missed check still rotates in time, and makes each last-resort prekey valid for 8 days, so the rotation that brings the next one comes before it expires and the post office always has a valid one. Every one-time prekey then leaves the post office at most 7 days after it was uploaded, and its private part is deleted at most 23 days after it was uploaded, whatever the post office reports and in whatever order it hands prekeys out. A last-resort prekey's private part is deleted at most 23 days after it was made, or 24 if no rotation replaced it before it expired. A device that could not reach its post office for longer replaces its stock as soon as it can, and the bound runs from that replace. A post office that breaks the hand-out order or reports wrong counts can make letters unopenable, as it could by dropping them, but it cannot make a device keep the private part of a claimed prekey any longer.
+**Hard bound.** A device replaces its whole one-time stock at least every 7 days, together with its last-resort prekey ([section 9.10](#910-replace-the-prekey-stock)). A device that checks its stock daily starts the rotation once the stock is 6 days old, so one missed check still rotates in time, and makes each last-resort prekey valid for 8 days, so the rotation that brings the next one comes before it expires and the post office always has a valid one. Every one-time prekey then leaves the post office at most 7 days after it was uploaded, and its private part is deleted at most 23 days after it was uploaded, whatever the post office reports and in whatever order it hands prekeys out. A last-resort prekey's private part is deleted at most 23 days after it was made, or 24 if no rotation replaced it before it expired. A device that could not reach its post office for longer replaces its stock as soon as it can, and the bound runs from that replace. A post office that breaks the hand-out order or reports wrong counts can make letters unopenable, as it could by dropping them, but it cannot make a device keep the private part of a claimed prekey any longer.
 
 ### 6.4. Address record
 
@@ -443,7 +449,7 @@ move-pointer = {
 ```
 letter = {
   "v": "0.1",
-  "type": "letter" / "move" / "old-email",
+  "type": "letter" / "move",
   "from": tstr,                      ; sender address
   "to": tstr,                        ; exactly one recipient address
   "written": uint,                   ; Unix time, rounded to the minute
@@ -461,7 +467,8 @@ photo = {
 
 - A letter has exactly one recipient and no subject.
 - Clients MUST remove EXIF and all other metadata from photos before sealing.
-- A letter of type `old-email` is created by a post office from incoming SMTP mail ([section 12](#12-old-email)). It additionally carries `subject` and the original headers needed for display.
+- A letter says nothing about whether it is a reply: the post offices decide that from acceptances they issue themselves ([section 13.2](#132-first-letters)), which travel next to the envelope, not in it.
+- Old email is not a letter. A post office seals it as a separate object ([section 12.5](#125-sealing)).
 
 ### 7.2. Sealing
 
@@ -489,6 +496,7 @@ The sender's device:
    ```
    envelope = {
      "v": "0.1",
+     "kind": "old-email",            ; absent for letters; section 12.5
      "envelope_id": bstr .size 16,
      "to": tstr,
      "keys": [* { "device_id": bstr, "prekey_id": uint, "enc": bstr, "sealed_key": bstr }],
@@ -499,13 +507,13 @@ The sender's device:
 
 The content is encrypted once. Each additional device adds only one sealed key of about 1.2 KB.
 
-`envelope_id` is random and new for every envelope, including a letter sent again after a `lost` return ([section 8.4](#84-returns)). A retry sends the same envelope again, byte for byte ([section 8.2](#82-storing-an-envelope)); a letter sealed anew is a new envelope with a new `envelope_id`. A post office names an envelope by its recipient and its id, and the recipient's devices discard an id they have seen ([section 7.3](#73-opening)).
+`envelope_id` is random and new for every envelope, including a letter sent again after a `lost` return ([section 8.4](#84-returns)). A retry sends the same envelope again, byte for byte ([section 8.2](#82-storing-an-envelope)); a letter sealed anew is a new envelope with a new `envelope_id`. A post office names an envelope by its recipient and its id, so an id used again for someone else never touches what it holds for this recipient ([section 13.3](#133-reports)), and the recipient's devices discard an id they have seen ([section 7.3](#73-opening)).
 
-The sender's address, certificate and signature are inside the ciphertext. The outer envelope carries only the recipient and the envelope id. The sending post office vouches for the sender in the federation request ([section 10.2](#102-deliver-an-envelope)).
+The sender's address, certificate and signature are inside the ciphertext. The outer envelope carries only the recipient and the envelope id. Nobody changes an envelope on its way: the recipient's devices get the bytes the sender's device posted, so their SHA-256 names the envelope at every post office. What else travels with it goes next to it: the acceptances of a reply ([section 9.5](#95-send-an-envelope)) and what the sending post office says about it ([section 10.2](#102-deliver-an-envelope)), where it also vouches for the sender.
 
 ### 7.3. Opening
 
-The recipient's device:
+The recipient's device opens an envelope of kind `old-email` as described in [section 12.5](#125-sealing). For a letter it:
 
 1. Finds its entry in `keys`, opens `K` with the private part of the named prekey, and deletes that private part.
 2. Decrypts the ciphertext and verifies the sender certificate against the sender's identity key and the letter signature against the sender device key.
@@ -528,11 +536,11 @@ https://dearpost.app/invite#<base64url(cbor(invitation))>
 invitation = {
   "address": tstr,
   "identity_fingerprint": bstr .size 32,
-  "token": bstr .size 16               ; random, one-time
+  "token": bstr .size 16               ; random, one-time; absent in refusals of old email (section 12.3)
 }
 ```
 
-The part after `#` is never sent to a web server. When the invited person installs a client, the inviter is added to their contacts and the fingerprint protects the first letter against key substitution. The first letter carries `invite_token` inside the ciphertext, so the inviter's client recognises the invited person and places the letter in the Mailbox instead of Requests. Post offices are not involved.
+The part after `#` is never sent to a web server. A link without a token still adds the inviter to the invited person's contacts and protects the first letter, but the inviter's client cannot recognise who answered. When the invited person installs a client, the inviter is added to their contacts and the fingerprint protects the first letter against key substitution. The first letter carries `invite_token` inside the ciphertext, so the inviter's client recognises the invited person and places the letter in the Mailbox instead of Requests. Post offices are not involved.
 
 ## 8. Delivery
 
@@ -606,7 +614,7 @@ The sender's app shows a returned letter at its next delivery hour. A return car
 Because no return means the letter was picked up, a lost return loses a letter silently. Therefore:
 
 - The recipient's post office records the return in the same step that removes the envelope, so a crash or a restart between the two cannot lose it.
-- It sends the return to the sender's post office ([section 10.4](#104-returns-and-reports)) and retries for 7 days, counted from when the return fell due, with growing delays, honouring `Retry-After`. It gives up only on the answers 400, 403, 404, 409, 410 and 413; anything else (a network error, 401, 429, 5xx) is retried. A post office that answers 400 to the reason `lost` (one that does not know it yet) gets the return again as `expired`.
+- It sends the return to the sender's post office ([section 10.4](#104-returns)) and retries for 7 days, counted from when the return fell due, with growing delays, honouring `Retry-After`. It gives up only on the answers 400, 403, 404, 409, 410 and 413; anything else (a network error, 401, 429, 5xx) is retried. A post office that answers 400 to the reason `lost` (one that does not know it yet) gets the return again as `expired`.
 - It keeps one queue of returns per sender domain and works on the queues side by side, each for a bounded time per round. A post office that does not answer, or answers 429 or 5xx, stops its own queue until the next round (or `Retry-After`); it never holds up the returns for other domains, and returns waiting behind it do not age faster. The reference post office reports the returns it gave up on and the age of the oldest waiting one in its metrics, so the operator sees a stuck queue before its returns are lost.
 - The sender's post office does not count return notices against its envelope cache, so a full cache never refuses them. It MAY cap the return notices it holds from one other post office and answer 503 `cache-full` with `Retry-After` above the cap; the reference post office keeps them within a reservation of 1/32 of its cache (at least 16 MiB) and allows one other post office its domain share of that reservation. The cap counts the notices one post office left over their 7 days, picked up or not, like a share ([section 13.4](#134-cache-fairness)), and the reservation is credited hourly like the cache. A notice it took before that comes again from the same post office (the answer was lost) is answered 202 again, outside the cap, like a repeated envelope ([section 8.2](#82-storing-an-envelope)).
 
@@ -761,6 +769,7 @@ error-response = {
 | `too-large` | 413: the envelope is over the limit ([section 7.4](#74-maximum-size)) or can never fit into the recipient's cache. Do not retry. |
 | `rate-limited` | 429 with `Retry-After`. |
 | `slow-upload` | 408: the body stalled or came below the floor. Send the same bytes again with backoff, as after a lost answer. |
+| `first-letter-limit` | 429 with `Retry-After`: the sender wrote to many new people today ([section 13.2](#132-first-letters)). The client keeps the letter in transit and sends it again later. |
 | `no-prekeys` | No recipient device has a prekey right now. 503 with `Retry-After`. |
 | `stale-record` | 409: the envelope is sealed only for devices that are no longer active, for example the devices a rebind retired. Fetch the record and prekeys again and seal again at once. |
 | `unavailable` | A service the post office relies on (Apple, Google) does not answer, or it could not store a registration in time ([section 9.1](#91-registration)). 503 with `Retry-After`. Never fall back to ordinary email. |
@@ -772,7 +781,6 @@ error-response = {
 | `conflict` | 409: an upload part at another offset than the one the post office holds, or while another request writes the upload (then with `Retry-After`). Also a record version that does not follow the current one. An envelope is never answered 409 `conflict`: a reused envelope id is a retry or another recipient's envelope ([section 8.2](#82-storing-an-envelope)). |
 | `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is. |
 | `unauthorized`, `forbidden`, `name-taken`, `name-reserved` | As named. |
-
 | `kt-unavailable`, `kt-behind`, `kt-fork`, `kt-rejected` | Key transparency, [section 16.12](#1612-generations-endpoints-and-errors). |
 
 Registration and record updates may also be refused by the key transparency log with `rate-limited` or `office-down`, both with `Retry-After` ([section 16.6](#166-pending-bindings)); nothing is stored then.
@@ -785,9 +793,11 @@ Registration and record updates may also be refused by the key transparency log 
 lookup-response = { "record": address-record, ? "kt_proof": kt-proof }
 ```
 
-or 404 with `no-such-address` if the address does not exist at that post office, or `410 address-closed` (with `move`, [section 6.8](#68-moving-to-another-post-office)) if it was closed ([section 5.3](#53-domains-hosted-for-their-owners)). A post office with key transparency adds the proof of [section 16.7](#167-proofs-for-senders) to both answers and accepts the query parameter `kt_since`. A post office whose descriptor has `"kt": false` omits it. Once a client has seen `"kt": true` for a domain, it MUST NOT accept records from that domain without a valid proof. For addresses on other domains, the post office performs discovery and the lookup itself and passes the proof through unchanged.
+or 404 with `no-such-address` if the address does not exist at that post office, or `410 address-closed` (with `move`, [section 6.8](#68-moving-to-another-post-office)) if it was closed ([section 5.3](#53-domains-hosted-for-their-owners)). A post office with key transparency adds the proof of [section 16.7](#167-proofs-for-senders) to both answers and accepts the query parameter `kt_since`. A post office whose descriptor has `"kt": false` omits it. Once a client has seen `"kt": true` for a domain, it MUST NOT accept records from that domain without a valid proof. For addresses on other domains, the post office performs discovery and the lookup itself, naming the person who asks ([section 10.3](#103-look-up-and-claim-prekeys)), and passes the proof through unchanged.
 
-Lookups count toward the first-contact budget ([section 13.2](#132-first-letters)).
+A client that holds acceptances from the address ([section 13.2](#132-first-letters)) sends them along: `POST /v0/address/{address}` with the body `lookup-request = { "acceptances": [* acceptance] }` (at most 2) answers the same way, and takes `kt_since` too. A lookup with a valid acceptance from the address is answered even while the budget for addresses that do not exist is spent ([section 13.5](#135-prekey-claims)).
+
+Lookups and prekey claims count the distinct addresses a person asks for ([section 13.5](#135-prekey-claims)).
 
 ### 9.4. Claim prekeys
 
@@ -801,6 +811,10 @@ A closed address is answered `410 address-closed`. The bundle carries the same p
 
 A device that has no prekey at the moment is left out. The sender seals for the devices that are in the bundle; the others get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
 
+The body is empty or `claim-request = { "acceptances": [* acceptance] }` (at most 2) with the acceptances the client holds from the address. A claim with a valid one comes from someone the owner wrote to: it gets one-time prekeys from a reserve that other claims cannot reach ([section 13.5](#135-prekey-claims)).
+
+Repeated claims for the same recipient without a letter wait longer each time ([section 13.5](#135-prekey-claims)). For an address at another post office, the sender's post office names the writer in the claim and passes the acceptances on ([section 10.3](#103-look-up-and-claim-prekeys)).
+
 ### 9.5. Send an envelope
 
 `POST /v0/envelopes` with the envelope as the body. Responses:
@@ -811,12 +825,23 @@ A device that has no prekey at the moment is left out. The sender seals for the 
 | 503 + `Retry-After` | `cache-full`: the recipient's cache, or this sender's share of it, is full. Retry after the given time ([section 8.3](#83-bounded-cache-and-backpressure)). |
 | 503 + `Retry-After` | `office-down`: the post office cannot take envelopes right now. Retry after the given time. |
 | 413 | `too-large`: the envelope can never be taken. The letter goes to Returned. |
-| 429 + `Retry-After` | First-contact budget exhausted, or too many requests or uploads at once from this address or the client's network. Retry later. |
+| 429 + `Retry-After` | `first-letter-limit`: the sender wrote to many new people today ([section 13.2](#132-first-letters)); or `rate-limited`: too many requests or uploads at once from this address or the client's network. Retry later. |
 | 409 `stale-record` | The envelope has no key for any active device of the recipient. The app claims prekeys again. If the identity key is the one the letter was sealed for, it seals the letter again at once for the current devices and replaces the copy in transit. If the identity key changed ([section 6.7](#67-losing-everything-and-rebinding-an-address)), it MUST NOT seal the letter to the new key on its own: it shows the change and asks the person, and the letter goes to Returned unless they send it again. A second 409 for the same letter is handled like 503: the app keeps the letter in transit, retries later and returns it 7 days after it was written. |
 | 410 `address-closed` | The address is closed ([section 5.3](#53-domains-hosted-for-their-owners)), until its domain passes back, if ever. The letter goes to Returned with reason `closed`; it is never sent as ordinary email without the downgrade warning. |
 | 4xx | Malformed or rejected. |
 
 The recipient's post office accepts an envelope only if at least one of its keys is for a device that is active now. An address that has no active device at the moment (for example, its only device becomes active tomorrow) answers `503 no-prekeys` with `Retry-After`: there is nothing to seal for yet. `409 stale-record` is only for an envelope sealed for devices that are no longer active while others are. Devices left out of an envelope get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
+
+The envelope MUST be a letter: a post office rejects `"kind": "old-email"` with 400. The body MUST be the deterministic encoding of the envelope ([section 3.2](#32-encoding)), with the fields of [section 7.2](#72-sealing) only: these bytes are what the recipient's devices get, and a post office answers other bytes with 400. For a reply the client sends the acceptances it holds from the recipient in a header:
+
+```
+DearPost-Meta: <base64url(post-meta)>
+post-meta = {
+  ? "acceptances": [1*2 acceptance]  ; those the sender holds from the recipient, section 13.2
+}
+```
+
+`post-meta` is deterministic CBOR of at most 4096 bytes; fields a post office does not know are ignored, and fields added later come here, never into the envelope. A request without acceptances has no such header. A resumable upload (below) carries the header on `POST /v0/uploads`: the post office keeps it with the upload and reads it when the envelope is complete. Keys name fields exactly as written, case included: `Acceptances` is a field this version does not know. The post office answers 400 to a request with more than one such header, or with one that is empty, malformed, not the deterministic encoding of a map (every field, known or not, in its shortest form and with the keys in the bytewise order of their encodings, [RFC 8949, section 4.2.1](https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1)), a map with no field at all, or has a field of this version without a value. A meta that holds only fields the post office does not know is read as one without acceptances. The header is not covered by the request signature ([section 9.2](#92-authentication)): an acceptance proves itself to the post office that issued it, by its tag, and names the writer and the recipient, so a changed or added one can only make the letter a first letter; a field added later MUST prove itself the same way. The envelope is a reply if one of the acceptances is a valid acceptance that the sender's post office issued, otherwise a first letter ([section 13.2](#132-first-letters)); nothing else the client sends changes that.
 
 **Resumable uploads.** A device SHOULD send an envelope over 1 MiB, or any envelope over a poor link, as a resumable upload, so that a broken connection costs only the bytes in flight:
 
@@ -857,12 +882,14 @@ stream-message = {
 }
 inbox-item = {
   "kind": "envelope" / "return" / "rebind" / "domain",
-  "envelope": envelope,              ; kind "envelope", when at most 64 KiB
+  "envelope": envelope,              ; kind "envelope", when at most 64 KiB, as the sender's device posted it
   "id": bstr .size 16,               ; kind "envelope": its envelope id
   "size": uint,                      ; kind "envelope": length of its encoding
   "return": return-notice,           ; kind "return"
   "rebind": rebind-alert,            ; kind "rebind", section 6.7
-  "domain": domain-alert             ; kind "domain", section 5.3
+  "domain": domain-alert,            ; kind "domain", section 5.3
+  "report_tag": bstr,                ; kind "envelope", on first letters only, section 13.3
+  "acceptances": [* acceptance]      ; kind "envelope", letters only, at most 2: section 13.2
 }
 ack = { "kind": "envelope" / "return" / "rebind" / "domain", "id": bstr .size 16 }
 ```
@@ -890,12 +917,16 @@ A page holds at least one item if any is waiting; the post office bounds its len
 
 An acknowledgement counts only from a device the item waits for. Acknowledging an item that another device holds, or an envelope id for which the device holds nothing, changes nothing.
 
+A client keeps the `report_tag` of a letter while the letter is in Requests, so that the person can report it ([section 9.8](#98-block-and-report)). Replies carry no tag: only first letters can be reported.
+
+The `acceptances` of a letter are the post offices' statements that its sender wrote to this address. The client keeps, per correspondent, the longest-running current one from each post office, and sends them with its lookups, claims and letters to that correspondent ([section 13.2](#132-first-letters)). It cannot check their tags: only the post office that issued one can. It MUST check that each names the sender who signed the letter as `from` and its own address as `to`, and show a letter for which one does not as forged ([section 13.2](#132-first-letters)). The tag and the acceptances are stored with the cached item they belong to, so they reach only the devices of its recipient.
+
 ### 9.7. Device management
 
 - `PUT /v0/address-record?kt_since=<version>` uploads a new signed address record (add or revoke a device) and answers with a `lookup-response`. With key transparency, its proof carries the pending binding of the new version ([section 16.6](#166-pending-bindings)), with the steps from `kt_since`, the last version the device has verified (the previous version if absent). When 4 versions of the address already wait for the tree, it answers `rate-limited`.
 - `GET /v0/kt/history/{address}?since=<version>` returns the versions of the device owner's address record from the last 30 days, with proofs ([section 16.8](#168-monitoring-by-the-owner)).
 - `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole with `409 conflict`.
-- `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.9](#99-replace-the-prekey-stock)).
+- `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.10](#910-replace-the-prekey-stock)).
 - A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)).
 - `GET /v0/push/gateways` returns `{ "gateways": [* push-gateway-descriptor] }`, the push gateways this post office signals through ([section 11.3](#113-gateway-descriptor)). It answers 503 `push-unavailable` when it uses gateways but holds no valid descriptor of any of them, and an empty list when it uses none.
 - `POST /v0/push` registers the device for push signals with `{ "gateway": tstr, "sealed": sealed-push-token }` ([section 11.4](#114-sealed-token-and-handle)). `gateway` is the `url` of one of the gateways above. The post office forwards the sealed token to that gateway, keeps the handle it returns for the device in place of any earlier one, and answers `{ "expires": uint }`. A 400 or 403 from the gateway is passed on to the device; any other failure is 503 `push-unavailable`. A device registering many times an hour gets 429.
@@ -907,9 +938,35 @@ An acknowledgement counts only from a device the item waits for. Acknowledging a
 ### 9.8. Block and report
 
 - `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes. `POST /v0/blocks/remove` takes it off.
-- `POST /v0/reports` reports a sender as abusive. The report contains the sender address and envelope id, never the letter. The post office forwards it to the sender's post office ([section 13.3](#133-reports)).
+- `POST /v0/reports` reports a letter from Requests:
 
-### 9.9. Replace the prekey stock
+  ```
+  report = {
+    "sender": tstr,
+    "envelope_id": bstr .size 16,
+    "reason": "unwanted" / "abuse",
+    "report_tag": bstr                 ; from the inbox item, at most 64 bytes
+  }
+  ```
+
+  The report never contains the letter. The post office answers 204, also for a report it has counted before, 400 without a tag, 403 with `forbidden` if the tag does not match, and 429 above the daily number of reports. It passes reports about senders at other post offices on to them later ([section 13.3](#133-reports)).
+
+### 9.9. Address settings
+
+- `GET /v0/settings` returns the settings of the device's address ([section 12.2](#122-address-settings)):
+
+  ```
+  settings-response = {
+    "settings": address-settings,    ; absent while the owner has stored none: the defaults apply
+    "old_email_here": bool,          ; this post office receives old email for the address's domain
+    "languages": [* tstr]            ; languages the post office can write refusals in
+  }
+  ```
+
+  The client verifies the settings against the address record before it shows them.
+- `PUT /v0/settings` stores new settings signed by the requesting device. The post office answers 403 if they are for another address or signed by another device, 400 if they do not verify, 409 with `conflict` unless `version` is exactly one above the stored version (1 for the first settings), and 204 on success or when the same settings are sent again. It tells the owner's other connected devices.
+
+### 9.10. Replace the prekey stock
 
 `POST /v0/prekeys/replace` swaps the whole one-time stock of a device in one transaction: the post office deletes every one-time prekey it holds for the device and stores the new ones, or it changes nothing.
 
@@ -969,30 +1026,65 @@ A post office keeps a descriptor it fetched of another domain, and fetches it ag
 
 ```
 delivery = {
-  "envelope": envelope,
   "from": tstr,                   ; sender address, vouched for by the sending post office
-  ? "meta": bstr .size (1..4096), ; deterministic CBOR the sending post office adds
-  "sha256": bstr .size 32         ; SHA-256 of the encoded envelope
+  ? "meta": bstr .size (1..4096) .cbor delivery-meta,
+  "sha256": bstr .size 32,        ; SHA-256 of the encoded envelope
+  "envelope": envelope            ; as the sender's device posted it
+}
+delivery-meta = {
+  ? "acceptance": acceptance,          ; the sending post office's statement that "from" wrote to the recipient, section 13.2
+  ? "acceptances": [1*2 acceptance],   ; those of the sender's post-meta that the sending post office did not issue
+  ? "report_tag": bstr                 ; first letters only: the sending post office's delivery tag, 1 to 44 bytes, section 13.3
 }
 ```
 
-The receiving post office uses `from` for budgets, blocks, reports and cache shares. The recipient's client verifies the real sender from the signed letter inside the envelope.
+The envelope is the bytes the sender's device posted, unchanged. Everything else the sending post office says about it is in `meta`, deterministic CBOR wrapped in a byte string, outside the envelope, so the envelope arrives byte for byte as the device sealed it, and `meta` is not part of the envelope's name. Fields a post office does not know in `meta` are ignored, and fields added later come into `meta`, never next to it. A delivery without anything to say has no `meta`. Keys name fields exactly as written, case included. One whose `meta` is malformed, over 4096 bytes, not the deterministic encoding of a map (every field, known or not, in its shortest form and with the keys in the bytewise order of their encodings), a map with no field at all, or has a field of this version without a value is answered 400, and so is one that is not exactly the deterministic encoding of `from`, `meta`, `sha256` and `envelope`, in that order. A `meta` that holds only fields the receiving post office does not know says nothing to it.
 
-`meta`, when present, holds one item of deterministic CBOR, at most 4 KiB, that the sending post office says about the envelope besides its sender. It travels outside the envelope, so the envelope arrives byte for byte as the device sealed it, and it is not part of the envelope's name. A delivery with an empty `meta`, a larger one or one that is not a single CBOR item is answered 400 `bad-request`. A post office sends `meta` only when it has something to say.
+In that order `envelope`, the longest key, is always the last field, so a post office reads the sender, the meta and the envelope's hash first and streams the envelope into its cache ([section 8.3](#83-bounded-cache-and-backpressure)). `sha256` names the envelope for repeats ([section 8.2](#82-storing-an-envelope)); a delivery whose envelope does not match it is answered 400 `bad-request` and nothing of it is kept. A delivery body is at most 8 KiB larger than its envelope, and one over 1 MiB MUST carry `DearPost-Body-SHA256`.
 
-In the deterministic encoding `from`, `meta` and `sha256` come before `envelope`, so a post office reads the sender, the meta and the envelope's hash first and streams the envelope into its cache ([section 8.3](#83-bounded-cache-and-backpressure)). `sha256` names the envelope for repeats ([section 8.2](#82-storing-an-envelope)); a delivery whose envelope does not match it is answered 400 `bad-request` and nothing of it is kept. A delivery body is at most 8 KiB larger than its envelope, and one over 1 MiB MUST carry `DearPost-Body-SHA256`.
+The receiving post office uses `from` for budgets, blocks, reports and cache shares, and `acceptances` to tell a reply from a first letter by its own acceptance ([section 13.2](#132-first-letters)). For a first letter it keeps `report_tag` with the cached envelope, so that a report can be passed back ([section 10.5](#105-reports)); it ignores the tag of a reply and a tag longer than 44 bytes. It passes `acceptance` on to the recipient's devices, unchecked, if it names `from`, the recipient and the sender's domain, together with an acceptance of its own ([section 13.2](#132-first-letters)). It rejects envelopes of kind `old-email` with 400 and applies its own budgets of first letters, answering 429 with `first-letter-limit`. An envelope for an address that does not exist gets 404 `no-such-address`, so a delivery tells whether an address exists just as a lookup does: it takes from the same budgets of missing addresses as lookups and claims, before the answer, and gets 429 while they are spent ([section 13.5](#135-prekey-claims)). The recipient's client verifies the real sender from the signed letter inside the envelope, and checks that the acceptances name the same sender ([section 13.2](#132-first-letters)).
 
-The answers are those of [section 9.5](#95-send-an-envelope): 202 once the envelope is on stable storage ([section 8.2](#82-storing-an-envelope)), and, before the envelope is read and one step after the headers, for a retry of an envelope already accepted, whatever the shares; 503 `cache-full` with `Retry-After` when it does not fit ([section 8.3](#83-bounded-cache-and-backpressure)), 413 `too-large` when it never will; 408 `slow-upload` when the delivery came too slowly, which the sending post office treats as a lost answer; `409 stale-record` and `410 address-closed`, which the sender's post office passes on to the sending device unchanged, with its `Retry-After` and `move`. A post office that delivers an envelope again after a lost answer sends the same envelope; it is a repeat by its `sha256`, however the delivery around it differs.
+The answers are otherwise those of [section 9.5](#95-send-an-envelope): 202 once the envelope is on stable storage ([section 8.2](#82-storing-an-envelope)), and, before the envelope is read and one step after the headers, for a retry of an envelope already accepted, whatever the shares; 503 `cache-full` with `Retry-After` when it does not fit ([section 8.3](#83-bounded-cache-and-backpressure)), 413 `too-large` when it never will; 408 `slow-upload` when the delivery came too slowly, which the sending post office treats as a lost answer; `409 stale-record` and `410 address-closed`, which the sender's post office passes on to the sending device unchanged, with its `Retry-After` and `move`. A post office that delivers an envelope again after a lost answer sends the same envelope; it is a repeat by its `sha256`, however the delivery around it differs, a new day in the `report_tag` of its `meta` included.
 
 ### 10.3. Look up and claim prekeys
 
-`GET /v0/federation/address/{address}` and `POST /v0/federation/address/{address}/prekeys` behave like their client counterparts, including `kt_since` and the key transparency proof, and `410 address-closed` with `move`, and are rate-limited per requesting registrable domain. The client's post office passes such answers on unchanged.
+`POST /v0/federation/address/{address}` (look up) and `POST /v0/federation/address/{address}/prekeys` (claim) behave like their client counterparts, including `kt_since` and the key transparency proof, and `410 address-closed` with `move`, and are rate-limited per requesting registrable domain. The client's post office passes such answers on unchanged. Both name the writer in the body, which the request signature covers:
 
-### 10.4. Returns and reports
+```
+lookup-request = {
+  "from": tstr,                  ; the address that asks; on the signing domain, else 403
+  "acceptances": [* acceptance]  ; optional, at most 2: those the writer holds from the address
+}
+claim-request = {
+  "from": tstr,                  ; the address that will write; on the signing domain, else 403
+  "acceptances": [* acceptance]  ; optional, at most 2
+}
+```
 
-`POST /v0/federation/returns` carries `{ "return": return-notice, "to": tstr }`, where `to` is the sender address, with any reason of [section 8.4](#84-returns). `POST /v0/federation/reports` carries abuse reports.
+In v0.1 the body is required for both: a request without it gets 400 with `bad-request` and a message that the writer is missing. The sender's post office passes on the acceptances its client sent ([sections 9.3](#93-look-up-an-address) and [9.4](#94-claim-prekeys)), except those it issued itself: they mean nothing to the other post office. A client request never names `from`.
 
-### 10.5. Key transparency
+Both are limited per writer and recipient, per recipient device and requesting domain, and, for addresses that do not exist, per writer and per requesting domain ([section 13.5](#135-prekey-claims)). A request with a valid acceptance from the address passes the limits for addresses that do not exist and may take one-time prekeys from the reserve.
+
+### 10.4. Returns
+
+`POST /v0/federation/returns` carries `{ "return": return-notice, "to": tstr }`, where `to` is the sender address, with any reason of [section 8.4](#84-returns).
+
+### 10.5. Reports
+
+`POST /v0/federation/reports`, signed by the domain of the person who reported, passes a report to the sender's post office ([section 13.3](#133-reports)):
+
+```
+federated-report = {
+  "sender": tstr,
+  "envelope_id": bstr .size 16,
+  "reason": "unwanted" / "abuse",
+  "report_tag": bstr                   ; the delivery tag the sender's post office issued
+}
+```
+
+The reporter's address is not included. The sender's post office answers 202, also for a report it has counted before or no longer counts ([section 13.3](#133-reports)), 400 if the tag is empty or longer than 44 bytes, 403 with `forbidden` if the delivery tag is not its own for this first letter, sender and reporting domain, 404 if the sender is not its address, and 429 above its limit.
+
+### 10.6. Key transparency
 
 Post offices fetch heads of each other's logs for their clients, and witnesses fetch updates and receive heads to cosign. The endpoints are listed in [section 16.12](#1612-generations-endpoints-and-errors).
 
@@ -1203,18 +1295,143 @@ The keyed hashes use a random key per process that is never written down. A rest
 
 ## 12. Old email
 
-This section is informative for post offices that accept ordinary email.
+Old email is ordinary SMTP email. DearPost does not exist to receive it. A post office accepts it only so that people who still write by ordinary email reach a DearPost address while they move, and every rule below helps them leave it: mass mail never enters, the owner can turn old email off, and a refusal invites the sender to DearPost. A post office MAY receive old email. If it does, this section is normative.
 
-- A post office MAY accept SMTP mail for its addresses, either with its own SMTP listener or behind an existing mail server through LMTP.
-- At the SMTP `RCPT` stage, the mail server asks the post office whether the address exists and whether its owner accepts old email. If not, the mail is rejected with a short message that invites the sender to DearPost.
-- Bulk mail is rejected at receipt by technical markers, without reading content: `List-Unsubscribe`, `Precedence: bulk`, and known bulk-sending services.
-- Accepted mail is spam-filtered, sealed immediately into an envelope of type `old-email` to the recipient's devices exactly like a letter, and the plaintext is discarded.
-- A post office MUST NOT send ordinary email on behalf of users. Clients hand replies to ordinary email addresses to the user's own mail app.
-- Domains that host only DearPost addresses SHOULD publish `v=spf1 -all` and a DMARC policy of `reject`, so that ordinary email claiming to come from them is rejected everywhere.
+### 12.1. Channels
+
+An address has two independent channels: envelopes, found through discovery ([section 5](#5-discovery)), and old email, found through the MX records of its domain. The domain owner decides where each one leads:
+
+- **DearPost only.** MX leads to the post office, directly or through a front mail server ([section 12.7](#127-behind-a-mail-server)), or there is no MX. Old email for DearPost addresses is received as described here.
+- **Mixed domain.** MX leads to another provider. Old email stays with that provider, this section does not apply, and the address settings ([section 12.2](#122-address-settings)) have no effect. The post office tells the owner's clients with `"old_email_here": false` ([section 9.9](#99-address-settings)).
+- **Old email only.** The domain has no post office. Its addresses are ordinary email.
+
+A post office knows from its configuration the domains whose MX leads to it, its **old email domains**.
+
+### 12.2. Address settings
+
+```
+address-settings = {
+  "v": "0.1",
+  "address": tstr,
+  "version": uint,                   ; 1 for the first settings, +1 on every change
+  "old_email": bool,                 ; accept old email
+  "language": tstr,                  ; BCP 47 tag of the refusal text
+  "device_id": bstr .size 16,        ; the signing device
+  "sig": hybrid-signature            ; object type "address-settings", by that device's key
+}
+```
+
+- Settings are a separate object, not part of the address record. They concern only the owner's own post office, are never shown to other people and change without touching key transparency.
+- A device listed in the address record signs them, so the post office cannot invent them and every device of the owner can check what the post office applies. Settings signed by a device that was revoked later still verify: they stay in force until the owner changes them.
+- An address without settings uses the defaults: old email accepted, refusals in English (`"en"`). Clients recommend this default at registration and explain it: a friend's letter from an ordinary address arrives and the friend can be invited from it, while a refused friend gets a notice of non-delivery that people rarely read.
+- `language` is lower case, `language[-subtag]...`, with a primary subtag of 2 or 3 letters and at most 35 characters ([RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)).
+
+### 12.3. Recipients
+
+A post office decides on every recipient at the SMTP `RCPT` stage, or when a front mail server asks ([section 12.7](#127-behind-a-mail-server)). Everything that can be decided before the message arrives is decided there, temporary limits and the cache room an accepted recipient needs included ([section 12.6](#126-delivery)). Refused mail therefore never enters, and the notice of non-delivery comes from the sender's own mail server. The post office sends no mail of its own ([section 12.9](#129-sending)). The rules apply in this order:
+
+1. **Other domains.** A recipient outside the old email domains is not a DearPost address here. The built-in receiver refuses it with `550 5.7.1` (no relaying). A front mail server decides on it itself.
+2. **Role addresses.** `postmaster`, `abuse`, `hostmaster`, `webmaster`, `security` and `noc` ([RFC 2142](https://www.rfc-editor.org/rfc/rfc2142)) and the bare `<Postmaster>` lead to the operator. Either a front mail server keeps them or the post office delivers them to a DearPost address named in its configuration. A built-in receiver MUST take mail for postmaster ([RFC 5321, section 4.5.1](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.1)). Rules 4 to 6 and [section 12.4](#124-mass-mail) do not apply to role addresses: complaint reports are automatic mail.
+3. **Unknown addresses.** An address that does not exist is refused with `550 5.1.1`, unless it is a reserved name ([section 4.2](#42-reserved-names)) kept by a front mail server, which then decides. Unknown recipients are counted per client network (IPv4 /32, IPv6 /64). A network that tries too many gets `450 4.7.1` for every recipient for a while, so that the answers do not reveal which addresses exist.
+4. **Senders.** The null reverse-path `<>` and an envelope sender at a bulk sending service ([section 12.4](#124-mass-mail)) are refused with `550 5.7.1`. So is an envelope sender on one of the post office's old email domains, unless that domain also sends ordinary email from mailboxes of a front mail server: these domains send no ordinary email ([section 12.9](#129-sending)), so the sender is forged. A domain the post office serves only for envelopes (a mixed domain) sends ordinary email from its own provider, and its senders are not forged.
+5. **Old email turned off.** If the settings say `"old_email": false`, the recipient is refused with `550 5.7.1` and the refusal text: in the owner's language (the exact tag, then its primary subtag, then English), naming the address and ending with an invitation link ([section 7.5](#75-invitations)) without a token, which carries the address and the fingerprint of its identity key. For example:
+
+   ```
+   550 5.7.1 anna@writeme.here receives letters only through DearPost, calm mail for the people you care about, where only the recipient can read a letter. Write there, it is free: https://dearpost.app/invite#o2dhZGRyZXNz...
+   ```
+
+   SMTP replies are US-ASCII ([RFC 5321, section 4.2](https://www.rfc-editor.org/rfc/rfc5321#section-4.2); [RFC 6531, section 3.7.4.2](https://www.rfc-editor.org/rfc/rfc6531#section-3.7.4.2)), so languages in other scripts are written in a common Latin transliteration.
+6. **Size and limits.** A declared size ([RFC 1870](https://www.rfc-editor.org/rfc/rfc1870)) above the largest old email the post office takes is refused with `552 5.3.4`. Temporary limits ([section 12.6](#126-delivery)) are answered with temporary replies: the hourly number for the address `451 4.7.1`, the address's share of the cache `452 4.2.2`, the share of all old email `452 4.3.1`, no device to seal to `450 4.2.0`, the daily volume of the client network `451 4.7.1`.
+7. **Accepted.** Otherwise the recipient is accepted with `250 2.1.5`.
+
+Over SMTP a message has one reply after `DATA`, so a role address, which takes automatic mail, and a DearPost address, which does not, cannot share one message: the second kind in a transaction gets `452 4.5.3` and the sender's server sends it separately ([RFC 5321, section 4.5.3.1.10](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.3.1.10)).
+
+The post office decides again when the message arrives, so that settings changed in between apply.
+
+### 12.4. Mass mail
+
+Mailing lists, newsletters, receipts, notifications, confirmation codes and other automatic mail are refused when they arrive. They are recognised by technical signs only, never by reading the text:
+
+- the null reverse-path `<>`. DearPost addresses send no ordinary email, so a bounce or receipt addressed to them answers forged mail;
+- mailing list header fields: `List-Id`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Subscribe`, `List-Post`, `List-Help`, `List-Owner`, `List-Archive` ([RFC 2369](https://www.rfc-editor.org/rfc/rfc2369), [RFC 2919](https://www.rfc-editor.org/rfc/rfc2919), [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058));
+- `Precedence: bulk`, `list` or `junk`;
+- `Auto-Submitted` with any value other than `no` ([RFC 3834](https://www.rfc-editor.org/rfc/rfc3834));
+- `Content-Type: multipart/report`: delivery and read notifications ([RFC 6522](https://www.rfc-editor.org/rfc/rfc6522));
+- feedback-loop and sending-service fields such as `Feedback-ID`, `X-SES-Outgoing`, `X-Mailgun-Sid`, `X-SG-EID`, `X-Mandrill-User` and `X-PM-Message-Id`;
+- envelope senders at the domains of bulk sending services.
+
+The null reverse-path and sender domains are refused at `RCPT`. Header signs are known only after `DATA`: the built-in receiver refuses such mail with `550 5.7.1` and a short explanation that the address takes letters from people only; behind a front mail server the milter refuses it in the session, and over LMTP the post office drops it instead ([section 12.7](#127-behind-a-mail-server)). Operators MAY add signs. A front mail server that serves only DearPost domains MAY also apply the header signs itself (for example with Postfix `header_checks`).
+
+### 12.5. Sealing
+
+Accepted mail is sealed at once, before anything reaches a disk:
+
+```
+old-email = {
+  "v": "0.1",
+  "to": tstr,                        ; the DearPost address it was delivered to
+  "envelope_id": bstr .size 16,      ; equal to the envelope's
+  "received": uint,                  ; Unix time of receipt, rounded down to the minute
+  "mail_from": tstr,                 ; SMTP reverse-path without brackets, "" for <>; in a notice, a domain or "", section 12.7
+  "from": tstr,                      ; body of the From header field, unfolded; for display, not verified; empty in a notice
+  "message": bstr,                   ; the RFC 5322 message with the trace fields the post office added; empty in a notice
+  ? "undelivered": true,             ; a notice that a message could not be delivered, section 12.7
+  "office": tstr,                    ; the domain of "to"
+  "sig": hybrid-signature            ; object type "old-email", by the domain key of that post office
+}
+```
+
+- `mail_from` and `from` are valid UTF-8 of at most 2048 bytes: invalid bytes become U+FFFD, and C0 and C1 control characters other than tab and the bidirectional controls U+202A to U+202E and U+2066 to U+2069 are removed, so a display name cannot reorder what the client shows next to it. `message` is at most 30 MiB, and empty exactly when `undelivered` is present. A notice has an empty `from`, and its `mail_from` is the domain of the reverse-path, what follows its last `@`, only if SPF authenticated it ([section 12.7](#127-behind-a-mail-server)); otherwise it is empty. A notice never names a sender address: a client MUST reject one whose `mail_from` holds an `@`.
+- The header section of `message` ends at the first line that is neither a header field nor the continuation of one, as Postfix reads it, so that the post office, the filters of a front mail server and clients agree on the fields of a message. A field starts with a name of printable US-ASCII characters other than colon, then optional spaces or tabs and a colon; a continuation starts with a space or a tab and follows a field or a continuation. Any other line ends the header section, an empty line included; a line that is not empty is then the first line of the body. A line with any other byte before its colon, such as a bare CR, is not a field. A post office refuses a message whose header section has a line longer than 998 characters ([RFC 5322, section 2.1.1](https://www.rfc-editor.org/rfc/rfc5322#section-2.1.1)), or ends at a line of exactly 998 characters that is not empty, which is how a mail server that folds long lines leaves a longer one ([section 12.7](#127-behind-a-mail-server)): it and the filters before it would not agree on the fields of such a message.
+- The post office adds `Return-Path` and one `Received` field ([RFC 5321, section 4.4](https://www.rfc-editor.org/rfc/rfc5321#section-4.4)) with the client's greeting name, its own host name, the protocol (`SMTP`, `ESMTP`, `ESMTPS`, `LMTP`, with the `UTF8` prefix for SMTPUTF8; [RFC 3848](https://www.rfc-editor.org/rfc/rfc3848), [RFC 6531](https://www.rfc-editor.org/rfc/rfc6531)) and the time. It MUST NOT add the client's IP address.
+- The post office takes the last-resort prekey ([section 6.3](#63-prekeys)) of every active device of the address, encrypts `cbor(old-email)` and seals the content key exactly as in [section 7.2](#72-sealing), steps 4 to 6, and builds an envelope with `"kind": "old-email"`. It MUST NOT use one-time prekeys: anyone can send old email without an account, and the post office saw the plaintext anyway, so one-time prekeys would add no secrecy and could be drained. Devices keep the last-resort prekey after opening old email.
+- The envelope id is `HMAC-SHA-256(k, to, mail_from, SHA-256(message as received))`, cut to 16 bytes, where `k` is a key only this post office knows and every input is prefixed with its 4-byte length. A message retried after a lost reply gets the same id. The post office remembers a keyed hash of the ids it delivered for 24 hours and answers a retry with `250` without sealing it again; clients discard any duplicate that still arrives ([section 7.3](#73-opening)).
+- Only the recipient's post office makes old email. A post office MUST reject envelopes of kind `old-email` from clients ([section 9.5](#95-send-an-envelope)) and from other post offices ([section 10.2](#102-deliver-an-envelope)).
+- Buffers that hold the message are bounded and wiped after sealing. Sealing has a memory bound of its own, apart from messages being received, taken only once a sealer is free, so that messages waiting to be sealed hold none of it and messages being received never starve sealing. Together the bounds hold at least one message of the largest size being received and sealed, about five times that size. The plaintext is never written to disk.
+
+A device opens such an envelope as in [section 7.3](#73-opening), step 1, decodes `old-email`, checks that `to` is its own address, that `envelope_id` equals the envelope's and that `office` is its own domain, and verifies `sig` with the domain key from the verified descriptor of its own post office ([section 5.1](#51-finding-a-post-office)). Old email has no sender identity: there is no trust on first use, no acceptance and no report tag. Clients show it in Old Email, never among letters. A notice is neither a letter nor old email to read: it never causes a notification of its own, and from the next delivery hour on the client shows it as one quiet line in Old Email: "An ordinary email to you from `<domain>` could not be delivered.", where `<domain>` is `mail_from`, or "An ordinary email to you from an unknown sender could not be delivered." when `mail_from` is empty. The client never shows text from the message, which nobody authenticated.
+
+### 12.6. Delivery
+
+- Old email is cached like an envelope, a connected device gets it at once ([section 8.2](#82-storing-an-envelope)), and it is deleted after acknowledgement or after 3 days. Old email matters less than letters, and a short life keeps one sender from holding the cache for a week.
+- There are no returns. Old email that nobody picked up is deleted silently: a return would go to an address that may be forged. The recipient gets a notice only for a message a front mail server could not hand over for 3 days ([section 12.7](#127-behind-a-mail-server)).
+- All old email together takes at most a quarter of the cache, so it never crowds out letters. When that share or the cache is full, the post office answers `452 4.3.1` and the sender's mail server retries later, as ordinary email always does. At `RCPT` a post office only checks the limits below; it reserves nothing there, so a client that names recipients and never sends the message holds no room and spends no limit. The limits are counted, and the room taken, only for a message that has arrived whole: by the built-in receiver when it stores the message, and behind a front mail server when the policy check at the end of data admits it ([section 12.7](#127-behind-a-mail-server)). A message refused or deferred at a later step spends nothing. Reference limits, all checked at `RCPT` and again on arrival:
+  - one address holds at most 2 messages of the largest size or 1% of the cache, whichever is more (`452 4.2.2`);
+  - one client network (IPv4 /32, IPv6 /64) sends at most 2 messages of the largest size or a thirty-second of the cache a day, whichever is more (`451 4.7.1`);
+  - each address receives at most 60 old emails an hour (`451 4.7.1`);
+  - when no device of the address can take a sealed message, the answer is `450 4.2.0`.
+- Over LMTP the post office gives one reply per recipient. Over SMTP, which has one reply per message, any temporary failure makes the reply temporary, and a mix of delivered and refused recipients is answered `451 4.3.0`, so the sender retries. The remembered envelope ids keep the retry from delivering twice and from sealing again.
+
+### 12.7. Behind a mail server
+
+A post office can stand behind an existing mail server, for example Postfix, that keeps its own mailboxes on the same domains:
+
+- **LMTP** ([RFC 2033](https://www.rfc-editor.org/rfc/rfc2033)) carries messages for DearPost addresses from the mail server to the post office, with one reply per recipient after `DATA`. The mail server has accepted the message by then, so any permanent refusal, at `MAIL`, `RCPT` or `DATA`, would make it send a notice of non-delivery to a sender that may be forged. The post office therefore never refuses permanently over LMTP on its own: it accepts every sender the mail server accepted, reading the reverse-path as an opaque string whose domain follows its last `@` (Postfix accepts senders that [RFC 5321](https://www.rfc-editor.org/rfc/rfc5321) does not), ignores `MAIL` parameters it did not offer, accepts every recipient at `RCPT`, decides at `DATA` as in [section 12.3](#123-recipients), and answers what it refuses, a declared or real size over the limit included, with `250 2.0.0 Not delivered: <reason>` and drops it. Mail for an address that was a DearPost address once and is gone is dropped like other refused mail, whether or not its sender is authenticated: a notice of non-delivery could go to a forged sender. A recipient that was never a DearPost address, which the mail server routed to it by mistake, gets `451 4.3.0`, however long the message has waited, so that the mail stays in the mail server's queue, where its operator sees it, until the route is fixed or the mail server's queue lifetime ends, when the mail server returns it to its sender. A bare CR is read as Postfix reads it before it passes a message on (measured with Postfix 3.7): CRs right before the LF of a line are dropped, however many, and every other CR becomes a space; where the header section ends follows from the text as changed ([section 12.5](#125-sealing)), so a Postfix in front, which never passes a bare CR on, and any other mail server in front are read alike. A bare LF, which Postfix never sends, drops the message. Postfix folds lines longer than 998 characters when it passes a message on over LMTP, and cuts a field name that long into a line without a colon; the mail server SHOULD pass lines on unfolded (Postfix `lmtp_line_length_limit = 0`), and the post office refuses such a message either way ([section 12.5](#125-sealing)). A recipient that the policy check admitted at the end of data (below) is not held to the hourly and network limits again: only the room of the cache and of old email can still defer it.
+  Temporary replies stay temporary, so the mail server retries, until the message has waited 3 days: once the date of the topmost `Received` field, which the mail server added when it accepted the message, is more than 72 hours old, a temporary failure ends the message. This includes a message too large for the receiving memory of the post office, which reads only its first 64 KiB to decide. The recipient then gets a notice ([section 12.5](#125-sealing)), at most 20 in any 24 hours per address, sealed like old email but outside the share of old email, with the domain of the reverse-path in `mail_from` only if SPF authenticated it as below and an empty `mail_from` otherwise; and the sender gets a notice only if it is authenticated: the post office answers `554 5.x.x Not delivered within 3 days: <reason>`, so that the mail server writes a notice to the sender, if the mail server's own `Authentication-Results` field ([RFC 8601](https://www.rfc-editor.org/rfc/rfc8601)), recognised by an authserv-id configured at the post office and present exactly once, shows `spf=pass` with an `smtp.mailfrom` in the domain of the reverse-path; otherwise it answers `250 2.0.0 Not delivered: <reason>`. A notice goes to the reverse-path, which only SPF authenticates: `dmarc=pass` or `dkim=pass` alone never counts, since they vouch for the `From` field, and a signed message can be sent again with any reverse-path. A post office without a configured authserv-id never makes the mail server write a notice. The mail server MUST keep messages longer than 3 days (Postfix `maximal_queue_lifetime`, 5 days by default), MUST add that field itself, and MUST remove fields that claim its authserv-id from incoming mail. Limits on LMTP sessions for errors and refused recipients do not apply to the trusted mail server.
+- **Policy delegation** ([Postfix SMTPD_POLICY_README](https://www.postfix.org/SMTPD_POLICY_README.html)): the mail server asks at `RCPT`, with the declared `size`, and again at `END-OF-MESSAGE` with the real size. At `RCPT` the post office applies [section 12.3](#123-recipients), reserving and counting nothing, and answers `DUNNO` for accepted recipients and for addresses that are not DearPost addresses, so the mail server's other restrictions still apply, and an access reply such as `550 5.1.1 ...`, `550 5.7.1 <refusal>`, `552 5.3.4 ...` or `450 4.7.1 ...` otherwise. While a client network waits after too many unknown recipients, every address in the old email domains that could be a DearPost address gets `450 4.7.1`, existing or not, so the answers do not tell which exist; addresses in other domains and reserved names, which only the mail server can keep, still get `DUNNO`. At `END-OF-MESSAGE`, with the real size and the queue id, it admits the message: it checks the size, the daily volume of the client network and, for each DearPost recipient, the hourly number and the room; it reserves that room, in memory, for at most 10 minutes, until the mail server hands the message over by LMTP; it counts the hour and the network's volume; and it remembers the admitted recipients under a keyed hash of the queue id for 4 days, as long as the mail server may retry. The room one client network holds at once stays within its daily volume. It refuses the message only when all its recipients are DearPost addresses, with the first refusal: the mail server's own mailboxes are not the post office's to refuse for. A message with other recipients goes on, admitted for the DearPost recipients that pass. A message that is refused or aborted later (by the milter, or by the mail server) gets back what was reserved and counted for it. The mail server SHOULD use unique queue ids (Postfix `enable_long_queue_ids`), by which LMTP knows an admitted message from the topmost `Received` field. The client address in the request is used in memory only, for the limits of sections [12.3](#123-recipients) and [12.6](#126-delivery). A refusal text is at most 480 characters and never cuts the invitation link: a long text gives way to a shorter one, then to the link alone.
+  The post office follows a message by the `instance` attribute from its first `RCPT` request to `END-OF-MESSAGE`: its DearPost recipients and whether it has one that is not. Postfix must reach the policy check for every recipient: it comes after `reject_unauth_destination` and before any `permit` that mail from the internet could match. The mail server MUST skip the check when the post office does not answer (Postfix `default_action=DUNNO`), so that its own mailboxes never wait for the post office.
+- **Milter** ([Postfix MILTER_README](https://www.postfix.org/MILTER_README.html), protocol version 6): at the end of the message, before the mail server queues it, the post office decides as it would over LMTP: the header signs of mass mail ([section 12.4](#124-mass-mail)), a header section too large, a header line too long ([section 12.5](#125-sealing)), the real size, and each recipient again with the room reserved for this message counted as its own. When every recipient is a DearPost address it refuses the message in the SMTP session if any recipient gets a temporary failure (with that reply) or if every recipient is refused (with the first refusal), so that the sending server, not the front one, writes any notice. Otherwise the message goes on: a message that also has recipients of the mail server's own mailboxes is never refused here, and one reply cannot refuse a message for some DearPost recipients and deliver it to others; LMTP then drops it for those it refuses. It knows the message by the queue id (macro `i`), so that a refusal, or an abort of the message before its end, gives back only what the policy check reserved for this message. The milter asks for no reply to the intermediate steps, changes nothing in the message, counts the body only by its length, holds the packets it reads within its memory bound, and lets through, undecided, a message it cannot judge, such as one whose header section exceeds its memory. The mail server SHOULD let mail through when the milter does not answer (Postfix `default_action=accept`): LMTP still decides.
+- **Socketmap** ([socketmap_table(5)](https://www.postfix.org/socketmap_table.5.html)): the map `recipient` answers `OK dearpost` for DearPost addresses in the old email domains, and for the role addresses there when the post office delivers them to an address of its configuration ([section 12.3](#123-recipients)), and `NOTFOUND` otherwise (for `virtual_mailbox_maps`, after the mail server's own maps, so that role addresses the mail server keeps as its own mailboxes stay with it). While the post office accepts connections but does not answer, Postfix waits for its fixed socketmap time limit of 100 seconds before it gives a DearPost address a temporary error, and a message for a DearPost address and the mail server's own mailboxes together waits as long, about 105 seconds in all, before the mail server takes it for its own mailboxes (measured with Postfix 3.7). The map `transport` answers `OK <next hop>` with the LMTP next hop for the same addresses. A mail server with mailboxes of its own SHOULD NOT use it: Postfix asks every map in `transport_maps` for the full address of every recipient and defers the message when one cannot answer, so the mail of its own mailboxes would wait while the post office is down. It routes the old email domains to LMTP with a static map instead, with its own mailboxes there kept on their usual transport.
+- These services accept only trusted networks or local unix sockets.
+- The mail server's spam filter checks old email before it reaches the post office. The post office never stores its plaintext. The mail server writes every message to its queue on disk before it delivers it (Postfix always does), and keeps a message it could not hand over there, in plaintext, until it is delivered or ends: while the post office is down or defers it, for up to 3 days, and for up to the mail server's queue lifetime if the post office is down longer. The operator SHOULD keep the mail server's queue on an encrypted disk, and SHOULD watch that the post office is up: a message that outlives the queue lifetime makes the mail server write a notice to its sender, who may be forged.
+
+### 12.8. Built-in receiver
+
+A post office MAY be the MX of its domains itself. Its SMTP receiver ([RFC 5321](https://www.rfc-editor.org/rfc/rfc5321)):
+
+- offers STARTTLS ([RFC 3207](https://www.rfc-editor.org/rfc/rfc3207)) with a certificate for its host name, SIZE ([RFC 1870](https://www.rfc-editor.org/rfc/rfc1870)), 8BITMIME ([RFC 6152](https://www.rfc-editor.org/rfc/rfc6152)), SMTPUTF8 ([RFC 6531](https://www.rfc-editor.org/rfc/rfc6531)), PIPELINING ([RFC 2920](https://www.rfc-editor.org/rfc/rfc2920)) and ENHANCEDSTATUSCODES ([RFC 2034](https://www.rfc-editor.org/rfc/rfc2034));
+- discards input that a client pipelined after `STARTTLS`;
+- recognises the end of data only as `CRLF . CRLF` and refuses a message with a bare CR or LF with `550 5.5.2`, which rules out SMTP smuggling;
+- bounds open connections in total, per client network (IPv4 /32, IPv6 /64) and per IPv6 /48, messages per connection, recipients per message (at least 100), protocol errors, refused recipients, commands that carry no mail (`NOOP`, `RSET`, `VRFY`, `HELP`, repeated greetings) and the memory of messages in transit, reserving memory as data arrives rather than by the declared size; refuses ESMTP parameters after a plain `HELO` and replaces any `Return-Path` field the message brings ([RFC 5321, section 4.4](https://www.rfc-editor.org/rfc/rfc5321#section-4.4)); keeps the timeouts of [RFC 5321, section 4.5.3.2](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.3.2), shortened under load; and cuts off clients that send data slower than a minimum rate;
+- logs no IP addresses.
+
+### 12.9. Sending
+
+A post office MUST NOT send ordinary email: no submission for users, no automatic replies, no notices of non-delivery of its own. Clients hand messages for ordinary email addresses to the user's own mail app. Domains that host only DearPost addresses SHOULD publish SPF `v=spf1 -all` and a DMARC policy of `reject`, so that ordinary email claiming to come from them is refused everywhere. A domain that also has ordinary mailboxes on a front mail server publishes SPF for that server only, and DMARC `reject`.
 
 ## 13. Abuse resistance
 
-Defences react to behaviour that people do not show, such as writing to thousands of strangers. Honest users should never notice them. Exact thresholds are left to each post office.
+Defences react to behaviour that people do not show, such as writing to thousands of strangers. Honest users should never notice them. Exact values are left to each post office; the values given here are those of the reference post office.
 
 ### 13.1. Registration
 
@@ -1228,15 +1445,87 @@ Defences react to behaviour that people do not show, such as writing to thousand
 
 ### 13.2. First letters
 
-A letter to someone who has not accepted the sender, and an address lookup, spend the sender's **first-contact budget**. The budget is generous for a person, grows as recipients accept the sender, and shrinks when they decline or report. Letters to existing contacts never spend it.
+Writing to someone accepts them. The post offices of a letter state this themselves, so that whether a letter is a reply never depends on the other person's client:
 
-The recipient's post office keeps a separate budget per sending domain. A domain it has never seen starts with a small budget that grows with age and acceptance.
+```
+acceptance = {
+  "v": "0.1",
+  "from": tstr,                      ; the address that wrote
+  "to": tstr,                        ; the address it wrote to
+  "office": tstr,                    ; the domain it is issued under: that of "from" or of "to"
+  "expires": uint,                   ; Unix time, a multiple of 86400
+  "tag": bstr                        ; 1 to 32 bytes, opaque, checked only by the post office that issued it
+}
+```
+
+Each post office that handles a letter issues one: the writer's post office when it takes the letter (`office` is the domain of `from`), sent along with the delivery ([section 10.2](#102-deliver-an-envelope)), and the recipient's post office when it delivers the letter (`office` is the domain of `to`). A post office that serves both people issues one. The recipient's devices get them with the letter ([section 9.6](#96-receive-envelopes)), outside the ciphertext; both post offices see who writes to whom anyway, so they reveal nothing new. A client keeps, per correspondent, the longest-running current acceptance from each post office, at most 2, and sends them with its lookups, claims and letters to that correspondent: with a letter in its `DearPost-Meta` header ([section 9.5](#95-send-an-envelope)), never in the envelope.
+
+An envelope is a **reply** if it comes with a current acceptance, issued by the post office that checks it, stating that the envelope's recipient wrote to its sender. Any other envelope is a **first letter**: it starts a conversation the recipient has not accepted. A post office checks only acceptances it issued itself, from the tag alone, at the current time: it keeps no records and asks nobody. An acceptance is current until `expires`, 400 days after the end of the key epoch it was issued in (below), and one that expires later than a post office would issue now is not current, so it cannot be dated ahead. Acceptances are created by writing, never by reading, so the rule needs no read receipts and tells nobody when a letter was opened. Clients cannot check acceptances and need not: one that does not verify only makes the letter a first letter.
+
+The reference tag, compared in constant time, is
+
+```
+tag = epoch || HMAC-SHA-256(k_epoch, "acceptance", from, to, office, expires)[0..16]
+```
+
+where `epoch` is the 4-byte big-endian number of the key epoch, 90 days long, counted from 1970, `k_epoch` is a random key of that epoch that only that post office knows, `expires` is 8 bytes big-endian and equals the end of the epoch plus 400 days, and every MAC input is prefixed with its 4-byte length. A post office makes a new key for each epoch and keeps it until the last acceptance made with it has expired, so a leaked key exposes at most one epoch, and the expiry of an acceptance tells only the epoch of the letter, not its day. It accepts a tag only if `expires` is that of the epoch the tag names.
+
+**Forged senders.** The post offices name the sender they were told: the writer's post office its authenticated client, the recipient's post office the `from` of the delivery. Only the client sees who signed the letter. A client MUST check that every acceptance of a letter names the signer of the letter as `from` and its own address as `to`. If one does not, a post office vouched for someone who did not write the letter: the client shows the letter as forged, keeps none of its acceptances and never sends them to the signer.
+
+Neither the writer nor the writer's post office can make an honest reply a first letter at the replying person's own post office: that post office decides from its own acceptance, and a reply carries no delivery tag, so it cannot be reported there ([section 13.3](#133-reports)). A hostile post office can treat any letter as a first letter towards its own people, and refuse anything; it cannot do so for another post office.
+
+**At the sender's post office.** An envelope is a reply if it comes with a current acceptance of this post office that the recipient wrote to the sender. The post office passes the acceptances it did not issue on in the delivery's `meta`, and the envelope unchanged. Each sender has a daily budget of **new recipients**: distinct addresses written first letters to in the last 24 hours. Writing again to the same person within the day costs nothing. A recipient counts from the moment a first letter to it is admitted; a letter that is not taken after all gives it back only if no other letter to the same recipient is still in flight and none was taken, so letters sent at once cannot reach more people than the budget. When the budget is spent, the post office answers 429 with `first-letter-limit` and `Retry-After`. The client keeps the letter in transit and sends it again later; nothing is lost. Reference values:
+
+- 20 new recipients a day for a new address;
+- 1 more for every 5 replies the sender sent, up to 60;
+- 3 fewer for every report about the sender ([section 13.3](#133-reports)), at least 1. Reports count per reporter, not per letter, and weigh 1 (abuse) or 1/2 (unwanted);
+- none while the sender has reports of weight 5 or more and fewer than 8 replies per report.
+
+**At the recipient's post office.** Another post office may not enforce budgets, so the recipient's post office keeps its own, and only its own acceptance makes a letter a reply. A reply counts for the sending domain. The devices get the envelope as it came, with the acceptances of section 9.6 next to it. For first letters it applies, as reference values:
+
+- at most 60 new recipients a day per remote sender, counted as at the sender's post office;
+- no first letters from a remote sender with reports of weight 3 or more from people at this post office and fewer than 8 replies here per report;
+- per sending domain, on average at most `50 + 50 × min(30, age in days) + min(1000, replies / 2) − 10 × reports` first letters a day and at least 5, where age counts from the first verified request of that domain and each reporter here counts once per domain; none while the domain has reports of weight 50 or more and fewer than 4 replies per report.
+
+**Counting replies.** A reply raises its sender's standing once per pair of people in 30 days, and its domain's standing once per person here and sending domain in 30 days, as reports count ([section 13.3](#133-reports)): accounts that write to each other daily count once a month. Replies to the people of one other registrable domain ([Public Suffix List](https://publicsuffix.org/)) add at most 10 to a sender's standing in 30 days, however many people and domains its post office has: it issues the acceptances its people hold, and it can invent people and subdomains. Replies to the people of all other post offices together add at most 30. Until a post office knows which addresses share a registration account ([section 13.1](#131-registration)), a person here is an address; once it knows, the addresses of one account count as one person, for replies and reports alike. Counts of replies and reports fade with a half-life of 30 days, so standing follows recent behaviour. The post office learns no content: it sees who writes to whom, which it sees anyway, keeps keyed hashes in memory for a day to count new recipients, keeps keyed hashes of the pairs it counted for 30 days, and stores standing under a keyed hash of the sender address, updated to the day ([section 14](#14-what-a-post-office-sees-and-stores)).
 
 Letters from strangers are shown in Requests as text only. Photos from a sender are shown only after the recipient accepts them.
 
 ### 13.3. Reports
 
-A report is a signed signal "this address sends unwanted letters", without content. The sender's post office reduces the budget of that address and of other addresses registered with the same account.
+A person reports a letter from Requests as unwanted or abusive. A report names the sender and the envelope, never the letter.
+
+**Report tags.** The recipient's post office puts a report tag on every first letter ([section 13.2](#132-first-letters)) that it gives to a device ([section 9.6](#96-receive-envelopes)). Replies carry none, so nobody can report the answers to a conversation they started. A tag proves to that post office that it delivered this first letter from this sender to this recipient, without any record of deliveries. Tags are opaque to clients, at most 64 bytes, and checked only by the post office that issued them. The reference form is:
+
+```
+report_tag   = day || HMAC-SHA-256(k,  "first letter", day, envelope_id, sender, recipient, delivery_tag)[0..16] || delivery_tag
+delivery_tag = day || HMAC-SHA-256(k', "first letter", day, envelope_id, sender, recipient_domain)[0..16]
+```
+
+where `day` is the 4-byte big-endian number of days since 1970, `k` and `k'` are keys only that post office knows, every MAC input is prefixed with its 4-byte length, and `delivery_tag` is the tag the sender's post office put on the delivery of a first letter ([section 10.2](#102-deliver-an-envelope)); it is empty for letters from the same post office. A delivery tag is 1 to 44 bytes. The constant names the kind of letter, so a tag can never stand for a reply.
+
+A post office stores the report tag and the acceptances inside the cached item, in the same write as the envelope, so they belong to that item's recipient and a device never takes a first letter without its tag. An envelope id names one envelope for one recipient: a post office keys cached items, their acknowledgements and the keyed hashes that make an envelope count once by recipient and id. A sender that reuses the id of a letter to an accomplice for its victim makes a second item, with the victim's own tag, that the accomplice's acknowledgement or report cannot touch.
+
+**Repeats.** A repeat of an envelope the post office already accepted, and a different envelope that reuses the recipient and id of one it holds, are answered as [section 8.2](#82-storing-an-envelope) says, before any budget, block, share or cache: a repeat checked or charged again would tell the sender whether the recipient blocked it, or whether the letter was picked up. The name of a repeat covers the envelope alone, never the request, its meta or the delivery around it: a delivery that another post office sends again after midnight carries a new day in the `report_tag` of its `meta` ([section 10.2](#102-deliver-an-envelope)) and is still a repeat.
+
+**From a device.** `POST /v0/reports` ([section 9.8](#98-block-and-report)). The post office checks the tag in constant time and accepts it on the day in it and the 29 days after. Then, in one transaction:
+
+- each envelope counts once for its recipient;
+- each reporter counts at most once per sender and once per sending domain in 30 days, however many letters they report. The post office keeps keyed hashes of the envelope, of reporter and sender and of reporter and domain for 30 days. A reporter is an address until the post office knows which addresses share a registration account, and then the account ([section 13.2](#132-first-letters));
+- an abuse report weighs 1, an unwanted one 1/2.
+
+Each person may report a bounded number of letters a day. A report that counted against a sender at another post office also counts against the sending domain and is passed on to the sender's post office with the delivery tag ([section 10.5](#105-reports)). It leaves after a random delay of 6 to 48 hours, in bounded batches per post office, and is retried with growing delays for up to 7 days. The reporter's address is never passed on.
+
+**At the sender's post office.** A report from another post office counts only with a valid delivery tag of its own, accepted for 40 days, so a post office can report only first letters it really received from the sender. Each envelope counts once per reporting post office: the delivery tag names that post office's domain. One reporting post office adds at most 2 reports about one sender in 30 days, however many people it serves: it may vouch for its people, and it may also lie. A post office that knows which addresses share one registration account MAY count reports against all of them.
+
+Reports lower the sender's budget of first letters ([section 13.2](#132-first-letters)); they never block replies, so a person can always answer people who wrote to them. With the reference values:
+
+- a person who reports replies they asked for achieves nothing: replies carry no tag;
+- one reporter counts once against a sender; silencing a sender at its own post office takes reports of weight 5, so at least 5 addresses there, or addresses at 3 or more other post offices to which the sender wrote first letters; silencing it at one other post office takes 3 addresses there. While reporters are counted by address, one person with several addresses counts several times: at the reference post office one registration account holds up to 3 addresses;
+- one reporter cannot throttle a whole domain with letters from accounts of their own: they count once against that domain, and a domain is silenced only by reporters with reports of weight 50 and few replies;
+- a hostile post office adds at most 2 reports about one sender a month, and only about senders who wrote first letters to its domain.
+
+**What a report reveals.** The reporter's post office learns that the person reported the letter, and when. The sender's post office learns that a first letter it delivered was reported and from which domain. It never receives the reporter's address, but every envelope has one recipient, and the sender's post office knows to whom it delivered that envelope: a report is not anonymous towards the sender's post office. The random delay hides when the letter was read, within two days. Clients say this before a person reports.
 
 ### 13.4. Cache fairness
 
@@ -1251,13 +1540,22 @@ A report is a signed signal "this address sends unwanted letters", without conte
 
 ### 13.5. Prekey claims
 
-Prekeys are handed out only to authenticated devices and post offices. A requester that claims prekeys without delivering an envelope gets increasing delays. When a device's stock runs low, its post office wakes it to refill: through its stream if it is connected, otherwise with a push signal ([section 11.8](#118-post-office-behaviour)).
+Prekeys are handed out only to authenticated devices and post offices. Reference values:
+
+- **Claims without a letter.** Each pair of writer and recipient may claim prekeys 3 times. After that every claim waits twice as long as the one before, starting with 1 minute and up to 24 hours, until a letter from the writer to the recipient arrives that is sealed to a prekey handed to that writer, which resets the pair. Any other envelope leaves the count as it is. The writer is the authenticated address for a local client and the `from` of the claim request for another post office ([section 10.3](#103-look-up-and-claim-prekeys)). The post office settles the claims before it checks blocks ([section 9.8](#98-block-and-report)), so a blocked sender meets the same waits and answers as any other.
+- **Per device.** A claim with a valid acceptance from the address ([section 13.2](#132-first-letters)) comes from someone the owner wrote to: it gets a one-time prekey while the device has any, up to 30 an hour and 60 at once. All other claims together get at most 30 one-time prekeys of a device an hour and 60 at once, never the last 20, which are kept for people the owner wrote to; of these, each requesting post office gets at most 10 an hour and 20 at once, and each local writer 3 an hour and 6 at once. Above that, claims get the device's last-resort prekey: letters still go out, and nobody can empty the stock. What remains: several hostile post offices together, or many local accounts, can take the strangers' part every hour, so that first letters from strangers to that device are sealed to its last-resort prekey and lose forward secrecy until the device replaces that prekey, at most a week. Letters from people the owner wrote to keep one-time prekeys. Old email never takes one-time prekeys ([section 12.5](#125-sealing)).
+- **Many addresses.** A person may look up or claim at most 200 distinct addresses a day; letters to addresses at their own post office count too, since the answer tells whether the address exists.
+- **Missing addresses.** Lookups, claims and deliveries ([section 10.2](#102-deliver-an-envelope)) all tell whether an address exists, so they share these budgets, and each takes from them before it is answered and gets back what it took when the address exists: concurrent requests cannot go past a budget. Each writer at another post office may look up, claim or deliver to addresses that do not exist at most 3 times at once, regaining 10 a day, so that a few abusive writers cannot spend their post office's budget quickly, and each requesting post office 200 times a day, plus one for every 5 distinct existing addresses it looked up recently (counted with a half-life of a day), up to 5000 more. While either budget is spent, every lookup and claim of that writer or post office gets 429, for existing addresses too, so the answers do not reveal which addresses exist. While the budget of a post office is spent, each of its writers that has missed fewer than 2 addresses that day is still served, from a second budget of the same size, so that a few abusive accounts cannot shut out its honest people; a post office that invents writers gets at most twice its budget. Lookups, claims and deliveries with a valid acceptance from the address are always answered: the writer got a letter from it, so the answer tells nothing new.
+- **Missing addresses at home.** A sending post office MUST hold each of its people to a limit on lookups, claims and letters to addresses that do not exist at each other post office, no looser than the per-writer limit above (reference: 3, regaining 10 a day, and at most 10 in any 24 hours): the other post office's budget is shared by all its people. Only an answer `no-such-address` counts, when it comes, so letters to people who exist never wait for each other. A person's requests in flight are bounded instead: to one other post office at most as many at once as misses are left there and at most 3, since that post office takes one in advance from the same budget for each request; and at most 8 at once to all of them. With no miss left a request is answered 429 at once. Further ones wait for their turn, at most 32 per person, beyond which the post office answers 429; a request takes its place among the 8 only with its turn, so requests waiting for a slow post office never keep a person from the others. Each count "a day" in these limits is over any 24 hours, not a calendar day.
+- **One post office, many domains.** A post office counts a writer across all the domains it serves, so the limits at home count per other post office, not per domain: a person writing to people at several domains of one post office has one budget there and one turn. Domains are one post office when discovery ([section 5.1](#51-finding-a-post-office)) finds them at the same host and port, or when their descriptors carry the same domain key. Both come from that post office's own answers, a descriptor served at that host for the domain and signed by that key, so nobody else can join a domain to a post office or part one from it. A domain whose discovery fails counts as its registrable domain ([Public Suffix List](https://publicsuffix.org/)). A post office that serves several domains SHOULD sign all their descriptors with one domain key, so that other post offices hold their people to its limits as one.
+- **Refill.** When a device has fewer than 40 one-time prekeys, its post office tells it through its stream if it is connected and otherwise wakes it with a push signal ([section 11.8](#118-post-office-behaviour)), at most once an hour. A device keeps a stock well above the reserve, 100 in the reference client. Without one-time prekeys senders use the last-resort prekey ([section 6.3](#63-prekeys)).
 
 ## 14. What a post office sees and stores
 
 | Data | Seen | Stored |
 |---|---|---|
 | Letter content, photos, subject | Never | Never |
+| Old email in plain text ([section 12](#12-old-email)) | In memory while it is sealed | Never |
 | Sender address of an envelope | Yes | Until the envelope is delivered or expires |
 | Charges of the shares: per own sender address, per bucket of another post office's senders, per sender domain or other post office, under a keyed hash, the bytes accepted, summed per hour | Yes | Until the envelopes' 7 days have passed (to the full hour), whether they were picked up or not. Never with an envelope id or a recipient ([section 13.4](#134-cache-fairness)) |
 | Repeat tags: per envelope accepted or passed on, a keyed hash of its sender and the SHA-256 of the envelope; per return notice taken from another post office, a keyed hash of that post office's domain and the notice; each with the party it counts against (a keyed hash of the sender or domain) and the hour its charges end; per party, the number of its tags | Yes | Until the charges end, whether the envelope or notice was picked up or not; nothing else, never an address or an envelope id ([section 8.2](#82-storing-an-envelope)). Bounded per party and per class ([section 8.3](#83-bounded-cache-and-backpressure)); above a bound the flooding party's oldest go first |
@@ -1282,6 +1580,17 @@ Prekeys are handed out only to authenticated devices and post offices. A request
 | Closed addresses on hosted domains | Yes | While closed |
 | Move pointers of closed addresses | Yes | While closed, at most 90 days after the closure |
 | Hashes of blocked senders | Yes | Until the user unblocks |
+| Address settings | Yes | Until changed |
+| Counts of replies and reports per sender, under a keyed hash of the address, and per sending domain, updated to the day | Yes | Until they fade, 180 days without activity |
+| Keyed hashes of reported envelopes, of reporter and sender, of reporter and sending domain, of reporting post office and sender, of the two people of a counted reply, of a person here and the sending domain of a reply, of another post office and a sender for replies | Yes | 30 days |
+| Reports waiting for another post office (sender, envelope id, delivery tag) | Yes | Until sent: 6 to 48 hours of delay, then at most 7 days |
+| Report tags of cached first letters, with the delivery tag from other domains, and the acceptances of cached letters | Yes | Inside the cached item, while it is cached |
+| Acceptances it issues ([section 13.2](#132-first-letters)) | Yes | Never: each is checked from its tag alone |
+| Keys of acceptance tags, one per 90-day epoch, encrypted with a key of the post office | Yes | Until the last acceptance made with one expires, at most 490 days |
+| Keyed hashes of delivered old email | Yes | 24 hours, at most 1,000,000 |
+| Counts of new recipients, lookups, missing addresses, prekey claims and prekeys handed out per device and per requesting domain or writer, and of notices of undelivered old email per address | Yes | In memory only, keyed hashes, up to 1 day |
+| Cache room held for old email a front mail server has queued, per message and recipient | Yes | In memory only, until delivered, at most 10 minutes |
+| Recipients of old email admitted at the end of data, under a keyed hash of the front mail server's queue id, with the client network's bytes | Yes | In memory only, at most 4 days |
 | Opaque push handles, with their gateway and expiry | Yes | Until replaced, removed, reported `gone` or expired (at most 30 days) |
 | Waiting push signals (device, due time, attempts) | Yes | Until sent, at most 24 hours |
 | Key transparency tree and heads | Yes | Yes, bounded ([section 16.13](#1613-storage)) |
@@ -1804,5 +2113,5 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 - Complete CDDL schemas and published test vectors. Field names are the CBOR text keys shown in this document.
 - Confirm the HPKE KEM identifier for X-Wing (`0x647a`) when the draft is final.
 - Format of the recovery code.
-- Exact first-contact budget defaults for the reference post office.
+- Tune the reference values of [section 13](#13-abuse-resistance) with real traffic.
 - Post-quantum VRF once standardised.

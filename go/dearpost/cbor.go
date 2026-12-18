@@ -4,6 +4,7 @@ package dearpost
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
@@ -25,10 +26,13 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
+	// A map key names a field only as written: "From" is not "from" but
+	// a field this version does not know.
 	decMode, err = cbor.DecOptions{
-		DupMapKey:        cbor.DupMapKeyEnforcedAPF,
-		MaxArrayElements: 1 << 16,
-		MaxMapPairs:      1 << 12,
+		DupMapKey:         cbor.DupMapKeyEnforcedAPF,
+		MaxArrayElements:  1 << 16,
+		MaxMapPairs:       1 << 12,
+		FieldNameMatching: cbor.FieldNameMatchingCaseSensitive,
 	}.DecMode()
 	if err != nil {
 		panic(err)
@@ -78,4 +82,33 @@ func MustMarshal(v any) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// boundedObject is an object that holds plaintext and knows an upper bound
+// of the length of its encoding.
+type boundedObject interface {
+	encodedBound() int
+}
+
+// marshalPrivate appends the encoding of v to prefix in a buffer of its
+// own, with room for bound more bytes. Marshal encodes into buffers that
+// the encoder keeps in a shared pool for the next caller, so a copy of
+// what it encoded stays in memory; here the caller holds the only copy and
+// wipes it. The buffer is never grown, which would leave the part written
+// so far behind: an encoding longer than bound is wiped and refused.
+func marshalPrivate(prefix []byte, v any, bound int) ([]byte, error) {
+	backing := make([]byte, 0, len(prefix)+bound)
+	buf := bytes.NewBuffer(backing)
+	buf.Write(prefix)
+	err := encMode.MarshalToBuffer(v, buf)
+	out := buf.Bytes()
+	if err == nil && (cap(out) != cap(backing) || len(out) == 0 || &out[0] != &backing[:1][0]) {
+		clear(out)
+		err = errors.New("dearpost: encoding longer than its bound")
+	}
+	if err != nil {
+		clear(backing[:cap(backing)])
+		return nil, err
+	}
+	return out, nil
 }

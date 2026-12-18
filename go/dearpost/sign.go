@@ -117,8 +117,14 @@ func (p HybridPublicKey) Equal(o HybridPublicKey) bool {
 
 // SignedBytes builds the domain-separated bytes that a signature covers:
 // "DearPost-v0.1:" || objectType || 0x00 || cbor(object without "sig").
-// The caller passes the object with its signature field cleared.
+// The caller passes the object with its signature field cleared. For an
+// object that holds plaintext (old email) the result is the only copy,
+// which the caller wipes.
 func SignedBytes(objectType string, unsigned any) ([]byte, error) {
+	if b, ok := unsigned.(boundedObject); ok {
+		prefix := append(append([]byte("DearPost-v"+Version+":"), objectType...), 0)
+		return marshalPrivate(prefix, unsigned, b.encodedBound())
+	}
 	body, err := Marshal(unsigned)
 	if err != nil {
 		return nil, err
@@ -128,6 +134,7 @@ func SignedBytes(objectType string, unsigned any) ([]byte, error) {
 	out = append(out, objectType...)
 	out = append(out, 0)
 	out = append(out, body...)
+	clear(body)
 	return out, nil
 }
 
@@ -138,6 +145,7 @@ func signObject(k *SigningKey, objectType string, unsigned any) (HybridSignature
 	if err != nil {
 		return HybridSignature{}, err
 	}
+	defer clear(msg) // it may hold plain text, such as old email
 	return k.SignRaw(msg)
 }
 
@@ -146,6 +154,7 @@ func verifyObject(p HybridPublicKey, objectType string, unsigned any, sig Hybrid
 	if err != nil {
 		return err
 	}
+	defer clear(msg)
 	if err := p.VerifyRaw(msg, sig); err != nil {
 		return fmt.Errorf("%s: %w", objectType, err)
 	}

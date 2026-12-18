@@ -40,6 +40,26 @@ func TestParseEnvelopeMatchesEncoding(t *testing.T) {
 	}
 }
 
+// ParseEnvelope reads old email as a post office seals it, with its kind,
+// so it can hand stored old email to devices; ReadEnvelope, which takes
+// envelopes from devices and other post offices, refuses it: only the
+// recipient's post office seals old email (section 12.5).
+func TestParseEnvelopeOldEmail(t *testing.T) {
+	e := testEnvelope(2, 300)
+	e.Kind = EnvelopeKindOldEmail
+	data := MustMarshal(e)
+	got, err := ParseEnvelope(data)
+	if err != nil || got.Kind != EnvelopeKindOldEmail || !bytes.Equal(MustMarshal(got), data) {
+		t.Fatalf("%+v %v", got.Kind, err)
+	}
+	if e.EncodedSize() != len(data) {
+		t.Fatalf("EncodedSize %d, encoding %d", e.EncodedSize(), len(data))
+	}
+	if _, err := ReadEnvelope(bytes.NewReader(data), int64(len(data)), io.Discard, nil); err == nil {
+		t.Fatal("old email taken from a stream")
+	}
+}
+
 // ReadEnvelope reads the same envelopes from a stream, passing the keys
 // and the ciphertext by, and reads no byte past the envelope.
 func TestReadEnvelope(t *testing.T) {
@@ -133,8 +153,8 @@ func TestParseEnvelopeRefusesOtherEncodings(t *testing.T) {
 // read off a stream without reading into the envelope, with or without
 // meta.
 func TestDeliveryPrefix(t *testing.T) {
-	atLimit := MustMarshal(bytes.Repeat([]byte{7}, MaxDeliveryMeta-3)) // a byte string of 4093 bytes: 4096 encoded
-	if len(atLimit) != MaxDeliveryMeta {
+	atLimit := MustMarshal(bytes.Repeat([]byte{7}, MaxMeta-3)) // a byte string of 4093 bytes: 4096 encoded
+	if len(atLimit) != MaxMeta {
 		t.Fatalf("meta at the limit is %d bytes", len(atLimit))
 	}
 	metas := map[string][]byte{
@@ -183,7 +203,7 @@ func TestDeliveryPrefix(t *testing.T) {
 	long = append(long, appendText(nil, "envelope")...)
 	refused["a sender with a long head"] = long
 	refused["a 400-byte sender"] = DeliveryPrefix(strings.Repeat("x", 400), nil, sum)
-	over := MustMarshal(bytes.Repeat([]byte{7}, MaxDeliveryMeta-2))
+	over := MustMarshal(bytes.Repeat([]byte{7}, MaxMeta-2))
 	refused["meta over the limit"] = DeliveryPrefix("abc@a.test", over, sum)
 	refused["meta far over the limit"] = DeliveryPrefix("abc@a.test", bytes.Repeat([]byte{0x40}, 70000), sum)
 	empty := append([]byte{majorMap | 4}, appendText(nil, "from")...)

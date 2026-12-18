@@ -127,6 +127,25 @@ func (d *Device) Open(env Envelope) (SignedLetter, error) {
 	return opened.Signed, nil
 }
 
+// OpenOldEmail decrypts an old email envelope, checks that officeKey (the
+// domain key of the device's own post office) signed it, and deletes the
+// one-time prekey it used.
+func (d *Device) OpenOldEmail(env Envelope, officeKey HybridPublicKey) (OldEmail, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	opened, err := OpenOldEmail(env, d.Address, d.ID, func(id uint64) ([]byte, bool) {
+		s, ok := d.prekeys[id]
+		return s, ok
+	}, officeKey)
+	if err != nil {
+		return OldEmail{}, err
+	}
+	if !d.lastResort[opened.PrekeyID] {
+		delete(d.prekeys, opened.PrekeyID)
+	}
+	return opened.Mail, nil
+}
+
 // PrekeyCount returns how many private prekeys the device still holds.
 func (d *Device) PrekeyCount() int {
 	d.mu.Lock()

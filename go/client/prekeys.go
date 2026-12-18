@@ -11,7 +11,7 @@ import (
 )
 
 // The upkeep of the device's prekey stock (PROTOCOL.md, sections 6.3 and
-// 9.9). Prekey requests of one device go one at a time: the caller does not
+// 9.10). Prekey requests of one device go one at a time: the caller does not
 // run these methods concurrently for the same device.
 
 // ErrStockMismatch means a status from the post office does not fit what
@@ -57,7 +57,7 @@ func (c *Client) PrekeyStatus(ctx context.Context) (dearpost.PrekeysStatus, erro
 }
 
 // ReplacePrekeys replaces the device's whole one-time stock with n new
-// one-time prekeys and a new last-resort prekey (section 9.9). If an
+// one-time prekeys and a new last-resort prekey (section 9.10). If an
 // earlier replace still waits for its answer, it sends exactly those bytes
 // again instead. After a 409 it numbers the prekeys from the post office's
 // next_prekey_id on and tries once more.

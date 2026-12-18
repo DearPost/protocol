@@ -5,7 +5,7 @@
     "device_id": "ecf8ba4ea4d5ca2b42689d66c60cad03",
     "device_seed": "88f6f003bcdcd6835f887838a27f53c89df6aa2992d82a683e39272b6b13b680cf10d1977ceb0cadc6dc1ea7abf01b71d7f88fdcafec8f3c5300c0a371fca5f4"
   },
-  "description": "DearPost v0.1 prekey stock vectors (PROTOCOL.md, sections 6.3 and 9.9). Bob's keys are those of v0.1.json. All byte strings are hex. Signatures with ML-DSA are randomized, so check them by verifying, not by comparing bytes.",
+  "description": "DearPost v0.1 prekey stock vectors (PROTOCOL.md, sections 6.3 and 9.10). Bob's keys are those of v0.1.json. All byte strings are hex. Signatures with ML-DSA are randomized, so check them by verifying, not by comparing bytes.",
   "inference": [
     {
       "accepted": [

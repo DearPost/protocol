@@ -133,6 +133,11 @@ func (c *Client) timeout() time.Duration {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in any, out any, signed bool) error {
+	return c.doWith(ctx, method, path, in, out, signed, nil)
+}
+
+// doWith is do with more request headers.
+func (c *Client) doWith(ctx context.Context, method, path string, in any, out any, signed bool, h http.Header) error {
 	var body []byte
 	if in != nil {
 		var err error
@@ -140,12 +145,17 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any, s
 			return err
 		}
 	}
-	return c.send(ctx, method, path, body, out, signed)
+	return c.sendWith(ctx, method, path, body, out, signed, h)
 }
 
 // send is do with the body already encoded.
 func (c *Client) send(ctx context.Context, method, path string, body []byte, out any, signed bool) error {
-	_, data, err := c.request(ctx, method, path, body, nil, signed)
+	return c.sendWith(ctx, method, path, body, out, signed, nil)
+}
+
+// sendWith is send with more request headers.
+func (c *Client) sendWith(ctx context.Context, method, path string, body []byte, out any, signed bool, h http.Header) error {
+	_, data, err := c.request(ctx, method, path, body, h, signed)
 	if raw, ok := out.(*rawAnswer); ok {
 		raw.data = data
 		out = raw.out
@@ -247,10 +257,20 @@ func (c *Client) Register(ctx context.Context, prekeys int) (dearpost.AddressRec
 
 // Lookup returns the verified record of an address. The record is
 // checked against the key transparency log of its domain (section 16.7).
-func (c *Client) Lookup(ctx context.Context, address string) (dearpost.AddressRecord, error) {
+// Acceptances the client holds from that address (section 13.2) go with
+// the request, so a lookup of a correspondent is answered while lookups of
+// strangers wait.
+func (c *Client) Lookup(ctx context.Context, address string, acceptances ...dearpost.Acceptance) (dearpost.AddressRecord, error) {
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
-	if err := c.do(ctx, http.MethodGet, "/v0/address/"+url.PathEscape(address)+c.ktSince(address), nil, raw, true); err != nil {
+	path := "/v0/address/" + url.PathEscape(address) + c.ktSince(address)
+	var err error
+	if len(acceptances) == 0 {
+		err = c.do(ctx, http.MethodGet, path, nil, raw, true)
+	} else {
+		err = c.do(ctx, http.MethodPost, path, dearpost.LookupRequest{Acceptances: acceptances}, raw, true)
+	}
+	if err != nil {
 		return out.Record, c.checkAbsent(address, err)
 	}
 	if err := c.checkRecord(address, raw.data, &out.Record, out.KTProof); err != nil {
@@ -260,11 +280,16 @@ func (c *Client) Lookup(ctx context.Context, address string) (dearpost.AddressRe
 }
 
 // Claim takes one prekey per active device of an address, with the
-// record checked like Lookup does.
-func (c *Client) Claim(ctx context.Context, address string) (dearpost.PrekeyBundle, error) {
+// record checked like Lookup does. Acceptances the client holds from that
+// address go with the claim (section 13.5).
+func (c *Client) Claim(ctx context.Context, address string, acceptances ...dearpost.Acceptance) (dearpost.PrekeyBundle, error) {
 	var out dearpost.PrekeyBundle
 	raw := &rawAnswer{out: &out}
-	if err := c.do(ctx, http.MethodPost, "/v0/address/"+url.PathEscape(address)+"/prekeys"+c.ktSince(address), nil, raw, true); err != nil {
+	var body any
+	if len(acceptances) > 0 {
+		body = dearpost.ClaimRequest{Acceptances: acceptances}
+	}
+	if err := c.do(ctx, http.MethodPost, "/v0/address/"+url.PathEscape(address)+"/prekeys"+c.ktSince(address), body, raw, true); err != nil {
 		return out, c.checkAbsent(address, err)
 	}
 	return out, c.checkRecord(address, raw.data, &out.Record, out.KTProof)
@@ -277,6 +302,29 @@ type SendOptions struct {
 	// ExpectedIdentity, if set, must match the recipient's identity key
 	// (from a remembered contact, an invitation or a QR code).
 	ExpectedIdentity *dearpost.HybridPublicKey
+	// Acceptances are those this sender holds from the recipient, kept
+	// from the recipient's letters with OpenLetter or
+	// dearpost.KeepAcceptances (section 13.2). With a valid one the letter
+	// is a reply, not a first letter.
+	Acceptances []dearpost.Acceptance
+}
+
+// OpenLetter opens a letter from the inbox and merges its acceptances into
+// held, those the client keeps for the letter's signer (section 13.2). If
+// the post offices name another sender or recipient than the signed
+// letter, it returns the letter with held unchanged and
+// dearpost.ErrForgedSender: the client shows the letter as forged and
+// never answers it with those acceptances.
+func (c *Client) OpenLetter(item dearpost.InboxItem, held []dearpost.Acceptance) (dearpost.SignedLetter, []dearpost.Acceptance, error) {
+	if item.Envelope == nil {
+		return dearpost.SignedLetter{}, held, errors.New("client: not a letter")
+	}
+	sl, err := c.Device.Open(*item.Envelope)
+	if err != nil {
+		return dearpost.SignedLetter{}, held, err
+	}
+	kept, err := dearpost.KeepAcceptances(held, item.Acceptances, sl.Letter.From, c.Device.Address, c.Now())
+	return sl, kept, err
 }
 
 // KeyChangedError means the recipient's address is bound to another
@@ -323,26 +371,26 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 		Type:        dearpost.LetterTypeLetter,
 		From:        c.Device.Address,
 		To:          to,
-		Written:     uint64(c.Now().Unix()),
+		Written:     uint64(c.Now().Unix()) / 60 * 60,
 		Body:        body,
 		Photos:      opt.Photos,
 		InviteToken: opt.InviteToken,
 	}
-	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity)
+	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
 	if err != nil {
 		return env, err
 	}
-	err = c.Post(ctx, env)
+	err = c.Post(ctx, env, opt.Acceptances...)
 	if !IsCode(err, dearpost.ErrCodeStaleRecord) {
 		return env, err
 	}
 	// The recipient's devices changed since the record was fetched. The
 	// letter is sealed again only for the identity it was meant for.
-	again, _, serr := c.seal(ctx, letter, &identity)
+	again, _, serr := c.seal(ctx, letter, &identity, opt.Acceptances)
 	if serr != nil {
 		return env, serr
 	}
-	err = c.Post(ctx, again)
+	err = c.Post(ctx, again, opt.Acceptances...)
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Code == dearpost.ErrCodeStaleRecord && ae.RetryAfter == 0 {
 		ae.RetryAfter = staleRetry
@@ -350,11 +398,12 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 	return again, err
 }
 
-// seal claims the recipient's prekeys and seals the letter for them. If
-// identity is set, the recipient's identity key must be that one. It
-// returns the identity key the letter is sealed for.
-func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dearpost.HybridPublicKey) (dearpost.Envelope, dearpost.HybridPublicKey, error) {
-	b, err := c.Claim(ctx, letter.To)
+// seal claims the recipient's prekeys, with the acceptances the sender
+// holds from the recipient, and seals the letter for them. If identity is
+// set, the recipient's identity key must be that one. It returns the
+// identity key the letter is sealed for.
+func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dearpost.HybridPublicKey, acceptances []dearpost.Acceptance) (dearpost.Envelope, dearpost.HybridPublicKey, error) {
+	b, err := c.Claim(ctx, letter.To, acceptances...)
 	if err != nil {
 		return dearpost.Envelope{}, dearpost.HybridPublicKey{}, err
 	}
@@ -377,13 +426,22 @@ func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dea
 	return env, b.Record.IdentityKey, err
 }
 
-// Post hands a sealed envelope to the post office in one request. A
+// Post hands a sealed envelope to the post office in one request, with
+// the acceptances the sender holds from the recipient (section 9.5). A
 // retry after a lost answer posts the same envelope again: the post office
 // knows it by its sender and body hash and accepts it at once (PROTOCOL.md,
 // section 8.2). Large envelopes, and any envelope on a poor link, go
 // better with Upload.
-func (c *Client) Post(ctx context.Context, env dearpost.Envelope) error {
-	return c.do(ctx, http.MethodPost, "/v0/envelopes", env, nil, true)
+func (c *Client) Post(ctx context.Context, env dearpost.Envelope, acceptances ...dearpost.Acceptance) error {
+	meta, err := dearpost.PostMeta{Acceptances: acceptances}.Header()
+	if err != nil {
+		return err
+	}
+	var h http.Header
+	if meta != "" {
+		h = http.Header{dearpost.HeaderMeta: {meta}}
+	}
+	return c.doWith(ctx, http.MethodPost, "/v0/envelopes", env, nil, true, h)
 }
 
 // Inbox returns the first page of items waiting for this device.
@@ -513,6 +571,9 @@ type UploadOptions struct {
 	// multiple of dearpost.UploadChunk; default 1 MiB. Smaller chunks
 	// lose less to a broken connection.
 	Chunk int
+	// Acceptances are those the sender holds from the recipient, as for
+	// Post (section 9.5): they go with POST /v0/uploads.
+	Acceptances []dearpost.Acceptance
 }
 
 // Upload is a resumable upload of one envelope (POST /v0/uploads, section
@@ -536,10 +597,18 @@ func (c *Client) StartUpload(ctx context.Context, env dearpost.Envelope, opt Upl
 	if chunk <= 0 {
 		chunk = 1 << 20
 	}
+	meta, err := dearpost.PostMeta{Acceptances: opt.Acceptances}.Header()
+	if err != nil {
+		return nil, err
+	}
+	var h http.Header
+	if meta != "" {
+		h = http.Header{dearpost.HeaderMeta: {meta}}
+	}
 	u := &Upload{c: c, data: data, chunk: chunk}
-	err = c.do(ctx, http.MethodPost, "/v0/uploads", dearpost.UploadRequest{
+	err = c.doWith(ctx, http.MethodPost, "/v0/uploads", dearpost.UploadRequest{
 		Size: uint64(len(data)), SHA256: sum[:], EnvelopeID: env.EnvelopeID, To: env.To,
-	}, &u.status, true)
+	}, &u.status, true, h)
 	if err != nil {
 		return nil, err
 	}
@@ -678,6 +747,64 @@ func (c *Client) UpdateRecord(ctx context.Context, rec dearpost.AddressRecord) e
 	// reporting it back (section 16.8).
 	c.verifier().RecordUpload(rec.Address, rec)
 	return c.saveKT()
+}
+
+// OfficeKey fetches and verifies the descriptor of the device's own domain
+// and returns its domain key, which signs old email (section 12.5).
+func (c *Client) OfficeKey(ctx context.Context) (dearpost.HybridPublicKey, error) {
+	_, domain := dearpost.SplitAddress(c.Device.Address)
+	var d dearpost.OfficeDescriptor
+	if err := c.do(ctx, http.MethodGet, "/.well-known/dearpost?domain="+url.QueryEscape(domain), nil, &d, false); err != nil {
+		return dearpost.HybridPublicKey{}, err
+	}
+	if d.Domain != domain {
+		return dearpost.HybridPublicKey{}, errors.New("dearpost: descriptor for another domain")
+	}
+	if err := d.Verify(c.Now()); err != nil {
+		return dearpost.HybridPublicKey{}, err
+	}
+	return d.DomainKey, nil
+}
+
+// Settings returns the address settings in force and whether this post
+// office receives old email for the address (section 9.9). When the owner
+// never stored settings, the defaults are returned with Version 0.
+func (c *Client) Settings(ctx context.Context) (dearpost.AddressSettings, dearpost.SettingsResponse, error) {
+	var out dearpost.SettingsResponse
+	if err := c.do(ctx, http.MethodGet, "/v0/settings", nil, &out, true); err != nil {
+		return dearpost.AddressSettings{}, out, err
+	}
+	if out.Settings == nil {
+		return dearpost.DefaultSettings(c.Device.Address), out, nil
+	}
+	rec, err := c.Lookup(ctx, c.Device.Address)
+	if err != nil {
+		return dearpost.AddressSettings{}, out, err
+	}
+	if err := out.Settings.Verify(rec); err != nil {
+		return dearpost.AddressSettings{}, out, err
+	}
+	return *out.Settings, out, nil
+}
+
+// PutSettings signs and stores new settings. version is the current
+// version plus one (1 for the first settings).
+func (c *Client) PutSettings(ctx context.Context, oldEmail bool, language string, version uint64) (dearpost.AddressSettings, error) {
+	s := dearpost.AddressSettings{Address: c.Device.Address, Version: version, OldEmail: oldEmail, Language: language}
+	if err := s.Sign(c.Device.ID, c.Device.Key); err != nil {
+		return s, err
+	}
+	return s, c.do(ctx, http.MethodPut, "/v0/settings", s, nil, true)
+}
+
+// Report reports a letter from Requests as unwanted (section 9.8).
+// reportTag is the tag of the inbox item that carried the envelope.
+func (c *Client) Report(ctx context.Context, sender string, envelopeID, reportTag []byte, reason string) error {
+	r := dearpost.Report{Sender: sender, EnvelopeID: envelopeID, Reason: reason, ReportTag: reportTag}
+	if err := r.CheckShape(); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v0/reports", r, nil, true)
 }
 
 // Block stops letters from a sender.

@@ -72,6 +72,10 @@ type SealOptions struct {
 	Prekeys    []Prekey      // one claimed prekey per active recipient device
 	SeenHeads  []SeenHead
 	Now        time.Time
+	// EnvelopeID is nil for a random id, which clients MUST use (section
+	// 7.2). A chosen id is for test vectors, and for tests of what a post
+	// office does when a client picks its own, as any modified client can.
+	EnvelopeID []byte
 }
 
 // Seal encrypts and signs a letter for every active device of the recipient
@@ -80,25 +84,18 @@ func Seal(o SealOptions) (Envelope, error) {
 	if o.Now.IsZero() {
 		o.Now = time.Now()
 	}
-	if err := o.Recipient.Verify(); err != nil {
-		return Envelope{}, err
-	}
 	if o.Letter.To != o.Recipient.Address {
 		return Envelope{}, errors.New("dearpost: letter recipient does not match the record")
 	}
 	if len(o.SeenHeads) > MaxSeenHeads {
 		return Envelope{}, errors.New("dearpost: too many seen heads")
 	}
-	active := o.Recipient.ActiveDevices(o.Now)
-	if len(active) == 0 {
-		return Envelope{}, errors.New("dearpost: recipient has no active devices")
+	envelopeID := o.EnvelopeID
+	if envelopeID == nil {
+		envelopeID = RandomBytes(EnvelopeIDSize)
+	} else if len(envelopeID) != EnvelopeIDSize {
+		return Envelope{}, errors.New("dearpost: envelope id must be 16 bytes")
 	}
-	byDevice := map[string]Prekey{}
-	for _, p := range o.Prekeys {
-		byDevice[string(p.DeviceID)] = p
-	}
-
-	envelopeID := RandomBytes(EnvelopeIDSize)
 	o.Letter.V = Version
 	signed := SignedLetter{
 		Letter:     o.Letter,
@@ -115,25 +112,44 @@ func Seal(o SealOptions) (Envelope, error) {
 	if err != nil {
 		return Envelope{}, err
 	}
+	defer clear(plaintext)
+	return sealContent(EnvelopeKindLetter, plaintext, envelopeID, o.Recipient, o.Prekeys, o.Now)
+}
+
+// sealContent encrypts plaintext once with a fresh content key and seals
+// that key to one claimed prekey of every active recipient device.
+func sealContent(kind string, plaintext, envelopeID []byte, recipient AddressRecord, prekeys []Prekey, now time.Time) (Envelope, error) {
+	if err := recipient.Verify(); err != nil {
+		return Envelope{}, err
+	}
+	active := recipient.ActiveDevices(now)
+	if len(active) == 0 {
+		return Envelope{}, errors.New("dearpost: recipient has no active devices")
+	}
+	byDevice := map[string]Prekey{}
+	for _, p := range prekeys {
+		byDevice[string(p.DeviceID)] = p
+	}
 
 	contentKey := RandomBytes(32)
+	defer clear(contentKey)
 	nonce := RandomBytes(12)
 	block, _ := aes.NewCipher(contentKey)
 	gcm, _ := cipher.NewGCM(block)
 	ciphertext := gcm.Seal(nil, nonce, plaintext, envelopeID)
 
-	env := Envelope{V: Version, EnvelopeID: envelopeID, To: o.Recipient.Address, Nonce: nonce, Ciphertext: ciphertext}
+	env := Envelope{V: Version, Kind: kind, EnvelopeID: envelopeID, To: recipient.Address, Nonce: nonce, Ciphertext: ciphertext}
 	for _, dev := range active {
 		pk, ok := byDevice[string(dev.DeviceID)]
 		if !ok {
 			// The office had no prekey for this device. It will get the
-			// letter from another device of the recipient over the LAN.
+			// letter from another device of the recipient (section 8.5).
 			continue
 		}
 		if err := pk.Verify(dev.DeviceKey); err != nil {
 			return Envelope{}, err
 		}
-		if pk.Kind == PrekeyLastResort && pk.Expires < uint64(o.Now.Unix()) {
+		if pk.Kind == PrekeyLastResort && pk.Expires < uint64(now.Unix()) {
 			return Envelope{}, errors.New("dearpost: last-resort prekey expired")
 		}
 		pub, err := xwing.Scheme().UnmarshalBinaryPublicKey(pk.Public)
@@ -157,10 +173,19 @@ func Seal(o SealOptions) (Envelope, error) {
 	if len(env.Keys) == 0 {
 		return Envelope{}, errors.New("dearpost: no prekey for any recipient device")
 	}
-	if size := len(MustMarshal(env)); size > MaxEnvelopeSize {
+	if size := EncodedSize(env); size > MaxEnvelopeSize {
 		return Envelope{}, fmt.Errorf("dearpost: envelope is %d bytes, over the %d limit", size, MaxEnvelopeSize)
 	}
 	return env, nil
+}
+
+// EncodedSize returns the length of the CBOR encoding of v.
+func EncodedSize(v any) int {
+	b, err := Marshal(v)
+	if err != nil {
+		return 0
+	}
+	return len(b)
 }
 
 // PrekeyLookup returns the private seed of a prekey, or false if it is gone.
@@ -172,51 +197,17 @@ type Opened struct {
 	PrekeyID uint64 // the caller MUST delete this one-time prekey now
 }
 
-// Open decrypts an envelope addressed to this device and verifies the
+// Open decrypts a letter envelope addressed to this device and verifies the
 // sender's signature (section 7.3). It does not apply trust on first use;
 // the caller compares Signed.SenderCert.IdentityKey with the remembered key.
+// Old email envelopes are opened with OpenOldEmail.
 func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup) (Opened, error) {
-	if err := env.CheckShape(); err != nil {
-		return Opened{}, err
+	if env.Kind != EnvelopeKindLetter {
+		return Opened{}, errors.New("dearpost: not a letter envelope")
 	}
-	if env.To != myAddress {
-		return Opened{}, errors.New("dearpost: envelope is not for this address")
-	}
-	var mine *SealedKey
-	for i := range env.Keys {
-		if bytes.Equal(env.Keys[i].DeviceID, myDeviceID) {
-			mine = &env.Keys[i]
-			break
-		}
-	}
-	if mine == nil {
-		return Opened{}, errors.New("dearpost: envelope has no key for this device")
-	}
-	seed, ok := lookup(mine.PrekeyID)
-	if !ok {
-		return Opened{}, errors.New("dearpost: prekey not available (already used or unknown)")
-	}
-	priv, _ := xwing.DeriveKeyPair(seed)
-	receiver, err := suite.NewReceiver(priv, sealInfo(env.EnvelopeID, env.To, myDeviceID))
+	plaintext, prekeyID, err := openContent(env, myAddress, myDeviceID, lookup)
 	if err != nil {
 		return Opened{}, err
-	}
-	opener, err := receiver.Setup(mine.Enc)
-	if err != nil {
-		return Opened{}, err
-	}
-	contentKey, err := opener.Open(mine.SealedKey, env.EnvelopeID)
-	if err != nil {
-		return Opened{}, fmt.Errorf("dearpost: cannot open content key: %w", err)
-	}
-	block, err := aes.NewCipher(contentKey)
-	if err != nil {
-		return Opened{}, err
-	}
-	gcm, _ := cipher.NewGCM(block)
-	plaintext, err := gcm.Open(nil, env.Nonce, env.Ciphertext, env.EnvelopeID)
-	if err != nil {
-		return Opened{}, fmt.Errorf("dearpost: cannot decrypt letter: %w", err)
 	}
 	var signed SignedLetter
 	if err := Unmarshal(plaintext, &signed); err != nil {
@@ -240,5 +231,54 @@ func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup
 	if err := verifyObject(signed.SenderCert.DeviceKey, TypeSignedLetter, signed.unsigned(), signed.Sig); err != nil {
 		return Opened{}, err
 	}
-	return Opened{Signed: signed, PrekeyID: mine.PrekeyID}, nil
+	return Opened{Signed: signed, PrekeyID: prekeyID}, nil
+}
+
+// openContent finds this device's sealed key, opens the content key with
+// the named prekey and decrypts the content.
+func openContent(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup) ([]byte, uint64, error) {
+	if err := env.CheckShape(); err != nil {
+		return nil, 0, err
+	}
+	if env.To != myAddress {
+		return nil, 0, errors.New("dearpost: envelope is not for this address")
+	}
+	var mine *SealedKey
+	for i := range env.Keys {
+		if bytes.Equal(env.Keys[i].DeviceID, myDeviceID) {
+			mine = &env.Keys[i]
+			break
+		}
+	}
+	if mine == nil {
+		return nil, 0, errors.New("dearpost: envelope has no key for this device")
+	}
+	seed, ok := lookup(mine.PrekeyID)
+	if !ok {
+		return nil, 0, errors.New("dearpost: prekey not available (already used or unknown)")
+	}
+	priv, _ := xwing.DeriveKeyPair(seed)
+	receiver, err := suite.NewReceiver(priv, sealInfo(env.EnvelopeID, env.To, myDeviceID))
+	if err != nil {
+		return nil, 0, err
+	}
+	opener, err := receiver.Setup(mine.Enc)
+	if err != nil {
+		return nil, 0, err
+	}
+	contentKey, err := opener.Open(mine.SealedKey, env.EnvelopeID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("dearpost: cannot open content key: %w", err)
+	}
+	defer clear(contentKey)
+	block, err := aes.NewCipher(contentKey)
+	if err != nil {
+		return nil, 0, err
+	}
+	gcm, _ := cipher.NewGCM(block)
+	plaintext, err := gcm.Open(nil, env.Nonce, env.Ciphertext, env.EnvelopeID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("dearpost: cannot decrypt letter: %w", err)
+	}
+	return plaintext, mine.PrekeyID, nil
 }

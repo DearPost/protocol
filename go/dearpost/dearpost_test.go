@@ -56,7 +56,8 @@ func TestHybridSignature(t *testing.T) {
 type pair struct {
 	alice, bob, bobMac *Device
 	bobRecord          AddressRecord
-	bobPrekeys         []Prekey
+	bobPrekeys         []Prekey // one one-time prekey per device
+	bobLastResort      []Prekey // the last-resort prekey of each device
 }
 
 func setup(t *testing.T) pair {
@@ -74,7 +75,7 @@ func setup(t *testing.T) pair {
 	}
 	p1, _ := bob.MakePrekeys(2, true, now)
 	p2, _ := bobMac.MakePrekeys(2, true, now)
-	return pair{alice, bob, bobMac, rec, []Prekey{p1[0], p2[0]}}
+	return pair{alice, bob, bobMac, rec, []Prekey{p1[0], p2[0]}, []Prekey{p1[2], p2[2]}}
 }
 
 func TestSealOpen(t *testing.T) {

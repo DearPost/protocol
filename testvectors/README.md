@@ -33,7 +33,7 @@ ML-DSA and CryptoKit's Ed25519 signatures are randomized, so signatures are chec
 
 ## Prekey stock
 
-`prekeys-v0.1.json` is written by `go run ./go/cmd/dearpost-vectors gen-prekeys`. It holds a stock replace from Bob's device of `v0.1.json` (PROTOCOL.md, sections 6.3 and 9.9). Every implementation must:
+`prekeys-v0.1.json` is written by `go run ./go/cmd/dearpost-vectors gen-prekeys`. It holds a stock replace from Bob's device of `v0.1.json` (PROTOCOL.md, sections 6.3 and 9.10). Every implementation must:
 
 1. Decode `replace.body`, encode it again to the same bytes, derive each prekey's public key from `prekey_seeds` and verify every prekey signature at `replace.now`.
 2. Produce the same request signed bytes (`request.signed`) and verify `request.signature` with Bob's device key.
@@ -65,3 +65,15 @@ Each `lookups` case starts with a client that knows nothing about the log. If `p
 - `alarm`: check `check` finds misbehaviour, and the client must produce evidence of kind `error` that verifies as in section 16.11 under the log's domain key.
 
 There is at least one failing case for each of the 8 checks. The `generation-*` cases start a new generation of the log (section 16.12): one after the head the client verified, which the client accepts, and one that claims to start before it, which is a `bad-generation` alarm at check 1.
+
+## Old email, settings, acceptances and reports
+
+`oldmail-v0.1.json` is written by `go run ./go/cmd/dearpost-vectors oldmail`. Bob, Alice and their seeds are those of `v0.1.json`; `b.test` is Bob's post office, with the domain key derived from `office.domain_key_seed`. Every implementation must:
+
+1. Decode every object and encode it again to the same bytes.
+2. Produce the same signed bytes (`*_signed`) for the address settings, the old email and the notice of an old email that could not be delivered (`old_email.notice_signed`: the fields of `old_email.object` with `old_email.notice_id`, `mail_from` cut to its domain, an empty `from`, no message and `"undelivered": true`), and verify the signatures: the settings against Bob's address record, the old email with the office's domain key.
+3. Open `acceptance.reply_envelope` with Bob's one-time prekey (id 7): a reply from Alice ([section 13.2](../PROTOCOL.md#132-first-letters)). `reply_post_meta` is the `DearPost-Meta` header Alice's device posts it with: the acceptances b.test and a.test issued when Bob wrote to Alice. `reply_delivery` is that reply as a.test passes it on: the same envelope bytes, last, named by their SHA-256 in `sha256`, with b.test's acceptance and a.test's own statement that Alice wrote to Bob in its `meta`; `reply_inbox_item` is what b.test gives Bob's device: the same envelope bytes, with both statements about Alice. `client_claim` and `claim_with_accept` are the claim bodies of Alice's client and of a.test.
+4. Open `old_email.envelope` with Bob's last-resort prekey (id 8) as old email ([section 12.5](../PROTOCOL.md#125-sealing)), check that the object matches `old_email.object`, and refuse to open it as a letter.
+5. Turn `old_email.dirty_header` into `old_email.sanitized`: invalid UTF-8 becomes U+FFFD; C0 and C1 controls other than tab and the bidirectional controls are dropped.
+
+Post office implementations that use the reference forms also reproduce `old_email.envelope_id` from `old_email.id_key`, the acceptance tags from `acceptance.a_key` and `acceptance.b_key`, the keys of key epoch `acceptance.epoch`, with `acceptance.expires`, and the delivery tag and report tags in `tags` from the keys there ([section 13.3](../PROTOCOL.md#133-reports)). A post office that seals old email can check its envelopes with `go run ./go/cmd/dearpost-vectors open-old-email <file>`, which opens a hex envelope sealed to Bob's last-resort prekey and signed with the `b.test` domain key.

@@ -13,7 +13,7 @@ import (
 )
 
 // TestPrekeyVectors checks testvectors/prekeys-v0.1.json against this
-// implementation (PROTOCOL.md, sections 6.3 and 9.9).
+// implementation (PROTOCOL.md, sections 6.3 and 9.10).
 func TestPrekeyVectors(t *testing.T) {
 	raw, err := os.ReadFile("../../testvectors/prekeys-v0.1.json")
 	if err != nil {
