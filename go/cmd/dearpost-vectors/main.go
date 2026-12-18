@@ -1,8 +1,9 @@
 // Command dearpost-vectors writes the cross-implementation test vectors
-// (testvectors/v0.1.json) and opens envelopes sealed by other
-// implementations for the fixed recipient.
+// (testvectors/v0.1.json and testvectors/registration-v0.1.json) and opens
+// envelopes sealed by other implementations for the fixed recipient.
 //
 //	dearpost-vectors gen > ../testvectors/v0.1.json
+//	dearpost-vectors gen-registration > ../testvectors/registration-v0.1.json
 //	dearpost-vectors open <file with hex envelope>
 package main
 
@@ -177,12 +178,14 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | open <hexfile>")
+		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | open <hexfile>")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
 	case "gen":
 		gen()
+	case "gen-registration":
+		genRegistration()
 	case "open":
 		open(os.Args[2])
 	default:

@@ -15,6 +15,9 @@ const (
 	TypeSignedLetter      = "signed-letter"
 	TypeOfficeDescriptor  = "office-descriptor"
 	TypeRequest           = "request"
+	TypeRegisterRequest   = "register-request"
+	TypeRebindRequest     = "rebind-request"
+	TypeMovePointer       = "move-pointer"
 )
 
 // Prekey kinds.
@@ -85,6 +88,7 @@ type AddressRecord struct {
 	IdentityKey HybridPublicKey     `cbor:"identity_key"`
 	Devices     []DeviceCertificate `cbor:"devices"`
 	Revoked     [][]byte            `cbor:"revoked"`
+	Rebind      *Rebind             `cbor:"rebind,omitempty"` // section 6.7, only on the record that rebinds the address
 	Sig         HybridSignature     `cbor:"sig"`
 }
 
@@ -95,7 +99,35 @@ func (r AddressRecord) unsigned() any {
 		IdentityKey HybridPublicKey     `cbor:"identity_key"`
 		Devices     []DeviceCertificate `cbor:"devices"`
 		Revoked     [][]byte            `cbor:"revoked"`
-	}{r.Address, r.Version, r.IdentityKey, r.Devices, r.Revoked}
+		Rebind      *Rebind             `cbor:"rebind,omitempty"`
+	}{r.Address, r.Version, r.IdentityKey, r.Devices, r.Revoked, r.Rebind}
+}
+
+// SameUnsigned reports whether two records say the same thing, whatever
+// their signatures and those of their device certificates. Signing the
+// same record twice gives other signatures, since ML-DSA signatures are
+// randomized.
+func (r AddressRecord) SameUnsigned(o AddressRecord) bool {
+	form := func(r AddressRecord) []byte {
+		devices := make([]any, len(r.Devices))
+		for i, d := range r.Devices {
+			devices[i] = d.unsigned()
+		}
+		b, err := Marshal(struct {
+			Address     string          `cbor:"address"`
+			Version     uint64          `cbor:"version"`
+			IdentityKey HybridPublicKey `cbor:"identity_key"`
+			Devices     []any           `cbor:"devices"`
+			Revoked     [][]byte        `cbor:"revoked"`
+			Rebind      *Rebind         `cbor:"rebind,omitempty"`
+		}{r.Address, r.Version, r.IdentityKey, devices, r.Revoked, r.Rebind})
+		if err != nil {
+			return nil
+		}
+		return b
+	}
+	a, b := form(r), form(o)
+	return a != nil && bytes.Equal(a, b)
 }
 
 // Sign signs the record with the identity key.
@@ -131,6 +163,9 @@ func (r AddressRecord) Verify() error {
 		}
 		seen[string(d.DeviceID)] = true
 	}
+	if r.Rebind != nil {
+		return r.verifyRebind()
+	}
 	return nil
 }
 
@@ -154,9 +189,14 @@ func (r AddressRecord) IsRevoked(id []byte) bool {
 	return false
 }
 
-// ActiveDevices returns devices that are not revoked and whose active_from
-// has passed at time now.
+// ActiveDevices returns the devices that receive letters at time now: those
+// that are not revoked and whose active_from has passed. While a rebind is
+// on hold (section 6.7), these are the devices of the previous record, so
+// that letters are sealed to the old keys only.
 func (r AddressRecord) ActiveDevices(now time.Time) []DeviceCertificate {
+	if r.RebindPending(now) {
+		return r.Rebind.Previous.ActiveDevices(now)
+	}
 	var out []DeviceCertificate
 	for _, d := range r.Devices {
 		if !r.IsRevoked(d.DeviceID) && d.ActiveFrom <= uint64(now.Unix()) {
@@ -335,6 +375,7 @@ type ReturnNotice struct {
 const (
 	ReturnExpired  = "expired"
 	ReturnRejected = "rejected"
+	ReturnClosed   = "closed" // the address was closed (section 5.3)
 )
 
 // Delivery is an envelope passed between post offices (section 10.2).
@@ -378,6 +419,12 @@ func SignedBytesOf(objectType string, obj any) ([]byte, error) {
 		return SignedBytes(objectType, o.unsigned())
 	case RequestToSign:
 		return SignedBytes(objectType, o)
+	case RegisterRequest:
+		return SignedBytes(objectType, o.bindingInput())
+	case RebindRequest:
+		return SignedBytes(objectType, o.bindingInput())
+	case MovePointer:
+		return SignedBytes(objectType, o.unsigned())
 	default:
 		return nil, errors.New("dearpost: unknown object type")
 	}

@@ -1,0 +1,379 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/DearPost/protocol/go/dearpost"
+)
+
+// Attester produces the platform attestation and the sign-in token for a
+// request. Both must be bound to binding: the sign-in nonce and the Play
+// Integrity request hash are dearpost.BindingNonce(binding), and the App
+// Attest client data hash is dearpost.AppAttestClientData(binding, the
+// DeviceCheck token the attestation carries). Apps implement it with App
+// Attest or Play Integrity and Sign in with Apple or Google; tests use
+// fakes.
+type Attester interface {
+	Attest(ctx context.Context, binding []byte) (dearpost.Attestation, error)
+}
+
+var errTooManyFirstPrekeys = fmt.Errorf("dearpost: at most %d one-time prekeys go with the first request; upload the rest with UploadPrekeys", dearpost.MaxFirstPrekeys)
+
+// RegisterOptions are the optional parts of a registration.
+type RegisterOptions struct {
+	Prekeys  int      // one-time prekeys uploaded with the address, at most dearpost.MaxFirstPrekeys
+	Attester Attester // nil on post offices with open registration
+	// Grant is the owner's grant of an address on a hosted domain, or on
+	// the post office's own domains the code of its operator's grant of a
+	// name it keeps (the "grant" of a registration link, section 9.1).
+	Grant []byte
+}
+
+// certProbeAge is how old the device's certificate may be for an attested
+// request built with it as it is. The post office stores an address only
+// with a minute left before the request is too old (section 9.1), and
+// the app needs time to attest and sign in. An older certificate is sent
+// once more without an attestation first, which tells whether a request
+// with it created the address, and then replaced.
+const certProbeAge = 5 * time.Minute
+
+// Challenge fetches a fresh registration challenge.
+func (c *Client) Challenge(ctx context.Context) (dearpost.RegisterChallenge, error) {
+	var out dearpost.RegisterChallenge
+	err := c.do(ctx, http.MethodPost, "/v0/register/challenge", nil, &out, false)
+	return out, err
+}
+
+// RegisterWith creates the device's address (section 9.1). With an
+// Attester it fetches a challenge and attests the request.
+//
+// A request sent without an answer (PendingRegistration) goes again as it
+// is, so a lost answer never leads to name-taken for the app's own
+// address. Only once the post office answers is a new request built.
+//
+// The device becomes active from the post office's time, never the
+// device's own: the challenge's expiry minus dearpost.ChallengeLifetime,
+// or on an office with open registration the Date of its answer. A
+// certificate at most certProbeAge old is kept, so a request built again
+// after its bytes were lost says the same as the first, and the office
+// answers it "already yours" if the first created the address. An older
+// one is sent once more as it is, without an attestation, for the same
+// answer, and then replaced.
+//
+// If the office answers name-taken, account-limit, device-limit or
+// forbidden, the device looks its address up: an earlier request with
+// another active_from, whose answer the app never read, may have created
+// it, and then used up the name, the account's or the device's last place,
+// or a hosted domain's grant. The address is the app's if the office holds it under the
+// device's identity key with this device; the device then takes the
+// certificate the office holds.
+func (c *Client) RegisterWith(ctx context.Context, opt RegisterOptions) (dearpost.AddressRecord, error) {
+	if opt.Prekeys > dearpost.MaxFirstPrekeys {
+		return dearpost.AddressRecord{}, errTooManyFirstPrekeys
+	}
+	if c.PendingRegistration != nil {
+		rec, err := c.sendRegistration(ctx, c.PendingRegistration)
+		switch {
+		case !refused(err):
+			return rec, err
+		case mayBeOwn(err):
+			return c.adoptOwn(ctx, err)
+		case !buildAgain(err):
+			return rec, err
+		}
+	}
+	// The post office's time: when it issued the challenge, or on an office
+	// with open registration the Date of an answer.
+	var ch *dearpost.RegisterChallenge
+	var at time.Time
+	if opt.Attester != nil {
+		x, err := c.Challenge(ctx)
+		if err != nil {
+			return dearpost.AddressRecord{}, err
+		}
+		ch, at = &x, time.Unix(int64(x.Expires), 0).Add(-dearpost.ChallengeLifetime)
+	} else {
+		var err error
+		if at, err = c.officeTime(ctx); err != nil {
+			return dearpost.AddressRecord{}, err
+		}
+	}
+	switch af := int64(c.Device.Cert.ActiveFrom); {
+	case af < at.Add(-certProbeAge).Unix():
+		rec, err := c.registerOnce(ctx, opt, at, nil)
+		switch {
+		case err == nil || !refused(err):
+			return rec, err
+		case mayBeOwn(err):
+			return c.adoptOwn(ctx, err)
+		case !buildAgain(err):
+			return rec, err
+		}
+		fallthrough
+	case af > at.Add(dearpost.MaxClockSkew-time.Minute).Unix():
+		if err := c.Device.SetActiveFrom(uint64(at.Unix())); err != nil {
+			return dearpost.AddressRecord{}, err
+		}
+	}
+	rec, err := c.registerOnce(ctx, opt, at, ch)
+	if mayBeOwn(err) {
+		return c.adoptOwn(ctx, err)
+	}
+	return rec, err
+}
+
+// mayBeOwn reports whether a refusal of a request may come from an address
+// that an earlier request of the device created: its name is taken, its
+// account or device has no place left, or, on a domain hosted for its
+// owner, the grant was used up by that request.
+func mayBeOwn(err error) bool {
+	return IsCode(err, dearpost.ErrCodeNameTaken) || IsCode(err, dearpost.ErrCodeAccountLimit) ||
+		IsCode(err, dearpost.ErrCodeDeviceLimit) || IsCode(err, dearpost.ErrCodeForbidden)
+}
+
+// buildAgain reports whether a refusal of a request leaves the app to
+// build a new one: the request is too old for the post office or its
+// challenge is used or missing, so neither it nor any copy of it creates
+// the address; or its App Attest key was attested by it, and the app goes
+// on with assertions.
+func buildAgain(err error) bool {
+	return IsCode(err, dearpost.ErrCodeRequestExpired) || IsCode(err, dearpost.ErrCodeChallengeExpired) || IsCode(err, dearpost.ErrCodeAttestationFailed)
+}
+
+// adoptOwn answers a refusal that may come from the device's own address
+// (mayBeOwn, RegisterWith):
+// it looks the address up, signed by the device, which the post office
+// knows only if the device is in the address's record. The record is the
+// app's if it is under the device's identity key; the device takes the
+// certificate it holds for it. Otherwise the name is someone else's, and
+// taken is returned.
+func (c *Client) adoptOwn(ctx context.Context, taken error) (dearpost.AddressRecord, error) {
+	rec, err := c.Lookup(ctx, c.Device.Address)
+	if err != nil && !refused(err) {
+		return dearpost.AddressRecord{}, err
+	}
+	if err != nil || !rec.IdentityKey.Equal(c.Device.Identity.Public()) {
+		return dearpost.AddressRecord{}, taken
+	}
+	cert, ok := rec.Device(c.Device.ID)
+	if !ok || c.Device.AdoptCert(cert) != nil {
+		return dearpost.AddressRecord{}, taken
+	}
+	return rec, nil
+}
+
+// officeTime is the post office's time now: the Date of its answer to
+// GET /.well-known/dearpost, whatever the answer.
+func (c *Client) officeTime(ctx context.Context) (time.Time, error) {
+	_, domain := dearpost.SplitAddress(c.Device.Address)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+"/.well-known/dearpost?domain="+url.QueryEscape(domain), nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	resp.Body.Close()
+	t, err := http.ParseTime(resp.Header.Get("Date"))
+	if err != nil {
+		return time.Time{}, errors.New("dearpost: the post office's answer has no Date")
+	}
+	return t, nil
+}
+
+// registerOnce builds a register request from the device's certificate as
+// it is, with prekeys made at the office's time at, attests it if ch is
+// not nil, and sends it, keeping its bytes until the office answers.
+func (c *Client) registerOnce(ctx context.Context, opt RegisterOptions, at time.Time, ch *dearpost.RegisterChallenge) (dearpost.AddressRecord, error) {
+	rec, err := dearpost.NewRecord(c.Device.Identity, c.Device.Address, 1, []dearpost.DeviceCertificate{c.Device.Cert}, nil)
+	if err != nil {
+		return rec, err
+	}
+	keys, err := c.Device.MakePrekeys(opt.Prekeys, true, at)
+	if err != nil {
+		return rec, err
+	}
+	req := dearpost.RegisterRequest{Record: rec, Prekeys: keys, Grant: opt.Grant, Attestation: dearpost.Attestation{Kind: dearpost.AttestNone}}
+	if ch != nil {
+		req.Challenge = ch.Challenge
+		if req.Attestation, err = opt.Attester.Attest(ctx, req.Binding()); err != nil {
+			return rec, err
+		}
+	}
+	body, err := dearpost.Marshal(req)
+	if err != nil {
+		return rec, err
+	}
+	c.PendingRegistration = body
+	return c.sendRegistration(ctx, body)
+}
+
+// sendRegistration sends the bytes of a register request. Once the post
+// office answers, with the address or a refusal, they are no longer kept.
+func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.AddressRecord, error) {
+	var out dearpost.LookupResponse
+	err := c.send(ctx, http.MethodPost, "/v0/register", body, &out, false)
+	if err == nil || refused(err) {
+		c.PendingRegistration = nil
+	}
+	if err != nil {
+		return dearpost.AddressRecord{}, err
+	}
+	if err := out.Record.Verify(); err != nil {
+		return out.Record, err
+	}
+	if out.Record.Address != c.Device.Address || !out.Record.IdentityKey.Equal(c.Device.Identity.Public()) {
+		return out.Record, errors.New("dearpost: the post office answered with another record")
+	}
+	return out.Record, nil
+}
+
+// refused reports whether err is the post office's final answer to a
+// request: not a lost connection, nor an answer to try again later.
+func refused(err error) bool {
+	var e *APIError
+	if !errors.As(err, &e) {
+		return false
+	}
+	return e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests && e.Status < 500
+}
+
+// Rebind moves the client's address to the client's identity key after the
+// owner lost every device of the old identity (PROTOCOL.md, section 6.7).
+// c.Device must be a new device of a new identity. The new device becomes
+// active when the 7-day hold ends; until then letters keep going to the
+// old devices. The returned record carries the rebind.
+func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (dearpost.AddressRecord, error) {
+	if prekeys > dearpost.MaxFirstPrekeys {
+		return dearpost.AddressRecord{}, errTooManyFirstPrekeys
+	}
+	ch, err := c.Challenge(ctx)
+	if err != nil {
+		return dearpost.AddressRecord{}, err
+	}
+	req := dearpost.RebindRequest{Address: c.Device.Address, IdentityKey: c.Device.Identity.Public(), Challenge: ch.Challenge}
+	if req.Attestation, err = attester.Attest(ctx, req.Binding()); err != nil {
+		return dearpost.AddressRecord{}, err
+	}
+	var t dearpost.RebindTicket
+	if err := c.do(ctx, http.MethodPost, "/v0/rebind", req, &t, false); err != nil {
+		return dearpost.AddressRecord{}, err
+	}
+	if err := t.Record.Verify(); err != nil {
+		return dearpost.AddressRecord{}, err
+	}
+	if t.Record.Address != c.Device.Address {
+		return dearpost.AddressRecord{}, errors.New("dearpost: ticket for another address")
+	}
+	if err := c.Device.SetActiveFrom(t.ActiveFrom); err != nil {
+		return dearpost.AddressRecord{}, err
+	}
+	rec, err := dearpost.NewRebindRecord(t, c.Device.Identity, []dearpost.DeviceCertificate{c.Device.Cert})
+	if err != nil {
+		return rec, err
+	}
+	keys, err := c.Device.MakePrekeys(prekeys, true, c.Now())
+	if err != nil {
+		return rec, err
+	}
+	var out dearpost.LookupResponse
+	err = c.do(ctx, http.MethodPost, "/v0/rebind/commit", dearpost.RebindCommit{Ticket: t.Ticket, Record: rec, Prekeys: keys}, &out, false)
+	return out.Record, err
+}
+
+// CancelRebind cancels a rebind of the client's address that is on hold.
+// It is signed by a device of the old identity, which re-signs the previous
+// record as the next version.
+func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, error) {
+	cur, err := c.Lookup(ctx, c.Device.Address)
+	if err != nil {
+		return cur, err
+	}
+	rec, err := dearpost.CancelRebindRecord(cur, c.Device.Identity)
+	if err != nil {
+		return rec, err
+	}
+	var out dearpost.LookupResponse
+	err = c.do(ctx, http.MethodPost, "/v0/rebind/cancel", rec, &out, true)
+	return out.Record, err
+}
+
+// CompleteRebind uploads the record of the client's address again without
+// the "rebind" field once the hold of a rebind to this device's identity
+// has ended (PROTOCOL.md, section 6.7). It does nothing if there is no
+// completed rebind in the current record.
+func (c *Client) CompleteRebind(ctx context.Context) (dearpost.AddressRecord, error) {
+	cur, err := c.Lookup(ctx, c.Device.Address)
+	if err != nil {
+		return cur, err
+	}
+	if cur.Rebind == nil {
+		return cur, nil
+	}
+	if cur.RebindPending(c.Now()) {
+		return cur, errors.New("dearpost: the rebind is still on hold")
+	}
+	if !cur.IdentityKey.Equal(c.Device.Identity.Public()) {
+		return cur, errors.New("dearpost: the address is bound to another identity")
+	}
+	rec, err := dearpost.NewRecord(c.Device.Identity, cur.Address, cur.Version+1, cur.Devices, cur.Revoked)
+	if err != nil {
+		return rec, err
+	}
+	if err := c.UpdateRecord(ctx, rec); err != nil {
+		return rec, err
+	}
+	return rec, nil
+}
+
+// AddDomain asks the post office to host a domain for the client's owner
+// and returns the DNS records to publish (PROTOCOL.md, section 5.3).
+func (c *Client) AddDomain(ctx context.Context, domain string) (dearpost.DomainStatus, error) {
+	var out dearpost.DomainStatus
+	err := c.do(ctx, http.MethodPost, "/v0/domains", dearpost.DomainRequest{Domain: domain}, &out, true)
+	return out, err
+}
+
+// Domains lists the domains the client's owner hosts at the post office.
+func (c *Client) Domains(ctx context.Context) ([]dearpost.DomainStatus, error) {
+	var out dearpost.DomainList
+	err := c.do(ctx, http.MethodGet, "/v0/domains", nil, &out, true)
+	return out.Domains, err
+}
+
+// DomainStatus returns the state of a hosted domain of the client's owner.
+func (c *Client) DomainStatus(ctx context.Context, domain string) (dearpost.DomainStatus, error) {
+	var out dearpost.DomainStatus
+	err := c.do(ctx, http.MethodGet, "/v0/domains/"+url.PathEscape(domain), nil, &out, true)
+	return out, err
+}
+
+// VerifyDomain asks the post office to check the DNS records now.
+func (c *Client) VerifyDomain(ctx context.Context, domain string) (dearpost.DomainStatus, error) {
+	var out dearpost.DomainStatus
+	err := c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/verify", nil, &out, true)
+	return out, err
+}
+
+// GrantAddress lets one person register address on a hosted domain.
+func (c *Client) GrantAddress(ctx context.Context, address string) (dearpost.GrantResponse, error) {
+	address, err := dearpost.NormalizeAddress(address)
+	if err != nil {
+		return dearpost.GrantResponse{}, err
+	}
+	_, domain := dearpost.SplitAddress(address)
+	var out dearpost.GrantResponse
+	err = c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/grants", dearpost.GrantRequest{Address: address}, &out, true)
+	return out, err
+}
+
+// RemoveDomain stops hosting a domain that has no addresses.
+func (c *Client) RemoveDomain(ctx context.Context, domain string) error {
+	return c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/remove", nil, nil, true)
+}

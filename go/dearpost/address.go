@@ -50,6 +50,42 @@ func AddressHash(normalized string) []byte {
 	return h[:]
 }
 
+// NameSkeleton returns the form of a normalized local part that two names
+// share when they look alike (section 4.3): separators are removed, "0"
+// becomes "o", "1" becomes "l", and "rn" becomes "m". A post office issues
+// at most one name per skeleton on a domain, so "anna.k", "anna_k" and
+// "annak" cannot belong to different people.
+func NameSkeleton(local string) string {
+	b := make([]byte, 0, len(local))
+	for i := 0; i < len(local); i++ {
+		switch c := local[i]; c {
+		case '.', '-', '_':
+		case '0':
+			b = append(b, 'o')
+		case '1':
+			b = append(b, 'l')
+		case 'n':
+			if len(b) > 0 && b[len(b)-1] == 'r' {
+				b[len(b)-1] = 'm'
+			} else {
+				b = append(b, 'n')
+			}
+		default:
+			b = append(b, c)
+		}
+	}
+	return string(b)
+}
+
+// SkeletonHash is SHA-256 of the skeleton of a normalized address
+// (skeleton of the local part, "@", domain), kept permanently by a post
+// office next to the hashes of issued addresses.
+func SkeletonHash(normalized string) []byte {
+	local, domain := SplitAddress(normalized)
+	h := sha256.Sum256([]byte(NameSkeleton(local) + "@" + domain))
+	return h[:]
+}
+
 func isAlnum(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
 
 func checkLocal(local string) error {

@@ -3,22 +3,6 @@ package dearpost
 // Wire types of the client and federation APIs (PROTOCOL.md, sections 9
 // and 10). All bodies are deterministic CBOR.
 
-// Attestation proves a registration comes from a genuine app on a real
-// device and carries the sign-in token used to count addresses per account.
-type Attestation struct {
-	Kind    string `cbor:"kind"`              // "app-attest", "play-integrity", or "none" on open offices
-	Token   []byte `cbor:"token,omitempty"`   // platform attestation
-	SignIn  string `cbor:"sign_in,omitempty"` // "apple" or "google"
-	IDToken []byte `cbor:"id_token,omitempty"`
-}
-
-// RegisterRequest creates an address (POST /v0/register).
-type RegisterRequest struct {
-	Record      AddressRecord `cbor:"record"`
-	Prekeys     []Prekey      `cbor:"prekeys"`
-	Attestation Attestation   `cbor:"attestation"`
-}
-
 // LookupResponse answers GET /v0/address/{address}.
 type LookupResponse struct {
 	Record  AddressRecord `cbor:"record"`
@@ -27,8 +11,10 @@ type LookupResponse struct {
 
 // ErrorResponse is the body of every 4xx and 5xx answer.
 type ErrorResponse struct {
-	Error   string `cbor:"error"`
-	Message string `cbor:"message,omitempty"`
+	Error   string       `cbor:"error"`
+	Message string       `cbor:"message,omitempty"`
+	Move    *MovePointer `cbor:"move,omitempty"` // with address-closed, if the owner left one (section 6.8)
+	Time    uint64       `cbor:"time,omitempty"` // with request-expired: the post office's time (section 9.1)
 }
 
 // Error codes.
@@ -45,6 +31,19 @@ const (
 	ErrCodeConflict      = "conflict"
 	ErrCodeForbidden     = "forbidden"
 	ErrCodeNoPrekeys     = "no-prekeys"
+	ErrCodeStaleRecord   = "stale-record"   // 409: the envelope is sealed only to devices that are no longer active; fetch the record and seal again
+	ErrCodeAddressClosed = "address-closed" // 410: the address is closed (section 5.3), until its domain passes back; never ordinary email
+
+	// Registration and rebind (sections 6.7 and 9.1).
+	ErrCodeAttestationFailed = "attestation-failed" // 403: the sign-in token or the platform attestation did not verify
+	ErrCodeChallengeExpired  = "challenge-expired"  // 403: fetch a new challenge and attest again
+	ErrCodeRequestExpired    = "request-expired"    // 403: the register request is older than MaxRegisterAge; nothing was created, and no copy of it will be
+	ErrCodeAccountLimit      = "account-limit"      // 403: the account has used up its addresses
+	ErrCodeDeviceLimit       = "device-limit"       // 403: the device has used up its registrations
+	ErrCodeUnavailable       = "unavailable"        // 503 + Retry-After: a service the post office relies on does not answer
+
+	// Hosted domains (section 5.3).
+	ErrCodeNoSuchDomain = "no-such-domain" // 404: the caller hosts no such domain at this post office
 )
 
 // PrekeysUpload is the body of POST /v0/prekeys.
@@ -61,22 +60,34 @@ type PrekeysStatus struct {
 const (
 	ItemEnvelope = "envelope"
 	ItemReturn   = "return"
+	ItemRebind   = "rebind" // section 6.7: someone asked to rebind the address
+	ItemDomain   = "domain" // section 5.3: a hosted domain may pass to another owner
 )
 
-// InboxItem is an envelope or a return notice waiting for a device.
+// InboxItem is an envelope, a return notice or an alert waiting for a
+// device.
 type InboxItem struct {
 	Kind     string        `cbor:"kind"`
 	Envelope *Envelope     `cbor:"envelope,omitempty"`
 	Return   *ReturnNotice `cbor:"return,omitempty"`
+	Rebind   *RebindAlert  `cbor:"rebind,omitempty"`
+	Domain   *DomainAlert  `cbor:"domain,omitempty"`
 }
 
-// ID returns the envelope id the item is about.
+// ID returns the id the item is acknowledged with: the envelope id, or the
+// id of an alert.
 func (i InboxItem) ID() []byte {
 	if i.Envelope != nil {
 		return i.Envelope.EnvelopeID
 	}
 	if i.Return != nil {
 		return i.Return.EnvelopeID
+	}
+	if i.Rebind != nil {
+		return i.Rebind.ID
+	}
+	if i.Domain != nil {
+		return i.Domain.ID
 	}
 	return nil
 }

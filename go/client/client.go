@@ -26,6 +26,12 @@ type APIError struct {
 	Code       string
 	Message    string
 	RetryAfter time.Duration
+	// Move is the pointer the owner of a closed address left (410
+	// address-closed), unverified: check it with the identity key pinned
+	// for the contact before using it.
+	Move *dearpost.MovePointer
+	// Time is the post office's time with request-expired (section 9.1).
+	Time time.Time
 }
 
 func (e *APIError) Error() string {
@@ -44,6 +50,12 @@ type Client struct {
 	Device *dearpost.Device
 	HTTP   *http.Client
 	Now    func() time.Time
+
+	// PendingRegistration holds the exact bytes of a register request
+	// sent without an answer yet. RegisterWith sends them again, as they
+	// are, until the post office answers (section 9.1). A caller that keeps
+	// the device across restarts keeps these bytes with it.
+	PendingRegistration []byte
 }
 
 // New creates a client for a device.
@@ -59,6 +71,11 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any, s
 			return err
 		}
 	}
+	return c.send(ctx, method, path, body, out, signed)
+}
+
+// send is do with the body already encoded.
+func (c *Client) send(ctx context.Context, method, path string, body []byte, out any, signed bool) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -82,7 +99,10 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any, s
 		e := &APIError{Status: resp.StatusCode}
 		var er dearpost.ErrorResponse
 		if dearpost.Unmarshal(data, &er) == nil {
-			e.Code, e.Message = er.Error, er.Message
+			e.Code, e.Message, e.Move = er.Error, er.Message, er.Move
+			if er.Time != 0 {
+				e.Time = time.Unix(int64(er.Time), 0)
+			}
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
 			e.RetryAfter = time.Duration(s) * time.Second
@@ -95,19 +115,11 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any, s
 	return nil
 }
 
-// Register creates the device's address with a first batch of prekeys.
+// Register creates the device's address with a first batch of prekeys on a
+// post office with open registration. Attested registration uses
+// RegisterWith.
 func (c *Client) Register(ctx context.Context, prekeys int) (dearpost.AddressRecord, error) {
-	rec, err := dearpost.NewRecord(c.Device.Identity, c.Device.Address, 1, []dearpost.DeviceCertificate{c.Device.Cert}, nil)
-	if err != nil {
-		return rec, err
-	}
-	keys, err := c.Device.MakePrekeys(prekeys, true, c.Now())
-	if err != nil {
-		return rec, err
-	}
-	var out dearpost.LookupResponse
-	err = c.do(ctx, http.MethodPost, "/v0/register", dearpost.RegisterRequest{Record: rec, Prekeys: keys, Attestation: dearpost.Attestation{Kind: "none"}}, &out, false)
-	return out.Record, err
+	return c.RegisterWith(ctx, RegisterOptions{Prekeys: prekeys})
 }
 
 // Lookup returns the verified record of an address.
@@ -141,43 +153,100 @@ type SendOptions struct {
 	ExpectedIdentity *dearpost.HybridPublicKey
 }
 
+// KeyChangedError means the recipient's address is bound to another
+// identity key than the one the letter is meant for, as after a rebind
+// (PROTOCOL.md, section 6.7). Send does not seal the letter to the new key:
+// the app shows the change and asks the user; if the user agrees, it sends
+// again with ExpectedIdentity set to the new key, otherwise the letter
+// goes to Returned.
+type KeyChangedError struct {
+	Record dearpost.AddressRecord // the record now served for the address
+}
+
+func (e *KeyChangedError) Error() string {
+	return "dearpost: the identity key of " + e.Record.Address + " changed"
+}
+
+// staleRetry is how long Send asks the app to wait after the recipient's
+// post office refused a letter sealed again for its current devices.
+const staleRetry = 15 * time.Minute
+
 // Send seals a letter for an address and hands it to the post office.
 // It returns the envelope so the caller can keep its hidden "in transit" copy.
+//
+// If the recipient's post office answers stale-record (the letter is
+// sealed only for devices that are no longer active), Send claims prekeys
+// again and seals the letter again at once, but only for the same
+// identity key: a changed identity key gives a *KeyChangedError. If the
+// letter sealed again is refused the same way, Send returns that
+// stale-record error with RetryAfter set: the app treats it like 503,
+// keeps the letter in transit, sends it again later and moves it to
+// Returned 7 days after it was written.
+//
+// 410 address-closed means the address is closed: the app moves the
+// letter to Returned with reason closed and never offers to send it as
+// ordinary email without the downgrade warning (section 5.3). The closure
+// is not final: the domain may pass back, so the next letter to the
+// address looks it up again.
 func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (dearpost.Envelope, error) {
 	to, err := dearpost.NormalizeAddress(to)
 	if err != nil {
 		return dearpost.Envelope{}, err
 	}
-	b, err := c.Claim(ctx, to)
+	letter := dearpost.Letter{
+		Type:        dearpost.LetterTypeLetter,
+		From:        c.Device.Address,
+		To:          to,
+		Written:     uint64(c.Now().Unix()),
+		Body:        body,
+		Photos:      opt.Photos,
+		InviteToken: opt.InviteToken,
+	}
+	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity)
 	if err != nil {
-		return dearpost.Envelope{}, err
+		return env, err
 	}
-	if b.Record.Address != to {
-		return dearpost.Envelope{}, errors.New("dearpost: bundle for another address")
+	err = c.Post(ctx, env)
+	if !IsCode(err, dearpost.ErrCodeStaleRecord) {
+		return env, err
 	}
-	if opt.ExpectedIdentity != nil && !b.Record.IdentityKey.Equal(*opt.ExpectedIdentity) {
-		return dearpost.Envelope{}, errors.New("dearpost: recipient identity key changed")
+	// The recipient's devices changed since the record was fetched. The
+	// letter is sealed again only for the identity it was meant for.
+	again, _, serr := c.seal(ctx, letter, &identity)
+	if serr != nil {
+		return env, serr
+	}
+	err = c.Post(ctx, again)
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Code == dearpost.ErrCodeStaleRecord && ae.RetryAfter == 0 {
+		ae.RetryAfter = staleRetry
+	}
+	return again, err
+}
+
+// seal claims the recipient's prekeys and seals the letter for them. If
+// identity is set, the recipient's identity key must be that one. It
+// returns the identity key the letter is sealed for.
+func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dearpost.HybridPublicKey) (dearpost.Envelope, dearpost.HybridPublicKey, error) {
+	b, err := c.Claim(ctx, letter.To)
+	if err != nil {
+		return dearpost.Envelope{}, dearpost.HybridPublicKey{}, err
+	}
+	if b.Record.Address != letter.To {
+		return dearpost.Envelope{}, dearpost.HybridPublicKey{}, errors.New("dearpost: bundle for another address")
+	}
+	if identity != nil && !b.Record.IdentityKey.Equal(*identity) {
+		return dearpost.Envelope{}, dearpost.HybridPublicKey{}, &KeyChangedError{Record: b.Record}
 	}
 	env, err := dearpost.Seal(dearpost.SealOptions{
-		Letter: dearpost.Letter{
-			Type:        dearpost.LetterTypeLetter,
-			From:        c.Device.Address,
-			To:          to,
-			Written:     uint64(c.Now().Unix()),
-			Body:        body,
-			Photos:      opt.Photos,
-			InviteToken: opt.InviteToken,
-		},
+		Letter:     letter,
 		SenderCert: c.Device.Cert,
 		SenderKey:  c.Device.Key,
 		Recipient:  b.Record,
 		Prekeys:    b.Prekeys,
 		Now:        c.Now(),
 	})
-	if err != nil {
-		return env, err
-	}
-	return env, c.Post(ctx, env)
+	return env, b.Record.IdentityKey, err
 }
 
 // Post hands a sealed envelope to the post office (also used for retries).
@@ -220,6 +289,26 @@ func (c *Client) UpdateRecord(ctx context.Context, rec dearpost.AddressRecord) e
 // Block stops letters from a sender.
 func (c *Client) Block(ctx context.Context, sender string) error {
 	return c.do(ctx, http.MethodPost, "/v0/blocks", dearpost.BlockRequest{Address: sender}, nil, true)
+}
+
+// PublishMove leaves a pointer from the device's closed address to the
+// address its owner moved to, so senders who look the closed address up
+// find the new one (sections 5.3 and 6.8). The post office takes it only
+// for an address that is closed, and only for MovePointerWindow after the
+// closure. The device must hold the identity key.
+func (c *Client) PublishMove(ctx context.Context, to string) error {
+	if c.Device.Identity == nil {
+		return errors.New("dearpost: the device does not hold the identity key")
+	}
+	to, err := dearpost.NormalizeAddress(to)
+	if err != nil {
+		return err
+	}
+	m, err := dearpost.NewMovePointer(c.Device.Identity, c.Device.Address, to, c.Now())
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v0/move", m, nil, true)
 }
 
 // Stream is an open WebSocket to the post office.

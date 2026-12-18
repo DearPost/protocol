@@ -1,0 +1,119 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DearPost/protocol/go/dearpost"
+)
+
+// recipientOffice serves the prekey bundle of bundles[i] to the i-th claim
+// (the last one repeats) and refuses envelopes that have no key for
+// accept, as a post office answers stale-record when the devices changed
+// between the claim and the delivery.
+type recipientOffice struct {
+	t       *testing.T
+	now     time.Time
+	bundles []*dearpost.Device
+	accept  *dearpost.Device // nil: refuse every envelope
+	mu      sync.Mutex
+	claims  int
+	posted  [][]byte // device id each posted envelope is sealed for
+}
+
+func (o *recipientOffice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	w.Header().Set("Content-Type", dearpost.ContentType)
+	switch r.URL.Path {
+	case "/v0/address/boris@b.test/prekeys":
+		d := o.bundles[min(o.claims, len(o.bundles)-1)]
+		o.claims++
+		rec, err := dearpost.NewRecord(d.Identity, d.Address, uint64(o.claims), []dearpost.DeviceCertificate{d.Cert}, nil)
+		if err != nil {
+			o.t.Error(err)
+		}
+		keys, _ := d.MakePrekeys(1, false, o.now)
+		w.Write(dearpost.MustMarshal(dearpost.PrekeyBundle{Record: rec, Prekeys: keys}))
+	case "/v0/envelopes":
+		body, _ := io.ReadAll(r.Body)
+		var env dearpost.Envelope
+		if err := dearpost.Unmarshal(body, &env); err != nil {
+			o.t.Error(err)
+		}
+		o.posted = append(o.posted, env.Keys[0].DeviceID)
+		if o.accept == nil || !bytes.Equal(env.Keys[0].DeviceID, o.accept.ID) {
+			w.WriteHeader(http.StatusConflict)
+			w.Write(dearpost.MustMarshal(dearpost.ErrorResponse{Error: dearpost.ErrCodeStaleRecord}))
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// TestSendAfterStaleRecord: after stale-record, Send seals the letter
+// again at once only for new devices of the same identity key; a changed
+// identity key is left to the user, and a second stale-record is retried
+// later like 503.
+func TestSendAfterStaleRecord(t *testing.T) {
+	now := time.Now()
+	sender, err := dearpost.NewDevice("anna@a.test", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := dearpost.NewDevice("boris@b.test", nil, now)
+	sibling, _ := dearpost.NewDevice("boris@b.test", old.Identity, now) // same identity, new device
+	stranger, _ := dearpost.NewDevice("boris@b.test", nil, now)         // another identity (a rebind)
+
+	run := func(o *recipientOffice, opt SendOptions) error {
+		o.t, o.now = t, now
+		srv := httptest.NewServer(o)
+		defer srv.Close()
+		_, err := New(srv.URL, sender).Send(context.Background(), "boris@b.test", "hello", opt)
+		return err
+	}
+
+	// A new device of the same identity: sealed again at once.
+	o := &recipientOffice{bundles: []*dearpost.Device{old, sibling}, accept: sibling}
+	if err := run(o, SendOptions{}); err != nil {
+		t.Fatalf("same identity: %v", err)
+	}
+	if o.claims != 2 || len(o.posted) != 2 || !bytes.Equal(o.posted[0], old.ID) || !bytes.Equal(o.posted[1], sibling.ID) {
+		t.Fatalf("same identity: %d claims, posted %x", o.claims, o.posted)
+	}
+
+	// Another identity key: nothing is sealed to it without the user.
+	o = &recipientOffice{bundles: []*dearpost.Device{old, stranger}, accept: stranger}
+	err = run(o, SendOptions{})
+	var kc *KeyChangedError
+	if !errors.As(err, &kc) || !kc.Record.IdentityKey.Equal(stranger.Identity.Public()) {
+		t.Fatalf("changed identity: %v", err)
+	}
+	if len(o.posted) != 1 || !bytes.Equal(o.posted[0], old.ID) {
+		t.Fatalf("a letter for the old identity was posted to the new one: %x", o.posted)
+	}
+
+	// Refused again: retried later, like 503.
+	o = &recipientOffice{bundles: []*dearpost.Device{old}}
+	err = run(o, SendOptions{})
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Code != dearpost.ErrCodeStaleRecord || ae.RetryAfter != staleRetry || len(o.posted) != 2 {
+		t.Fatalf("second stale-record: %v, posted %d", err, len(o.posted))
+	}
+
+	// The identity the user expects is checked before the first seal too.
+	want := old.Identity.Public()
+	o = &recipientOffice{bundles: []*dearpost.Device{stranger}, accept: stranger}
+	if err := run(o, SendOptions{ExpectedIdentity: &want}); !errors.As(err, &kc) || len(o.posted) != 0 {
+		t.Fatalf("expected identity: %v, posted %d", err, len(o.posted))
+	}
+}

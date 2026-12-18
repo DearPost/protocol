@@ -34,13 +34,27 @@ func main() {
 }
 
 func newUser(base, domain string) (*client.Client, error) {
+	ctx := context.Background()
 	name := fmt.Sprintf("smoke%x@%s", dearpost.RandomBytes(5), domain)
 	d, err := dearpost.NewDevice(name, nil, time.Now())
 	if err != nil {
 		return nil, err
 	}
 	c := client.New(base, d)
-	_, err = c.Register(context.Background(), 5)
+	// The challenge endpoint answers on every office that registers anyone.
+	ch, err := c.Challenge(ctx)
+	switch {
+	case client.IsCode(err, dearpost.ErrCodeForbidden):
+		return nil, fmt.Errorf("%s: registration is closed; run the office with -registration open", base)
+	case err != nil:
+		return nil, fmt.Errorf("%s: registration challenge: %w", base, err)
+	case len(ch.Challenge) == 0 || time.Unix(int64(ch.Expires), 0).Before(time.Now()):
+		return nil, fmt.Errorf("%s: registration challenge is empty or already expired", base)
+	}
+	_, err = c.Register(ctx, 5)
+	if client.IsCode(err, dearpost.ErrCodeChallengeExpired) || client.IsCode(err, dearpost.ErrCodeAttestationFailed) {
+		return nil, fmt.Errorf("%s: registration needs the office's app on a real device (attested); run the office with -registration open for this test", base)
+	}
 	return c, err
 }
 

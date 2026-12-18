@@ -148,3 +148,38 @@ func TestDeterministicEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestSameUnsigned: a record signed again, with other signatures, says the
+// same thing; one with another device, another active_from or another
+// identity key does not.
+func TestSameUnsigned(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	a, _ := NewDevice("anna@a.test", nil, now)
+	rec := func(d *Device) AddressRecord {
+		r, err := NewRecord(a.Identity, "anna@a.test", 1, []DeviceCertificate{d.Cert}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first, again := rec(a), rec(a)
+	if bytes.Equal(MustMarshal(first), MustMarshal(again)) {
+		t.Fatal("signing again gave the same bytes")
+	}
+	if !first.SameUnsigned(again) {
+		t.Fatal("a record signed again is not the same")
+	}
+	other, _ := NewDevice("anna@a.test", a.Identity, now)
+	later, _ := NewDevice("anna@a.test", a.Identity, now)
+	later.Cert = a.Cert // the same device, made active later
+	if err := later.SetActiveFrom(uint64(now.Unix()) + 60); err != nil {
+		t.Fatal(err)
+	}
+	stranger, _ := NewDevice("anna@a.test", nil, now)
+	strangers, _ := NewRecord(stranger.Identity, "anna@a.test", 1, []DeviceCertificate{a.Cert}, nil)
+	for name, r := range map[string]AddressRecord{"another device": rec(other), "another active_from": rec(later), "another identity": strangers} {
+		if first.SameUnsigned(r) {
+			t.Errorf("%s: the same", name)
+		}
+	}
+}
