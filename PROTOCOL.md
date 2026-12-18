@@ -142,10 +142,13 @@ Names that look alike MUST NOT belong to different people either. The **skeleton
 
 To find the post office for `domain`, a client or post office:
 
-1. Looks up the DNS SRV record `_dearpost._tcp.<domain>`. If it exists, the post office is at `https://<target>:<port>`.
-2. Otherwise fetches `https://<domain>/.well-known/dearpost`.
+1. Looks up the DNS SRV record `_dearpost._tcp.<domain>.`, a rooted name, so that no search domain of the resolver is tried. If it exists, the post office is at `https://<target>:<port>`; a record whose target is `.` means there is no post office ([RFC 2782](https://www.rfc-editor.org/rfc/rfc2782)).
+2. If the DNS answers that there is no such record (NXDOMAIN, or an answer without SRV records), fetches `https://<domain>/.well-known/dearpost`.
+3. Any other failure of the SRV lookup (SERVFAIL, a refusal, no answer in time) is no answer of the domain: the post office cannot be found now, as when it is down. The client or post office MUST NOT fetch `https://<domain>` in its place, which may be an ordinary web site, and MUST NOT conclude that there is no post office.
 
-The request carries the domain as a query parameter, `/.well-known/dearpost?domain=<domain>`, because one post office can serve many domains from one host. The answer MUST have `Content-Type: application/cbor`. An HTTP 404, a refused connection, a missing DNS name or any other non-5xx answer of another type means there is no post office. A timeout or any 5xx answer, whatever its type, means the post office exists but is down, never that there is none.
+The request carries the domain as a query parameter, `/.well-known/dearpost?domain=<domain>`, because one post office can serve many domains from one host. The answer MUST have `Content-Type: application/cbor`.
+
+At the domain's own host (step 2), an HTTP 404 or 410, a name that does not resolve (NXDOMAIN, or no address), a refused connection, another 4xx status or a page of another type means there is no post office. At the target of an SRV record, which says the domain has a post office, any failure means the post office is down. A timeout, a 5xx answer or a failed DNS lookup other than a missing name means the post office exists but is down; a client MUST NOT then treat the address as ordinary email ([section 5.2](#52-is-this-address-secure)).
 
 The result is a signed **office descriptor**:
 
@@ -156,8 +159,11 @@ office-descriptor = {
   "api": tstr,                    ; base URL of the post office API
   "domain_key": hybrid-public-key,; signs federation requests (10.1)
   "push_gateway": tstr,           ; optional, informative: a push gateway this office signals through (section 11)
-  "vrf_key": bstr,                ; key transparency VRF public key, see section 16
-  "kt": bool,                     ; true once key transparency is enabled
+  "kt": bool,                     ; true when the post office runs key transparency (section 16)
+  "kt_log": tstr,                 ; with "kt": the log holding this domain's addresses (16.2)
+  ? "kt_generation": uint,        ; with "kt": the log's current generation, absent for 0 (16.12)
+  ? "kt_start": uint,             ; with "kt": Unix time of the head of epoch 0 of that generation; required above generation 0
+  "vrf_key": bstr .size 32,       ; with "kt": the log's VRF public key (16.2)
   "valid_until": uint,            ; Unix time
   "sig": hybrid-signature         ; by domain_key
 }
@@ -176,7 +182,7 @@ After finding a post office, the client asks it about the specific address ([sec
 | Post office found, address exists | Send a sealed envelope. | Green closed lock, "Send" |
 | Post office found, address does not exist | The address is ordinary email. | Red open lock, "Open in Mail" |
 | No post office, MX record exists | Ordinary email. | Red open lock, "Open in Mail" |
-| Post office found but not responding | Network error. MUST NOT be treated as ordinary email. | Wait and retry |
+| Post office found but not responding, or the SRV lookup failed ([section 5.1](#51-finding-a-post-office)) | Network error. MUST NOT be treated as ordinary email. | Wait and retry |
 | Post office found, address closed (`410 address-closed`, [section 5.3](#53-domains-hosted-for-their-owners)) | The address is closed. MUST NOT be treated as ordinary email. Not final: the client asks again at the next send. | Contact shown as closed; "Open in Mail" only behind the warning below; a verified move pointer ([section 6.8](#68-moving-to-another-post-office)) leads to the new address |
 
 A client MUST remember addresses and identity keys it has seen as secure. It MUST NOT offer to send a letter to a known secure address or contact as ordinary email without an explicit warning.
@@ -407,7 +413,7 @@ rebind = {
      ```
 
    - The record cannot change except by a cancel.
-5. **Cancel.** A device of the old identity sends `POST /v0/rebind/cancel`, signed by its device key, with the record that restores the old identity: `rebind.previous` with the next version, the same devices and revocations, signed by the old identity key. The new device is removed at once.
+5. **Cancel.** A device of the old identity sends `POST /v0/rebind/cancel`, signed by its device key, with the record that restores the old identity: `rebind.previous` with the next version, the same devices and revocations, signed by the old identity key, and gets a `lookup-response`. The new device is removed at once.
 6. **End of the hold.** From `active_from` on, the new identity's devices are the active ones. The post office removes the old devices; letters that were still waiting for them are returned to their senders ([section 8.4](#84-returns)). An envelope sealed for the old devices that arrives later is refused with `409 stale-record` ([section 9.5](#95-send-an-envelope)). The sender's app claims prekeys again and finds another identity key, so it does not seal the letter to it: it shows the key change (step 7) and asks the person. Only if they send it again to the new key does the new identity receive it; otherwise the letter goes to Returned. The new key never receives a letter written for the old one without the sender's decision. The client then uploads the same record without `rebind`, with the next version (`PUT /v0/address-record`). A record carries at most 2 rebinds nested inside each other.
 7. Every step is a new version of the address record and is recorded in key transparency ([section 16](#16-key-transparency)). Contacts' clients MUST show a prominent warning that the key has changed.
 
@@ -469,7 +475,7 @@ The sender's device:
      "letter": letter,
      "sender_cert": device-certificate,
      "envelope_id": bstr .size 16,
-     "seen_heads": seen-heads,         ; section 16.8, empty until key transparency is enabled
+     "seen_heads": seen-heads,         ; section 16.10
      "sig": hybrid-signature           ; by the sender device key
    }
    ```
@@ -722,7 +728,9 @@ request = {
 }
 ```
 
-The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes.
+The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes. Every answer carries an HTTP `Date` header from the clock the post office checks request times and signs tree heads with: a device compares it with its own clock to tell a wrong device clock from a refusal ([section 16.8](#168-monitoring-by-the-owner)).
+
+Limits that apply before a request is authenticated count network sources: the address of the client, or, behind reverse proxies the post office trusts, the right-most address in `X-Forwarded-For` that is not one of them. IPv4 clients are counted per address, IPv6 clients per /64. Sources are kept in memory only, never stored or logged. A limit that would lock a device out of something it is entitled to (its own history, [section 16.8](#168-monitoring-by-the-owner)) counts only requests that fail authentication, never those that pass it.
 
 A request body larger than 1 MiB MUST declare its length with `Content-Length` (otherwise 411), and SHOULD be sent with `Expect: 100-continue`, so that a refusal comes before the body. A body must keep arriving: a post office MAY cut off one that stalls or that arrives far slower than any real link. The reference post office allows 30 seconds without a byte, and expects on average 1 KiB/s from devices and 16 KiB/s from post offices after the first 30 seconds, the same for its answers to them; a 64 kbit/s link is eight times faster than the floor for devices. A letter that is large for its link goes up in a resumable upload ([section 9.5](#95-send-an-envelope)) and comes down in ranges ([section 9.6](#96-receive-envelopes)), so a broken connection costs only the bytes in flight.
 
@@ -737,9 +745,12 @@ error-response = {
   "error": tstr,
   "message": tstr,                   ; optional
   "move": move-pointer,              ; optional, with address-closed (section 6.8)
-  "time": uint                       ; optional, with request-expired: the post office's time (section 9.1)
+  "time": uint,                      ; optional, with request-expired: the post office's time (section 9.1)
+  "kt_proof": kt-proof               ; optional, with no-such-address from a post office with key transparency (section 16.7)
 }
 ```
+
+`kt_proof` is present only with `no-such-address` from a post office with key transparency ([section 16.7](#167-proofs-for-senders)).
 
 | `error` | Meaning |
 |---|---|
@@ -762,9 +773,19 @@ error-response = {
 | `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is. |
 | `unauthorized`, `forbidden`, `name-taken`, `name-reserved` | As named. |
 
+| `kt-unavailable`, `kt-behind`, `kt-fork`, `kt-rejected` | Key transparency, [section 16.12](#1612-generations-endpoints-and-errors). |
+
+Registration and record updates may also be refused by the key transparency log with `rate-limited` or `office-down`, both with `Retry-After` ([section 16.6](#166-pending-bindings)); nothing is stored then.
+
 ### 9.3. Look up an address
 
-`GET /v0/address/{address}` returns `lookup-response = { "record": address-record, "kt_proof": bstr }` with the `kt-proof` ([section 16.5](#165-proofs-for-senders)), `404 no-such-address` if the address does not exist at that post office, or `410 address-closed` if it was closed ([section 5.3](#53-domains-hosted-for-their-owners)). A post office whose descriptor has `"kt": false` omits the proof. Once a client has seen `"kt": true` for a post office, it MUST NOT accept records from that post office without a valid proof. For addresses on other domains, the post office performs discovery and the lookup itself.
+`GET /v0/address/{address}` returns
+
+```
+lookup-response = { "record": address-record, ? "kt_proof": kt-proof }
+```
+
+or 404 with `no-such-address` if the address does not exist at that post office, or `410 address-closed` (with `move`, [section 6.8](#68-moving-to-another-post-office)) if it was closed ([section 5.3](#53-domains-hosted-for-their-owners)). A post office with key transparency adds the proof of [section 16.7](#167-proofs-for-senders) to both answers and accepts the query parameter `kt_since`. A post office whose descriptor has `"kt": false` omits it. Once a client has seen `"kt": true` for a domain, it MUST NOT accept records from that domain without a valid proof. For addresses on other domains, the post office performs discovery and the lookup itself and passes the proof through unchanged.
 
 Lookups count toward the first-contact budget ([section 13.2](#132-first-letters)).
 
@@ -773,10 +794,12 @@ Lookups count toward the first-contact budget ([section 13.2](#132-first-letters
 `POST /v0/address/{address}/prekeys` returns one prekey for each active device of the address. One-time prekeys are deleted on hand-out, lowest `prekey_id` first ([section 6.3](#63-prekeys)).
 
 ```
-prekey-bundle = { "record": address-record, "prekeys": [* prekey] }
+prekey-bundle = { "record": address-record, "prekeys": [* prekey], ? "kt_proof": kt-proof }
 ```
 
-A closed address is answered `410 address-closed`. A device that has no prekey at the moment is left out. The sender seals for the devices that are in the bundle; the others get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
+A closed address is answered `410 address-closed`. The bundle carries the same proof as a lookup, and the sender verifies it before sealing ([section 16.7](#167-proofs-for-senders)).
+
+A device that has no prekey at the moment is left out. The sender seals for the devices that are in the bundle; the others get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
 
 ### 9.5. Send an envelope
 
@@ -869,8 +892,8 @@ An acknowledgement counts only from a device the item waits for. Acknowledging a
 
 ### 9.7. Device management
 
-- `PUT /v0/address-record` uploads a new signed address record (add or revoke a device). With key transparency enabled, the response is a `pending-binding` ([section 16.4](#164-pending-bindings)).
-- `GET /v0/kt/history` returns all versions of the device owner's address record from the last 30 days, with proofs ([section 16.6](#166-monitoring-by-the-owner)).
+- `PUT /v0/address-record?kt_since=<version>` uploads a new signed address record (add or revoke a device) and answers with a `lookup-response`. With key transparency, its proof carries the pending binding of the new version ([section 16.6](#166-pending-bindings)), with the steps from `kt_since`, the last version the device has verified (the previous version if absent). When 4 versions of the address already wait for the tree, it answers `rate-limited`.
+- `GET /v0/kt/history/{address}?since=<version>` returns the versions of the device owner's address record from the last 30 days, with proofs ([section 16.8](#168-monitoring-by-the-owner)).
 - `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole with `409 conflict`.
 - `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.9](#99-replace-the-prekey-stock)).
 - A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)).
@@ -938,6 +961,8 @@ The signature covers the same fields as in [section 9.2](#92-authentication), wi
 
 A post office bounds its own calls to other post offices: the calls in flight to one registrable domain and in all (the reference post office: 16 and 256), and the answers it reads (1 MiB for a lookup or prekey claim, 64 KiB for an office descriptor and any other answer), counted in its memory budget as the bytes arrive. A device whose call finds no free slot gets 503 `office-down` with `Retry-After`.
 
+A post office keeps a descriptor it fetched of another domain, and fetches it again when it is older than the post office caches it, or, after a signature fails under its key, at most once a minute. While fetches fail (no answer, 5xx, an invalid descriptor), the descriptor held serves for at most 24 hours after it was last fetched, and never past its `valid_until`; after that the domain's requests are refused (`unauthorized`) until a fetch succeeds. The descriptor held is dropped at once only when the domain says, through the DNS, that it has no post office ([section 5.1](#51-finding-a-post-office)): its SRV record has the target `.`, or it has no SRV record and its name does not resolve (NXDOMAIN, or no address) or `https://<domain>/.well-known/dearpost` answers 404 or 410. Anything else is a failed fetch: a failed SRV lookup, a refused connection, a page that is not a descriptor, and any failure at the target of an SRV record. A fetched descriptor that verifies replaces it, so a request signed with a key the new one does not carry is refused from then on. A domain key that leaked thus stops working at other post offices at most 24 hours after its operator takes the office down, and at their next fetch after the operator replaces the key, or removes the SRV record and answers 404. Whoever can make a fetch fail for a while, by cutting the domain off or by sending requests whose signature fails at the right moment, cannot take the descriptor held away sooner.
+
 ### 10.2. Deliver an envelope
 
 `POST /v0/federation/envelopes`
@@ -961,11 +986,15 @@ The answers are those of [section 9.5](#95-send-an-envelope): 202 once the envel
 
 ### 10.3. Look up and claim prekeys
 
-`GET /v0/federation/address/{address}` and `POST /v0/federation/address/{address}/prekeys` behave like their client counterparts, including `410 address-closed` with `move`, and are rate-limited per requesting registrable domain. The client's post office passes such answers on unchanged.
+`GET /v0/federation/address/{address}` and `POST /v0/federation/address/{address}/prekeys` behave like their client counterparts, including `kt_since` and the key transparency proof, and `410 address-closed` with `move`, and are rate-limited per requesting registrable domain. The client's post office passes such answers on unchanged.
 
 ### 10.4. Returns and reports
 
 `POST /v0/federation/returns` carries `{ "return": return-notice, "to": tstr }`, where `to` is the sender address, with any reason of [section 8.4](#84-returns). `POST /v0/federation/reports` carries abuse reports.
+
+### 10.5. Key transparency
+
+Post offices fetch heads of each other's logs for their clients, and witnesses fetch updates and receive heads to cosign. The endpoints are listed in [section 16.12](#1612-generations-endpoints-and-errors).
 
 ## 11. Push gateway
 
@@ -1255,9 +1284,12 @@ Prekeys are handed out only to authenticated devices and post offices. A request
 | Hashes of blocked senders | Yes | Until the user unblocks |
 | Opaque push handles, with their gateway and expiry | Yes | Until replaced, removed, reported `gone` or expired (at most 30 days) |
 | Waiting push signals (device, due time, attempts) | Yes | Until sent, at most 24 hours |
-| Key transparency tree and roots | Yes | Yes, bounded ([section 16.10](#1610-storage)) |
+| Key transparency tree and heads | Yes | Yes, bounded ([section 16.13](#1613-storage)) |
 | Previous versions of address records | Yes | 30 days |
+| Pending bindings and updates for witnesses | Yes | Until in the tree; updates 8 days |
+| Devices removed from an address | Yes | 30 days, to let them read its history ([section 16.8](#168-monitoring-by-the-owner)) |
 | IP addresses | While connected | Never logged or written to disk. In memory only: while requests run, the post office counts the requests it cannot authenticate before their body, the connections, uploads and unauthenticated bytes in flight per network (an IPv4 address or /24, an IPv6 /64 or /48) and forgets the network when they end. For registration it counts recent registrations per network (an IPv4 address and /24, an IPv6 /64 and /48) and forgets a network once its allowance is full again (the reference post office: within 30 minutes) |
+| A witness: that an IP address checks a log | When a device asks it while the device's checks fail ([section 16.8](#168-monitoring-by-the-owner)): a witness that answered the device, with a report or an error such as 404, at most once a day, and once more 2 hours 10 minutes after the run of failures reached 48 hours if the witness's head was just short of that point; a witness the device reached that gave no answer (none in time, or 429 or 5xx) at most once every 5 hours. A witness the device could not reach saw no request | Never logged |
 | Read status, delivery time, presence | Not part of the protocol | Never |
 | Sent letters, contacts, delivery schedule | Never | Never |
 
@@ -1281,7 +1313,12 @@ directory = {
     "operator": tstr,
     "privacy_policy": tstr,        ; URL
     "abuse_contact": tstr,
-    "registration_limits": tstr    ; URL
+    "registration_limits": tstr,   ; URL
+    "witnesses": [* tstr]          ; domains of this office's key transparency witnesses, from "witnesses" below
+  }],
+  "witnesses": [* {                ; key transparency witnesses, section 16.9
+    "domain": tstr,
+    "key": hybrid-public-key
   }],
   "sigs": [* hybrid-signature]     ; at least 2 of the 3 directory keys
 }
@@ -1289,159 +1326,472 @@ directory = {
 
 The directory keys are kept offline. Clients ship with their public keys. Approval for registration does not affect federation: any post office can exchange letters with any other.
 
+For a listed post office, clients check its domain key against `domain_key_fingerprint` and require cosignatures from a majority of its `witnesses` on its key transparency heads ([sections 16.1 and 16.9](#169-witnesses)). A listed post office has at least 3 witnesses, so that its heads keep a quorum while one of them is away. The maintainers read the witnesses' reports on it (`GET /v0/kt/witness/{log}`, [section 16.9](#169-witnesses)); a log that withholds updates, restarts while stalled or leaves evidence of misbehaviour is delisted. They act only on evidence that verifies by itself, or on a stall reported by a majority of the office's witnesses.
+
 ## 16. Key transparency
 
 Key transparency makes it impossible for a post office to show a false identity key or address record without being caught. It closes the one gap that end-to-end encryption alone leaves open: substitution of a key at first contact.
 
-Implementation is planned right after MVP. The data structures it needs (versioned address records, pending bindings, seen heads in letters) are part of v0.1, so that MVP post offices and clients can switch it on without breaking compatibility.
-
 ### 16.1. Guarantees
 
-- **No silent substitution.** A sender's client accepts an address record only with a proof that the same record is published to everyone.
-- **No split view.** A post office cannot show one tree to one client and another tree to another client without producing signed evidence of the lie.
-- **The owner sees every change.** Each change of an address record is visible to the owner's own devices.
+- **No silent substitution.** A sender's client accepts an address record only with a proof that the same record is published to everyone, or with a signed promise to publish it within a few hours.
+- **No split view.** A post office cannot show one tree to one client and another tree to another client without producing signed evidence of the lie, whether the two trees are of one generation of its log or of two generations run at once (section 16.12).
+- **The owner sees every change.** Each version of an address record is visible to the owner's own devices, and the post office cannot hide a version or take one back.
 - **No address enumeration.** The published tree does not reveal which addresses exist.
-- **Bounded storage.** Storage grows with the number of addresses, not with time.
+- **Bounded storage.** Storage grows with the number of addresses and the rate of changes, not with time.
 
-### 16.2. Tree
+**The limit: which key is the post office's.** Key transparency proves what a log published under a domain key. Which domain key belongs to a domain comes from first contact (trust on first use, [section 5.1](#51-finding-a-post-office)), or, for post offices in the directory, from the directory's `domain_key_fingerprint` ([section 15](#15-post-office-directory)). A client whose first contact with a domain outside the directory goes through an attacker can be shown a whole false post office, and key transparency cannot tell. For directory-listed post offices clients MUST check the descriptor's domain key against the directory fingerprint and MUST require the witness quorum of section 16.9; for other post offices the guarantees above hold from first contact on.
 
-Each post office maintains one **verifiable map**: a sparse Merkle tree of depth 256 over SHA-256.
+### 16.2. Log, VRF and index
 
-- **Index.** The leaf position of an address is `VRF(office_vrf_key, lowercase(address))`, using ECVRF-EDWARDS25519-SHA512-TAI ([RFC 9381](https://www.rfc-editor.org/rfc/rfc9381)). Only the post office can compute it, and it proves the result with a VRF proof, so nobody can walk the tree to list addresses.
-- **Leaf value.**
-  ```
-  leaf = SHA-256("DearPost-v0.1:kt-leaf" || uint64(version) || SHA-256(cbor(address-record)))
-  ```
-  `version` is the address record's version ([section 6.4](#64-address-record)). It starts at 1 and increases by one on every change. A deleted address keeps its leaf as a tombstone record with a higher version, because addresses are never reused. The closure of an address on a hosted domain ([section 5.3](#53-domains-hosted-for-their-owners)), and its reopening, MUST be recorded in the log as a change of its leaf, so the owner's devices and its contacts can see it.
-- **Inner node.** `SHA-256(0x01 || left || right)`. Empty subtrees use fixed default hashes, so the tree stores only nodes on paths to existing leaves.
+Each post office runs one **log** for all the domains it serves. The log is named after the post office's primary domain and signed with its domain key ([section 5.1](#51-finding-a-post-office)). The office descriptor of every served domain carries `"kt": true`, `"kt_log"` (the log name), `"vrf_key"`, and the current **generation** of the log, `"kt_generation"` and `"kt_start"` (section 16.12).
 
-### 16.3. Epochs and signed heads
+The position of an address in the tree is its **index**:
 
-Every hour the post office applies all record changes of that hour and publishes a **signed tree head**:
+```
+alpha = "DearPost-v0.1:kt-vrf" || 0x00 || address        ; address in lowercase ASCII
+beta  = ECVRF_proof_to_hash(ECVRF_prove(vrf_secret_key, alpha))
+index = beta[0..32]                                       ; the first 32 bytes
+```
+
+The VRF is ECVRF-EDWARDS25519-SHA512-TAI ([RFC 9381, section 5](https://www.rfc-editor.org/rfc/rfc9381#section-5), suite `0x03`). The public key is a 32-byte encoded point, a proof is 80 bytes. Verifiers use `validate_key = TRUE` and reject non-canonical point encodings. Implementations normalise the address ([section 4](#4-addresses)) before they build `alpha`.
+
+- Only the post office can compute an index, and it proves each one with a VRF proof, so the tree does not reveal which addresses exist.
+- The try-and-increment encoding is chosen over Elligator 2 (ELL2) because it needs only point decoding and SHA-512, which every Ed25519 library already exposes. Its running time depends only on the public key and the address, which the requester already knows, so it leaks nothing secret.
+- The VRF key is part of every tree head and never changes within a generation of the log. A post office that must replace it starts a new generation of the same log, still named after its primary domain (section 16.12): every address gets a new index, and owners' devices are told of the gap (`generation-gap`, section 16.8).
+
+### 16.3. Leaves and history
+
+Every address has exactly one leaf. The leaf commits to the **history** of the address: a hash chain over all versions of its address record ([section 6.4](#64-address-record)) together with the epoch in which each version entered the tree.
+
+```
+record_hash = SHA-256("DearPost-v0.1:kt-record" || 0x00 || cbor(address-record))   ; the whole record, with "sig"
+history     = SHA-256("DearPost-v0.1:kt-history" || 0x00 || uint64(version) || uint64(epoch) || record_hash || prev)
+leaf_hash   = SHA-256("DearPost-v0.1:kt-leaf" || 0x00 || index || history)
+
+kt-leaf = {
+  "version": uint,                    ; address record version
+  "epoch": uint,                      ; the epoch in which this version entered the tree
+  "record_hash": bstr .size 32,
+  "prev": bstr .size 32               ; history of the previous version, 32 zero bytes for the first one
+}
+
+kt-step = {                           ; one version of a record, without the leaf around it
+  "epoch": uint,
+  "record_hash": bstr .size 32
+}
+```
+
+`uint64(x)` is 8 bytes, big-endian.
+
+**Exact bytes.** `cbor(address-record)` is the record exactly as served. Records are encoded deterministically ([section 3.2](#32-encoding)); a client MUST reject a record whose bytes are not the deterministic encoding of the record it decodes (for example one with a field the client does not know), rather than hash or verify a re-encoding. A post office that relays the answer of another post office passes on its bytes unchanged.
+
+- **One version per epoch.** Each version of an address enters the tree in its own epoch. When a record changes again before its previous version is in the tree, the new version waits for the following epoch.
+- **Versions only grow.** After its first leaf, every change of an address is its next version (`version + 1`) with `prev` equal to the history of the previous leaf.
+- **First leaf.** A new address enters the tree with version 1 and `prev` of 32 zero bytes. Only the tree of epoch 0 of a generation holds first leaves of higher versions: the addresses that existed when the generation started, each at its current version (section 16.12).
+- **No removal.** A leaf is never removed. A deleted address keeps its leaf, and its last record is a tombstone with no devices, because addresses are never reused ([section 4.3](#43-no-reuse)).
+- **Closure.** The closure of an address on a hosted domain ([section 5.3](#53-domains-hosted-for-their-owners)) and its reopening change no record, so they change no leaf: the log shows the keys an address had, and a closure adds none. The owner's devices learn of a closure from the alerts of the hosted domain and from `410 address-closed`.
+
+Folding a version onto a history means computing the next `history` from it. A history therefore commits to every version and to the epoch in which each became public.
+
+### 16.4. Tree
+
+The leaves form a sparse Merkle tree of depth 256 over SHA-256.
+
+- **Bits.** Bit `d` of an index, for `d` from 0 (the root) to 255, is `(index[d / 8] >> (7 - d % 8)) & 1`. Bit 0 goes left, bit 1 goes right.
+- **Empty subtrees** have the value of 32 zero bytes at every depth.
+- **Inner node.** `node(left, right)` is 32 zero bytes if both children are empty, and `SHA-256(0x01 || left || right)` otherwise.
+- **Leaf value.** The value of a position at depth 256 is the `leaf_hash` of its leaf, or 32 zero bytes if no address sits there.
+
+A **path** proves the values of one or more positions against a root:
+
+```
+kt-path = {
+  "bitmap": bstr,                     ; one bit per off-path child, in traversal order
+  "siblings": bstr                    ; the non-empty off-path children, 32 bytes each, in traversal order
+}
+```
+
+For a sorted set of distinct indexes, the traversal visits the union of their root-to-leaf paths in pre-order, starting at the root at depth 0. At a node of depth `d < 256` whose indexes all have the same bit `d`, the child not on a path is **off-path**: the traversal consumes its bit (bits are taken from the bitmap most significant bit first), and if the bit is 1 also its value from `siblings`, and then visits the child on the path. If the indexes differ in bit `d`, the traversal visits the left child and then the right child. At depth 256 it takes the value of the position.
+
+- For a single index the bitmap has exactly 256 bits (32 bytes). Bit `d` describes the sibling of the path at depth `d + 1`.
+- The bitmap is exactly as long as its bits rounded up to whole bytes, and its padding bits are 0. Every sibling is used, and no sibling is 32 zero bytes. A path that breaks any of these rules is invalid.
+
+### 16.5. Epochs and heads
+
+The log advances in **epochs** of one hour. Epoch 0 of a generation holds the addresses that exist when the generation starts, and nothing for a new post office (section 16.12). At the end of every hour the post office closes the open epoch: it applies the record versions assigned to it, publishes the new head and opens the next epoch. It closes an epoch every hour, even with no changes, so that heads stay fresh.
 
 ```
 tree-head = {
-  "domain": tstr,
-  "epoch": uint,                      ; increases by one every epoch
-  "time": uint,
+  "v": "0.1",
+  "log": tstr,                        ; log name
+  "gen": uint,                        ; generation, section 16.12
+  "epoch": uint,
+  "time": uint,                       ; Unix time when the epoch was closed
+  "size": uint,                       ; number of leaves
   "root": bstr .size 32,
-  "chain": bstr .size 32,             ; SHA-256(previous chain || epoch || root)
-  "witness_sigs": [* witness-signature],
-  "sig": hybrid-signature             ; by the domain key
+  "vrf_key": bstr .size 32,
+  "prev": bstr .size 32               ; chain of the previous head, 32 zero bytes at epoch 0
+}
+
+chain = SHA-256("DearPost-v0.1:kt-chain" || 0x00 || cbor(tree-head))
+
+checkpoint = { "log": tstr, "gen": uint, "epoch": uint, "time": uint, "chain": bstr .size 32 }   ; "time" is the head's
+
+signed-head = {
+  "head": tree-head,
+  "sig": hybrid-signature,            ; by the domain key, object type "kt-checkpoint", over the checkpoint of the head
+  "cosigs": [* cosignature]           ; section 16.9
 }
 ```
 
-The `chain` field links every epoch to all previous ones. The post office signs only the latest head. For older epochs it keeps only the 32-byte root, which is enough to recompute the chain: about 280 KB per year.
+The `chain` links every head to all previous ones of its generation. A head of epoch `e > 0` has `prev` equal to the chain of head `e - 1`, the same `log`, `gen` and `vrf_key`, a `time` not earlier than that of head `e - 1` and a `size` not smaller. Two heads with the same log, generation and epoch and different chains are proof of a split view (section 16.11). The checkpoint repeats the head's `time` so that a signed checkpoint alone shows when its generation was running; a checkpoint whose `time` differs from that of the head its `chain` names is a second head of the epoch.
 
-### 16.4. Pending bindings
+The post office keeps the content of every head of the current generation, which is enough to recompute the chain: about 80 bytes per hour, 700 KB per year. It keeps head signatures and cosignatures for 30 days.
 
-A changed record enters the tree at the next epoch, up to one hour later. So that users never wait, the post office immediately returns a **pending binding** for a record that is not yet in the tree:
+### 16.6. Pending bindings
+
+A record version enters the tree when the epoch it is assigned to is published. That is normally the open epoch, within the hour. Each further version of the same address that waits for the tree takes the epoch after the one before it, so the last of the at most 4 that may wait enters within 4 epochs, and an epoch without room for a change (below) passes it on to the next. No version is assigned more than 6 epochs after the latest published one (`assign_ahead`, below): every stored version enters the tree within 6 epochs. While the log publishes on time, a version enters the tree within the hour, and under 6 hours when several changes of one address come in a row or a surge of changes fills epochs. So that nobody waits, the post office signs a **pending binding**, a promise to include the version, as soon as the record changes:
 
 ```
 pending-binding = {
-  "address": tstr,
+  "log": tstr,
+  "gen": uint,
+  "index": bstr .size 32,
   "version": uint,
-  "record_hash": bstr .size 32,
-  "epoch": uint,                      ; the epoch that will include it
-  "sig": hybrid-signature             ; by the domain key
+  "history": bstr .size 32,           ; history of this version, computed with "epoch"
+  "epoch": uint,                      ; the epoch whose tree holds exactly this version
+  "sig": hybrid-signature             ; by the domain key, object type "kt-pending"
 }
 ```
 
-A client may use the record at once and MUST check in the background that the promised epoch contains it. If it does not, the signed pending binding is proof that the post office misbehaved, and the client raises an alarm ([section 16.9](#169-alarms)).
+The promise means: the tree of epoch `epoch` of generation `gen` holds at `index` a leaf with exactly this `version` and this `history`. A promise for a later version supersedes nothing: every promised version must appear in the tree in its promised epoch.
 
-### 16.5. Proofs for senders
+A post office assigns each new record version to an epoch in the same transaction that stores the record: either both happen or neither does.
 
-An address lookup ([section 9.3](#93-look-up-an-address)) returns, together with the record:
+- It assigns the version to the open epoch, or to the epoch after the previous version of the same address, whichever is later.
+- An epoch holds at most 16384 changes, of which at most 8192 are new addresses, so that changes of existing addresses always find room; a post office may admit fewer new addresses per epoch (the reference post office: `-kt-new-per-epoch`). An epoch has no room for a new address once it has admitted as many new addresses as the post office admits per epoch, and none for any change once it holds 16384 changes; the post office then assigns the following one.
+- It never assigns an epoch more than 6 epochs after its latest published one (`assign_ahead`: the open epoch, three more for the waiting versions of one address, and two for full epochs). If no epoch up to there has room, the change is refused with `office-down` (503 with `Retry-After` until the next epoch closes) and nothing is stored: a registration does not take the name.
+- At most 4 versions of one address may wait for the tree. Further changes are refused with `rate-limited` (429) and `Retry-After` until the next epoch closes.
+- A version that does not continue its address in the log (a version other than the next one, or a new address at another version than 1) is refused with `office-down` and not stored. The post office alerts its operator, who repairs the log by starting a new generation (section 16.12).
+- Registration ([section 9.1](#91-registration)), record updates ([section 9.7](#97-device-management)) and the commit and cancel of a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)) answer with a `lookup-response` whose proof carries the pending binding, so the uploading device can check it like any sender.
+
+A client MUST reject a promise for an epoch more than 8 epochs (`max_promise_ahead`: `assign_ahead` plus the 2 epochs by which an accepted head may lag the latest one) after the head it comes with. A client may use a record covered by a pending binding at once. Once the promised epoch should be published (the epoch length after the client's newest head of the log, times the epochs between, plus 10 minutes), the client looks up the address again with `kt_since` (section 16.7), whether or not it writes to it again, and checks that the promise was kept. It keeps the promises it holds across restarts. A broken promise is evidence of misbehaviour (section 16.11).
+
+### 16.7. Proofs for senders
+
+`GET /v0/address/{address}` and `POST /v0/address/{address}/prekeys` ([sections 9.3](#93-look-up-an-address) and [9.4](#94-claim-prekeys)) take an optional query parameter `kt_since=<version>`: the last version of this address the client has verified. A post office with key transparency answers with a proof:
 
 ```
 kt-proof = {
-  "head": tree-head,
-  "vrf_output": bstr,
-  "vrf_proof": bstr,
-  "version": uint,
-  "siblings_bitmap": bstr .size 32,   ; which of the 256 siblings are not default
-  "siblings": [* bstr .size 32],      ; non-default siblings only
-  ? "pending": pending-binding
+  "descriptor": office-descriptor,    ; of the address's domain
+  "head": signed-head,
+  "vrf_proof": bstr .size 80,
+  ? "leaf": kt-leaf,                  ; the leaf at the index in this head; absent if there is none
+  "path": kt-path,                    ; for the single index
+  ? "back": kt-steps,                 ; versions kt_since+1 .. leaf.version-1
+  ? "ahead": [* kt-step],             ; versions leaf.version+1 .. record.version-1, waiting for the tree
+  ? "pending": pending-binding        ; for record.version, present if and only if it is not in the tree yet
+}
+
+kt-steps = {
+  "log": tstr,
+  "gen": uint,
+  "index": bstr .size 32,
+  "epoch": uint,                      ; of the head whose leaf the steps lead to
+  "version": uint,                    ; kt_since
+  "base": bstr .size 32,              ; history of version "version"
+  "steps": [+ kt-step],               ; versions version+1 .. leaf.version-1, at most 720
+  "sig": hybrid-signature             ; by the domain key, object type "kt-steps"
 }
 ```
 
-The sender's client verifies:
+`head` is the latest published head, or, while it lacks the cosignatures required by section 16.9, the head before it if that one has them and the tree of the latest epoch is not being built on yet. `back` is present if and only if the client sent `kt_since` lower than `leaf.version - 1`, in the same generation, and the post office still keeps those versions (30 days). The post office signs `back`, so steps that do not lead to the leaf are evidence against it. `ahead` steps carry the epochs the post office assigned to them. When the address does not exist, the `no-such-address` error carries a `kt_proof` without `leaf` and `pending`, proving that the index is empty. A prekey claim is answered only after its proof is built, so a claim that cannot be proven uses up no one-time prekey.
 
-1. the VRF proof for the address;
-2. that the leaf computed from `version` and the received record matches the path to `root`, or that a valid pending binding covers the record;
-3. the head signature, its witness signatures ([section 16.7](#167-witnesses)) and that the head is no older than 2 epochs;
-4. that the head's epoch is not lower than any head of this post office the client has seen before.
+The client verifies, in this order, and rejects the answer if any check fails:
 
-A sender's client also proves to itself that nothing changed since the last letter: if the record version for a known contact went up, the new record MUST be signed by the same identity key, or the client shows the key-change warning.
+1. **Descriptor.** It is valid, signed by its domain key, names the address's domain, has `"kt": true`, and its domain key and `kt_log` match what the client remembers for that domain (trust on first use, [section 5.1](#51-finding-a-post-office)) and, for a directory-listed post office, the directory's fingerprint. Its generation is not lower than the one the client remembers; a higher generation follows section 16.12.
+2. **Head.** `head.log` equals `kt_log`, `head.gen` equals the descriptor's `kt_generation`, `head.vrf_key` equals the descriptor's `vrf_key`, the signature verifies under the domain key, `head.time` is at most 5 minutes in the future and at most 2 hours 10 minutes in the past, and the epoch is not lower than any head of this generation of the log the client has seen. If the client has seen another head of the same generation and epoch with a different chain, it raises a split-view alarm.
+3. **Witnesses.** The head carries enough valid cosignatures (section 16.9).
+4. **Index.** The VRF proof verifies for the address under the head's `vrf_key`; the index is the first 32 bytes of its output.
+5. **Leaf.** The path proves `leaf` (or an empty position) at the index against `head.root`, `leaf.epoch` is not later than `head.epoch`, and a leaf with `prev` of 32 zero bytes and a version above 1 has epoch 0.
+6. **What the log signed.** The client takes what the log has signed about this index in the answer (the head with its path and leaf, the `back` steps, and the promise with the `ahead` steps) together with what it signed in the answer the client verified last for this address, in the same generation. Each fixes histories of versions and the version in the tree of an epoch. If two of these disagree, the answer is not rejected quietly: the client raises an alarm with the statements as evidence, `broken-promise` if the client held a promise, `rewritten-history` otherwise (section 16.11). In particular a promise for version `v` and an epoch not later than `head.epoch` is broken unless `v <= l` and the history of `v` folded from the leaf or the steps equals the promised one. This check needs only steps 1 to 5, so a contradiction is caught whatever the rest of the answer says.
+7. **Record.** Let `l` be `leaf.version` (0 without a leaf, with history of 32 zero bytes) and `r` the record version. If `r = l`, `record_hash` of the record MUST equal `leaf.record_hash`, and `ahead` and `pending` MUST be absent. If `r > l`, `ahead` MUST hold the versions between, `r - l - 1` steps, with strictly increasing epochs, all later than `head.epoch` and earlier than `pending.epoch`; without a leaf the first of them (or the record) is version 1. Folding them onto the leaf's history (32 zero bytes without a leaf) and then the record with `pending.epoch` MUST give `pending.history`; `pending` MUST be signed by the domain key, name this log, generation, index and version, and promise an epoch later than `head.epoch` and at most `head.epoch + 8`. `r < l` is invalid.
+8. **Continuity.** If the client knew version `v` of this address in the same generation: `v > r` is invalid (the post office went back), and the history of `v` MUST follow from the answer, through the leaf, the signed steps back or the versions ahead; a different one was already raised as an alarm in step 6. If `back` is missing for a version known for less than 30 days, the answer is invalid; for an older one there is nothing left to check. In a newer generation, see section 16.12.
 
-### 16.6. Monitoring by the owner
+If the answer verifies, the client remembers the version, its history and the epoch, the promise if there is one, and the signed head, path and leaf of the answer, so that a later answer can be checked against them in step 6. It keeps nothing from an answer that fails. A version that went up for a known contact MUST still be signed by the same identity key, or the client shows the key-change warning.
 
-Each device checks its own address at least once a day when it is online:
+The record in a prekey bundle is checked exactly like a looked-up record, before any prekey is used. Step 8 forbids going back: a post office cannot answer a claim with an older record, for example one from before a device was revoked, once the client has verified a newer one. Each prekey MUST belong to a device that is active in that record.
 
-- It fetches the proof for its own address and every record version published since its last check. The post office keeps record history for 30 days.
-- Every version MUST be signed by the owner's identity key and MUST describe devices the owner knows. A version the owner did not make (for example a rebind by someone else or an unknown device) raises an alarm on all of the owner's devices.
-- If a device has been offline for longer than 30 days, it checks the current version and the device list, and the owner is told that older history could not be checked.
+Once a client has seen `"kt": true` for a domain, it MUST NOT accept a record from that domain without a valid proof, and it MUST NOT treat a `no-such-address` answer from it without a valid empty-index proof as ordinary email: it waits and retries, as for `office-down`.
 
-### 16.7. Witnesses
+### 16.8. Monitoring by the owner
 
-A **witness** is an independent server, for example another post office or a volunteer, that checks heads and co-signs them:
+Each device checks its own address at least once a day when it is online, and after every change it uploads:
+
+`GET /v0/kt/history/{address}?since=<version>` returns:
 
 ```
-witness-signature = {
+kt-history-response = {
+  "lookup": lookup-response,          ; the current record with its kt-proof
+  "from": uint,                       ; the versions below start after this one
+  "base": bstr .size 32,              ; history of version "from"
+  "versions": [* kt-version]          ; every version from+1 .. lookup.record.version, oldest first
+}
+kt-version = { "epoch": uint, "record": address-record }
+```
+
+The request is signed by a device listed in the current record, revoked or not, or by a device that a version of the last 30 days removed from the record; otherwise the answer is 401 `unauthorized`. A device that was removed from the record without the owner's consent can still see how. The post office authenticates first, which costs one indexed read and one signature verification like any signed request, and then limits: requests that fail authentication per network source (section 9.2), answered `rate-limited` beyond their budget, and requests that pass it per device. Nobody can use up a device's budget, from its network or from behind the same reverse proxy, without its key. A request for an address that does not exist fails authentication like any other: no device can sign for it. Records are public through lookups, so the history reveals nothing beyond what lookups over 30 days would.
+
+The post office keeps every version of an address for 30 days after the version that replaced it entered the tree (by the `time` of the head of its epoch), and the current version always. `from` is `since`, or the version before the oldest later version the post office still keeps if that is higher; if `since` is not below the current version, `from` is the current version and `versions` is empty. In a new generation of the log (section 16.12) the versions start at the one the generation started with, whose history begins at 32 zero bytes: `from` is the version before it and `base` is 32 zero bytes.
+
+**The checkpoint.** Each device keeps, per own address, a monitoring checkpoint: the generation of the log, the version its last successful history check ended at, that version's history and record, and when that check found the version current. Only a successful history check moves the checkpoint. Lookups of the device's own address (section 16.7, for example to check a promise that falls due or to build its next record) move the device's anchor for lookups, never the checkpoint: a version the device accepted in a lookup is still checked by the history. `since` is the checkpoint's version; it is 0 for the first check and for the first check after the log started a newer generation than the checkpoint's.
+
+The device verifies the lookup as in section 16.7, with `since` as the version the client knows, and then folds every version onto `base`: each `record.version` MUST be the next number, the folded history at `leaf.version` MUST equal the leaf's history, and for versions waiting for the tree it MUST end at the pending binding. The post office keeps the current version always, so an answer to a `since` below the current version that holds no version is rejected as skipped. Then:
+
+- Same generation as the checkpoint: `from` MUST NOT be below `since`. If `from` equals `since`, `base` MUST equal the checkpoint's history. If `from` is higher and the checkpoint's version was found current less than 29 days ago (30 days less a day for clocks and pruning), the post office still keeps every version after it: the history is rejected as skipped. A device that was away longer accepts the higher `from` only if the post office could drop version `from`: version `from + 1`, which replaced it, MUST have entered the tree at least 29 days ago, judged by the `time` of the head of the epoch it entered (its `kt-version` `epoch`), not by epoch numbers. The device fetches the heads from that epoch to the answer's head (`GET /v0/kt/log/{log}/heads`, at most 4096 heads, back from the answer's head until one at or after that epoch is old enough), checks that they link to the answer's head and follow the rules of section 16.5, and rejects the history as skipped if the head is younger or the heads cannot be had. The owner is told that versions up to `from` could not be checked.
+- Newer generation than the checkpoint: the answer MUST start at the generation's first version of the address (`base` of 32 zero bytes). An answer that does not, while the checkpoint is younger than 29 days, is rejected; if the device asked with a `since` other than 0, it asks again with `since=0`. From an older checkpoint, an answer that starts later is accepted under the rule for the same generation. Versions the old generation published after the checkpoint are gone with it, and the device cannot know them: on every change of generation it tells the owner that versions published between the time the checkpoint was found current and the start of the new generation (`kt_start`) could not be checked (`generation-gap`), whatever the new generation holds, even the checkpoint's own version. If the new generation holds the checkpoint's version with the same record, versions up to it are checked for the identity key only. If it holds an older version than the checkpoint's, or the checkpoint's version with another record, the log restored the address to an older version: the device shows "Your address was restored to an older version; upload your record again" and keeps its checkpoint's record until a device of the owner uploads it again, with the next version number, signed by the identity key; the restored versions are checked like any other, so a key the owner never made in them still raises an alarm. A restored address whose current record already binds the checkpoint's identity key, devices and revoked devices was uploaded again by a sibling: nothing is shown. Once any version above the restored one signed by the owner's identity key appears, a sibling has uploaded the record: the device drops the restore, and the versions are checked like any other. A device uploads its kept record again only while the current version is still the restored one; otherwise it checks the history first, so that an old copy cannot undo a later change such as a revocation.
+- No checkpoint yet: a device's first check starts at the version that added it: earlier versions are its siblings' to check. That is the first version listing the device after one that does not, or version 1. An answer that starts later (`from` above 0) does not show which version added the device, even when the device is in its first version: the owner is told that versions up to `from` could not be checked. An answer that starts later is accepted under the age rule above, unless it starts at the address's first version in the generation (`base` of 32 zero bytes).
+
+A history that is rejected is retried. Whatever rejects it once its lookup verified (a skipped history, a `base` that does not match, a `from` below `since`, versions that do not fold), the device checks the current record of the verified lookup against the checkpoint's record as below, reports what it finds and counts the answer for the alarm below; only the checkpoint stays. A malformed history does not hide a rebind.
+
+For every version, the first one compared with the checkpoint's record, the device checks:
+
+- the record verifies and is signed by the owner's identity key. A version signed by another identity key (a rebind, [section 6.7](#67-losing-everything-and-rebinding-an-address)) raises an alarm on every device of the owner unless this device asked for it;
+- devices added or revoked since the previous version. Every added device is shown as "A new device was added". A device the owner's devices do not know is kept as unconfirmed; if they still do not know it 12 hours after this device first saw it, it raises an alarm. The 12 hours give the owner's devices time to learn a device one of them certified ([section 8.5](#85-between-the-owners-devices)); a device keeps at most a few unconfirmed devices, and any beyond them raise the alarm at once.
+
+Every alarm carries `published-version` evidence (section 16.11): the versions from `base`, or for the current record of a rejected history, the current record from its leaf's `prev` or from the versions ahead of the leaf. The device then moves its checkpoint to the current version.
+
+**Checks that keep failing.** Every check MUST have a deadline: the end of the time the system gives the app to run, less a few seconds to save what the check learnt. A device MUST NOT rely on being told that its time is up, since a system that suspends an app tells it nothing. A client library whose caller gives a check no deadline applies one of its own (the reference client: twice `request_timeout`). A check fails when its answer is rejected, when the post office answers with an error, or when a request of the check has no answer, headers and body, within its timeout: 30 seconds (`request_timeout`), and for the requests to the post office together at most half of the time left before the deadline, so that the witnesses (below) have the other half. A device gives up on every request of a check, and on every request to a witness, after its timeout, whatever else it waits for. A failed check is retried, at least every 6 hours while the device runs.
+
+A failed check counts toward the alarm below only if the device reached a host in it: the post office or a witness answered, or a connection to one of them completed in the check (the TLS handshake; for a host reached over plain HTTP, the TCP connection). A device opens the connections of a check anew: one kept from before shows nothing of its network now. A check in which the device reached nobody (it has no network, or one that lets nothing through) does not count. Neither does a check the device stopped before its requests timed out, whether the app was closed or the deadline came first. If the deadline comes while the device asks the witnesses, it stops asking: the check counts only if a host was reached before that ask, so a witness reached in the ask the deadline cut does not count. After a check stopped before the witnesses, the device asks none. When the post office could not be reached, the device asks the witnesses (below) whether it has a network at all: if it reaches one of them, the check counts.
+
+The device keeps, per own address, the time of its last counted check, passed or failed, the time of the first failed check of the current run of failures (`fail_since`), and the length of the run. A check that passes ends the run. Every counted failed check after the first adds to the run the time since the previous counted check, but at most 24 hours: a device that was switched off or offline did not watch its post office meanwhile, so a long gap counts as a day, and no gap ends the run. The run reaches 48 hours at a point (`due`) that is the previous counted check plus what the run still lacked there: with checks every 6 hours, `fail_since` plus 48 hours; with checks a day or more apart, a day after the second failed check.
+
+A device clock that ran ahead and was put right leaves these times, and the time each witness is to be asked again, in the future. They MUST NOT hold off the alarm: a check that is not later than the previous one by the device clock adds nothing to the run, and the device brings back to the present the time of its last check and of its last passed check, `fail_since` and `due`, and treats a witness to be asked more than a day and an hour ahead as due now. An answer of the post office or a head recorded further ahead of the device clock than a head may be (5 minutes) shows nothing, as when it came is not known.
+
+A device clock that is behind MUST NOT leave these times in the past either: a run would then seem longer than it was, and an old answer would seem to come after `due`. Real time is past the `time` of the newest head of the office's log that the device verified with the cosignatures its policy requires (section 16.7), or that a witness the policy lists reported, less 5 minutes; for a log the policy sets no witnesses for, of any head the log signed. Only heads whose time the witnesses vouch for count where there are witnesses, as a witness cosigns or reports no head from its future (section 16.9): otherwise a log that signed a head far ahead while the device clock ran ahead could make the device take its right clock for one behind. The times the device keeps never go below that head's `time`, and `due` brought back to it goes a second past it: the head shows that the log published at its time, not after it. While the device clock is more than 5 minutes behind it, the clock is behind: the device records nothing of its checks, does not count them, asks no witness, raises neither the overdue nor the unverified alarm and shows no notice of checks that do not run (below), until the clock is right.
+
+If the run reaches 48 hours while the log kept publishing past `due`, the device raises an alarm: a post office that hides the history, or locks one device out, looks different from one that is down. What shows that the log kept publishing is a head of the office's log whose `time` is at least `due` and at most 5 minutes ahead of the device clock, from any of:
+
+- a lookup or log head the office serves the device that verifies as in section 16.7, fresh and with the cosignatures the client requires, at the device's time;
+- a 401 or 403 to the history request itself whose HTTP `Date` is within 5 minutes of the device clock, at the device's time;
+- a seen head in a letter (section 16.10) whose signature verifies under the log's domain key, at its `time`;
+- in a witness report (section 16.9) signed by a witness the client's policy lists for the domain, its `head`, and the `ahead` head of its `stalled` entry if the log's signature on it verifies, at their `time`.
+
+The post office controls the first two for one device: it can answer that device with errors (503, 429) or malformed histories, or not let it connect, while it serves everyone else. Letters and witnesses it cannot withhold. So when the run has reached 48 hours and nothing has shown yet that the log kept publishing past `due`, the device asks the witnesses its policy lists for the domain for their reports, `GET /v0/kt/witness/{log}` at each witness's own post office (found as in section 5.1, with the domain key the policy lists for the witness), one at a time in random order, each under its own `request_timeout`, within the time left of the check. It stops as soon as a report shows the log publishing past `due`. A report that verifies but shows an older head, from a witness the post office stopped sending updates to, does not stop it: the next witness is asked. A device that asks only whether it has a network stops at the first witness it reaches, unless the run has reached 48 hours by then: then it goes on as above. When to ask each witness again follows from what came of asking it: if its report verifies and shows a head that is fresh (at most 2 hours 10 minutes old, section 16.7) but from before `due`, the log publishes and its witnesses hold a head past `due` 2 hours 10 minutes after it, so the device asks that witness again then; after another report, or an error such as 404 for a log the witness does not know, it asks that witness again no sooner than a day later, with up to an hour of random delay. A witness the device reached that gave no answer, none within its timeout, the check's deadline came while the device waited, or 429 or a 5xx status, is asked again at the next failed check 5 hours or more later: an hour less than the 6 hours between failed checks, so that a check the system starts a little early still asks it, and so that a witness busy at times, or a network near the device that keeps the witness from answering it, cannot hold the alarm off for days. A witness the device did not reach, with no connection completed, saw no request and is tried again at the next failed check. A witness that cosigns fresh heads of the log while the post office refuses the device makes the alarm fire on schedule. The request is not signed, but it shows the witness that the device's IP address checks that log, only while the device's checks fail (section 14).
+
+A real outage raises no alarm: a log that publishes nothing has no fresh signed head anywhere. Nor does an outage of the witnesses: the post office then serves no heads with enough cosignatures, and the witnesses have no fresh head to report. A device whose clock differs from the post office's `Date` by more than 5 minutes shows "Check your device clock" with the failing check: proofs and signed requests fail until the clock is right. A lying `Date` adds that message and keeps a 401 or 403 from counting, so it can delay the alarm while the device has nothing else; it cannot hide the heads that letters and witnesses carry. A device whose clock is behind takes no fresh head as proof, since fresh heads seem to come from its future.
+
+**Checks that fail for weeks.** The overdue alarm needs a head that shows the log kept publishing, from a letter or a witness, and a device may get none in time: witnesses that its network or a post office near it keeps from answering, deadlines that cut most of its checks short, or witnesses that are silent or answer 404. So a device also keeps, per own address, how long its checks have failed while it reached a host (`unverified`), and the time of the last such check. Every failed check in which the device reached a host, the post office or a witness, adds the time since the previous such check, at most 7 days (`unverified_break`); a check stopped before its requests timed out adds too if it reached a host, though it does not count toward the run above. A check that reached nobody adds nothing. A passed check sets `unverified` to 0. Once it reaches 21 days (`own_unverified`), the device raises the unverified alarm on that address, whatever the witnesses answer: "The keys of your address could not be verified for 3 weeks". It carries no evidence and does not say that the post office misbehaved; it stays until a check passes. A device switched off, or without a network, adds a week at most for the gap, so a device that comes back after a month does not raise it at its first failed check. The clock rules above apply: a clock behind adds nothing and raises nothing, and the time of the last check a clock that ran ahead left in the future is brought back. As it is brought back, the device takes off `unverified` what that clock counted: the difference between the two times, at most 7 days, and never below 0. A clock that runs ahead now and then thus counts no time that did not pass; since the real time between such checks is not known, they may count for less than it. A post office that hides the history from one device thus cannot keep doing so for more than 3 weeks of that device's failed checks, even while it keeps the witnesses from the device.
+
+**Checks that do not run.** A device that cannot check, for example because the system rarely lets the app run in the background, protects its owner no better than one that does not check at all. When no check of an own address has passed for 7 days (`unchecked_notice`), counted from when the device began to watch the address if none has, the app tells the owner quietly: "Your post office hasn't been checked for N days", with the mail at the delivery hour and on the address screen. It is not an alarm and not a notification of its own. Asking for the notice may save the time the device began to watch an address it had not watched yet, and brings back a watch time left in the future, as below; it changes nothing else. Each time the device checks or asks for the notice, a watch time that a clock that ran ahead left in the future is brought back to the present, once a head the witnesses vouch for shows that the clock is not behind (above); without one, the device cannot tell a clock that ran ahead from one that is behind now, and keeps the time. A passed check cannot leave a time far ahead, since it needs a head fresh by the device clock (section 16.7). While the clock is behind there is no notice.
+
+**The owner's own changes.** After a device uploads a change (`PUT /v0/address-record?kt_since=<its last verified version>`), it checks the answer at once: the returned record MUST be byte for byte the record it uploaded, and the proof MUST verify as in section 16.7, ending at a pending binding for the new version. The device then remembers the upload, by version and record hash; the promise is checked like any other when its epoch is published. Registration is checked the same way. The next history check starts at the checkpoint as always and checks the uploaded version like any other version, but a version whose record hash is one the device uploaded is checked for the identity key only, so the change is not reported back to the device that made it. The owner's other devices see the change in their own history check: added devices are shown as "A new device was added" ([section 6.5](#65-adding-a-device)), not as alarms, when the owner's devices know them: a device that certifies another SHOULD record the new device in the copy the owner's devices synchronise ([section 8.5](#85-between-the-owners-devices)), so its siblings know it. A device that fails this check after an upload treats the change as not made and shows an error; it does not remember the upload.
+
+### 16.9. Witnesses
+
+A **witness** is an independent server, for example another post office or a volunteer, that audits every epoch of a log and cosigns its heads. Any post office can act as a witness; a volunteer runs the post office software with witnessing only. A witness is identified by its domain and signs with the domain key of its office descriptor.
+
+```
+cosignature = {
   "witness": tstr,                    ; witness domain
+  "sig": hybrid-signature             ; by the witness domain key, object type "kt-cosignature",
+}                                     ; over { "log", "gen", "epoch", "time", "chain", "witness" }
+```
+
+After closing an epoch, the post office sends it to each of its witnesses:
+
+`POST /v0/federation/kt/cosign/{witness}` with a `kt-update`, signed by the log's post office ([section 10.1](#101-request-signing)), answered with a `cosignature`. `{witness}` is the witness's domain, the name it cosigns under; the signature covers the path, so a request for one witness cannot be replayed to another witness of the same log. The request MUST carry `Content-Length` and `DearPost-Body-SHA256` (400 `bad-request` otherwise). Updates can be large, so the witness checks the request from its headers before it reads the body, in this order: the authentication headers well formed and in time (`unauthorized` otherwise, section 9.2); `DearPost-Body-SHA256` present; the request for this witness and from a log it witnesses (`forbidden` otherwise); `Content-Length` within its cap (413 otherwise); and the signature over the hash in `DearPost-Body-SHA256`, verified under the log's domain key (`unauthorized` otherwise). Requests that fail the signature are limited per network source (section 9.2): beyond their budget, a source's requests are answered `rate-limited` after the checks above and before the witness verifies the signature or fetches the log's descriptor; a request takes from its source's budget before the witness verifies it, so that requests sent at once cannot pass a budget that has fewer left, and gets it back only if it verifies in full, or if the witness fails for a reason of its own (an internal error). A valid signature under a domain key whose change is not confirmed, or a replayed nonce, keeps the token. A witness fetches a log's descriptor again after a signature fails under the key it holds at most once a minute, one fetch at a time, and keeps or drops the descriptor it holds as in section 10.1. Only then does it take a place for the body; it checks the body against the hash once read (`unauthorized` if it differs) and decodes it after that. A witness holds only a few update bodies in memory at once, per log, per network source (section 9.2) and in all (the reference post office: 2 per log, 2 per source, 8 in all); beyond that it answers `office-down` (503 with `Retry-After`) before reading the body, and the post office asks again as below. A body must keep arriving: the reference post office closes a request whose body has not arrived 30 seconds plus the time its declared length takes at 16 KiB/s after the headers. Nobody but the log can take the places of a log, and a log that sends slowly holds places only until its deadline.
+
+```
+kt-update = {
+  "head": signed-head,                ; the new head; "cosigs" may be empty
+  "changes": [* kt-change],           ; at most 16384, sorted by index, no index twice
+  "path": kt-path                     ; for the changed indexes, against the previous head's root
+}
+kt-change = { "index": bstr .size 32, ? "old": kt-leaf, "new": kt-leaf }
+```
+
+A witness that does not answer is asked again after 5 seconds, then after twice as long each time, up to once a minute.
+
+The post office serves the same update to its own witnesses, and only to them, by `GET /v0/federation/kt/update/{epoch}` for at least 8 days (`update_retention`), within a budget of bytes per witness and hour (`forbidden` for other post offices, `rate-limited` beyond the budget). Epoch 0 has no update.
+
+A witness keeps, per log, the last head it accepted. It cosigns a head of epoch `e` only after it has accepted head `e - 1` of the same generation and checked the update of epoch `e`:
+
+1. The head extends the previous one (section 16.5), its signature verifies under the log's domain key, and its time is at most 5 minutes ahead of the witness's clock.
+2. Every change has `new.epoch = e`. A change with `old` has `new.version = old.version + 1`, `new.prev` equal to the history of `old`, and `old.epoch < e`. A change without `old` has `new.version = 1` and `new.prev` of 32 zero bytes.
+3. The path, taken with the old leaves (32 zero bytes where `old` is absent), gives the previous head's root; taken with the new leaves, it gives the new head's root.
+4. `size` grew by the number of changes without `old`.
+
+An epoch without changes has an empty `changes` list, a path with empty `bitmap` and `siblings`, and the root and size of the previous head.
+
+A witness that has not accepted `e - 1` fetches the missing updates and audits them in order before it answers. Until it has caught up it answers `kt-behind` (503 with `Retry-After`). If an update is no longer served, the witness fetches the heads across the gap (`GET /v0/federation/kt/log/{log}/heads`), checks that they link to the head it accepted and follow the rules of section 16.5, and crosses the gap only up to the last head whose `time` is more than 7 days (`update_window`) before its own clock: an honest post office keeps updates for 8 days, so it no longer has those. Heads crossed this way are never cosigned. If the first missing epoch is younger, the post office withholds an update it must serve: the witness stays at its last head, keeps that fact, and cosigns no later head of the log, answering `kt-rejected` (422), until the post office serves the missing update or starts a new generation. A gap that was withheld is never crossed, however old it becomes.
+
+A witness that has accepted a head of an epoch never accepts a different head of the same generation and epoch: it answers `kt-fork` (409) and keeps both signed heads as evidence. A head or update that breaks a rule is answered with `kt-rejected` (422). On first contact, and at a new generation it accepts (section 16.12), a witness starts from the head it is sent. A new generation ends a stall; a witness that held the log stalled when the generation started keeps that fact, with the stalled epoch and since when, for a year past the reset: a log that withholds an update and then restarts escapes the stall, but not the record.
+
+What a witness keeps about a log is public: `GET /v0/kt/witness/{log}` returns
+
+```
+kt-witness-report = {
+  "witness": tstr,                    ; the witness domain
+  "log": tstr,
+  "time": uint,                       ; when the witness made the report
+  ? "head": signed-head,              ; the last head accepted with the log's signature
+  ? "stalled": kt-stall,              ; while the log withholds an update
+  "restarts": [* kt-restart],         ; generations started while stalled, newest first, at most 16
+  "evidence": [* kt-evidence],        ; newest first, at most 16
+  "sig": hybrid-signature             ; by the witness domain key, object type "kt-witness-report",
+}                                     ; over the report without "sig"
+kt-stall = {
+  "epoch": uint,                      ; the first withheld epoch
+  "since": uint,                      ; when the witness found the stall
+  ? "last": signed-head,              ; the last head the witness accepted before it, as the log signed it
+  ? "ahead": signed-head              ; the later head the log asked it to cosign, as the log signed it
+}
+kt-restart = { "gen": uint, "stall": kt-stall, "started": uint }
+```
+
+or `kt-unavailable` (404) for a log it does not witness. The request is not signed. The witness makes a report at most once a minute per log, and limits the requests per network source (an IPv4 address, an IPv6 /64), never per wider network, so that a host outside the device's address (IPv4) or /64 (IPv6) cannot use up the device's share. It sets no limit on all requests together: such a limit would let one network make the witness refuse devices on every other. Beyond its limit a network's request is answered `rate-limited` (429), which a device takes as no answer (section 16.8). Owners' devices ask for it once their checks of their own address have failed for two days (section 16.8).
+
+A report is the witness's word, signed by it. Only some of it proves something by itself: evidence verifies under the log's domain key (section 16.11), and a stall's `last` and `ahead` show, under the log's own signatures, the epochs between which the witness says the log withheld an update. A witness gives them together and only as such a pair: `last` of an epoch before the stall's `epoch`, `ahead` of an epoch after it, both of one log and generation. The directory maintainers read the reports of every listed post office's witnesses and act only on evidence, or on a stall, or a restart during one, reported by a majority of the office's witnesses: one witness alone cannot have an office delisted by claiming a stall ([section 15](#15-post-office-directory)).
+
+Because every witness checks every change, versions only grow, no leaf disappears, and nobody can rewrite history or fork the log without every witness seeing it.
+
+**Quorum.** The post office directory ([section 15](#15-post-office-directory)) lists approved witnesses with their keys and, for each listed post office, the witnesses it uses. Clients require on heads of a directory-listed post office valid cosignatures from a strict majority of the witnesses listed for it, and from at least 2: `max(2, floor(n / 2) + 1)` of `n`. A directory-listed post office uses at least 3 witnesses, so that one witness that is away does not stop it: with 2, either one away leaves its heads without a quorum. For other post offices no cosignature is required in v0.1, but a head that carries an invalid cosignature of a witness the client knows is rejected.
+
+### 16.10. Gossip in letters
+
+To catch a post office that shows different heads to different people, every signed letter carries heads its sender has verified:
+
+```
+seen-heads = [* seen-head]            ; at most 4
+seen-head  = {
+  "log": tstr,
+  "gen": uint,
   "epoch": uint,
+  "time": uint,
   "chain": bstr .size 32,
-  "sig": hybrid-signature             ; by the witness key
+  "sig": hybrid-signature             ; the log's own "kt-checkpoint" signature
 }
 ```
 
-A witness co-signs a head only if its `chain` extends the last chain the witness co-signed for that post office. So a post office cannot rewrite history or fork the tree without every witness seeing it.
+The sender includes the latest head it has verified of its own post office's log and of the recipient's. The recipient's client, for each seen head whose signature verifies under that log's domain key:
 
-Witnesses may also audit the tree: the post office publishes for each epoch the list of changed leaves (`vrf_output`, old leaf, new leaf), kept for 30 days. An auditor checks that the root changes exactly by those leaves and that versions only grow.
+- if it is of a newer generation than the client's latest head of the log: if its `time` is earlier than that head's, the log ran two generations at once (`bad-generation` evidence of the two heads). Otherwise the client learns the log anew (`GET /v0/kt/log/{log}`, section 16.12). If the post office still answers with the older generation, the client keeps the newer seen head (one per log, the one with the earliest time), and any head of an older generation it verifies from then on with a later time than that is `bad-generation` evidence;
+- if it is of an older generation: if its `time` is later than the `kt_start` of the generation the client knows, or than the client's latest head, it is `bad-generation` evidence; otherwise there is nothing to compare;
+- compares it with the head of the same log and generation it has verified itself. The same epoch with a different chain, or the same chain with a different `time`, is a split view;
+- otherwise fetches the heads between the two epochs, `GET /v0/kt/log/{log}/heads?from=<lower>&to=<higher>`, and checks that they link the two chains by `prev` alone. Heads that do not link the two signed heads are evidence of a split view; heads that link them but break the other rules of section 16.5 are evidence of a bad chain.
 
-The post office directory ([section 15](#15-post-office-directory)) lists approved witnesses. Clients require signatures from at least 2 of them for heads of directory-listed post offices. For other post offices, witness signatures are optional in v0.1.
+Because heads travel inside encrypted letters, post offices cannot see or filter this exchange. A seen head whose signature does not verify is ignored.
 
-### 16.8. Gossip in letters
+A seen head is self-contained: `chain` commits to the whole tree head (generation, epoch, time, size, root, VRF key and every previous head through `prev`), and `sig` is the log's signature over `{log, gen, epoch, time, chain}`. So two seen heads of one log, generation and epoch with different chains, both signed by the log, prove a split view by themselves, and a seen head of a later generation with an earlier time than a seen head of an earlier generation proves two generations at once. Anyone holding the log's domain key can check them without asking anyone.
 
-To catch a post office that shows different heads to different people, every signed letter carries the latest heads its sender has seen:
+`GET /v0/kt/log/{log}` returns the latest head of a log, and `GET /v0/kt/log/{log}/heads?from=<epoch>&to=<epoch>` up to 1024 consecutive published heads of the current generation:
 
 ```
-seen-heads = [* {
-  "domain": tstr,
-  "epoch": uint,
-  "chain": bstr .size 32,
-  "sig": hybrid-signature             ; the post office's own signature on that head
-}]
+kt-log-response   = { "descriptor": office-descriptor, "head": signed-head }
+kt-heads-response = { "descriptor": office-descriptor, "heads": [* tree-head], ? "last": signed-head }
 ```
 
-The sender includes the heads of its own post office and of the recipient's post office. The recipient compares them with the heads it has seen. Two validly signed heads of the same post office with the same epoch and different `chain` values are cryptographic proof of a split view.
+`last` is the signed head of epoch `to`, present while the post office keeps its signature (30 days). Heads in between are not signed: they are checked by their links to signed heads. `descriptor` is the office descriptor of the domain that names the log. For logs of other post offices, the client's post office fetches them with `GET /v0/federation/kt/log/{log}` and `GET /v0/federation/kt/log/{log}/heads` and relays the answers byte for byte.
 
-Because heads travel inside encrypted letters, post offices cannot see or filter this exchange.
+### 16.11. Evidence and alarms
 
-### 16.9. Alarms
+When a client detects misbehaviour it shows a clear warning to the person affected, keeps the evidence, and offers to send it to the post office directory maintainers. Evidence is self-contained:
 
-When a client detects misbehaviour (a broken pending binding, two conflicting signed heads, a record version not made by the owner), it:
+```
+kt-evidence = {
+  "kind": "split-view" / "bad-chain" / "bad-generation" /
+          "broken-promise" / "rewritten-history" / "published-version",
+  "descriptor": office-descriptor,    ; binds the log name to the domain key
+  ; split-view, bad-chain, bad-generation
+  ? "a": seen-head,
+  ? "b": seen-head,
+  ? "heads": [* tree-head],
+  ; broken-promise, rewritten-history, published-version
+  ? "index": bstr .size 32,
+  ? "first": kt-statement,
+  ? "second": kt-statement,
+  ; published-version
+  ? "address": tstr,
+  ? "vrf_proof": bstr .size 80,
+  ? "base": bstr .size 32,
+  ? "versions": [* kt-version]
+}
 
-- shows a clear warning to the person affected;
-- keeps the signed evidence;
-- offers to send the evidence to the post office directory maintainers.
+kt-statement = {                      ; what the log signed about one index
+  ? "head": signed-head,              ; with "path": the leaf, or an empty position, in this head
+  ? "path": kt-path,
+  ? "leaf": kt-leaf,
+  ? "steps": kt-steps,                ; versions before the leaf, signed
+  ? "ahead": [* kt-step],             ; versions leaf.version+1 .. promise.version
+  ? "promise": pending-binding
+}
+```
 
-Evidence consists only of signed heads, pending bindings and record hashes. It contains no letters.
+Evidence is checked against the domain key the checker trusts for the log: the key it pinned for the log's domain, or the one whose fingerprint the directory lists. The descriptor MUST be signed by that key, and every head, step list and promise MUST be signed by it; nothing unsigned proves anything. Its kinds:
 
-### 16.10. Storage
+- **split-view**: `a` and `b` are seen heads of the log and of one generation, both signed. Either they have the same epoch and differ in `chain` or `time`, or `heads` runs from epoch `a.epoch` to `b.epoch`, each linked to the one before by `prev`, ends at `b.chain`, and starts with a chain different from `a.chain`. Only the links count.
+- **bad-chain**: `b` is a signed seen head, and `heads`, linked by `prev` up to `b.chain`, break another rule of section 16.5 (time going back, size shrinking, another log, generation or VRF key), or the last of them has another `time` than `b`. The log signed a history that is not one.
+- **bad-generation**: `a` is a signed seen head of the log. Either `b` is a signed seen head of a later generation whose `time` is earlier than `a.time`, or, without `b`, the descriptor names a later generation whose `kt_start` is earlier than `a.time`. The log ran two generations at once.
+- **broken-promise** and **rewritten-history**: `first` and, optionally, `second` are statements about `index`. Each statement's parts are signed by the log, of one generation, and fit together: the path proves the leaf (or an empty position) against the head, `steps` lead from their base to the version below the leaf, and `ahead` leads from the leaf's history to the promise. Taken together they state the history of some versions and the version in the tree of some epochs, including the promised version in the promised epoch. The evidence holds if two of these disagree: two histories of one version, or a tree that holds a lower version (or no leaf) in a later epoch. `broken-promise` is used when one statement is a promise the other breaks.
+- **published-version**: `first` proves, as above, a leaf or a promise at `index`; the VRF proof binds `address` to `index`; and folding the consecutive `versions` onto `base` passes through the proven history. It proves that the post office published these records or promised to, for example a version the owner did not make. It contains the owner's address and public keys and is shared only by the owner.
+
+Evidence never contains letters.
+
+### 16.12. Generations, endpoints and errors
+
+A log can lose its state, for example when a post office is restored from an old backup or its tree is damaged. It must then not publish heads that contradict heads it published before. It starts a new **generation** instead: the same log name and domain key, the same VRF key unless the post office replaces it (section 16.2), `gen` higher than any generation it published (one higher, unless the lost state included the start of a generation), and epochs counted again from 0. Epoch 0 of the new generation holds every existing address at its current version, with `prev` of 32 zero bytes. Its head's time is the generation's start, which the descriptor names as `kt_start` with `kt_generation`.
+
+- **Clients** accept a head of a newer generation only if the descriptor names that generation, `kt_start` is not earlier than the time of the newest head of the log the client has verified, and not more than 5 minutes in the future. A generation that starts before a head the client verified is evidence of misbehaviour (`bad-generation`): the log would hide what it published after the start. So is any pair of signed heads in which the later generation has the earlier time: generations follow each other, and a log that shows some people one generation and others another one is caught when their letters meet (section 16.10). Statements of different generations are not compared otherwise. A record that differs from the version the client knew, or is older, is accepted only after the person confirms it, like a key change: an honest restore can lose recent versions. So is the record of another person's address the client first looked up less than 7 days before the new generation's `kt_start`, even if it continues the version the client knew: the old generation may have shown the client a key its owner never checked, and the owner's devices can no longer check it (they are told of a `generation-gap`, section 16.8). An owner's device that checks less often than about every 3.5 days raises the overdue alarm more than 7 days after its first failed check; its owner is still told of the gap.
+- **Witnesses** apply the same rule to the heads they accepted: `kt_start` MUST NOT be earlier than the time of the newest head they accepted, signed or reached across a gap, and the first head of the new generation MUST NOT be older than `kt_start`. They keep `bad-generation` evidence of a log whose generation starts before a head it signed.
+- **The post office** compares its log with its witnesses before it publishes after a start: `GET /v0/federation/kt/witnessed/{log}` returns the last head of the log the witness accepted, as the log signed it (`kt-witnessed-response = { "head": signed-head }`). While any witness holds a head of the current generation that the post office does not have (a later epoch, or another chain for an epoch it has) or of a later generation, the post office publishes nothing and alerts its operator. It waits up to an hour for witnesses that do not answer. It also keeps the generation, epoch, time and chain of the latest head it signed outside the store it could restore from a backup (the reference post office: a file next to its database, written durably before the head leaves it), and publishes nothing while its log lacks that head or has another one at its epoch; this holds without witnesses, too. A new generation starts no earlier than that head. A post office that lost its store but kept its keys MUST NOT start generation 0 again: its log published heads under those keys, and it starts the generation above the last one it published, which the kept head names (or, without it, the heads its witnesses report). A new generation is started only by the operator ([the postoffice README](https://github.com/DearPost/postoffice#key-transparency)).
+
+Starting a generation is visible to every client and witness: it costs the post office the continuity of all its addresses in the eyes of their contacts, so it cannot hide a single change cheaply.
+
+| Endpoint | Signed by | Section |
+|---|---|---|
+| `GET /v0/address/{address}?kt_since=` and `POST /v0/address/{address}/prekeys?kt_since=` | device | 16.7 |
+| `GET /v0/kt/history/{address}?since=` | a current device, or one removed in the last 30 days | 16.8 |
+| `GET /v0/kt/log/{log}` and `GET /v0/kt/log/{log}/heads?from=&to=` | device | 16.10 |
+| `GET /v0/federation/address/{address}?kt_since=` and `POST .../prekeys?kt_since=` | post office | 10.3 |
+| `GET /v0/federation/kt/log/{log}` and `GET /v0/federation/kt/log/{log}/heads?from=&to=` | post office | 16.10 |
+| `GET /v0/federation/kt/update/{epoch}` | a witness of the log | 16.9 |
+| `POST /v0/federation/kt/cosign/{witness}` | the log's post office | 16.9 |
+| `GET /v0/federation/kt/witnessed/{log}` | post office | 16.12 |
+| `GET /v0/kt/witness/{log}` | nobody | 16.9 |
+
+| `error` | Status | Meaning |
+|---|---|---|
+| `kt-unavailable` | 404 | The log, epoch or update is not known here, or no longer kept. |
+| `kt-behind` | 503 + `Retry-After` | A witness is still auditing earlier epochs of this log. |
+| `kt-fork` | 409 | A witness has accepted a different head of this epoch. |
+| `kt-rejected` | 422 | A witness refuses a head or update that breaks the rules of section 16.9, or the log withheld an update the witness needs. |
+
+Record writes may also be refused by the log with `rate-limited` (429) and `office-down` (503), both with `Retry-After` (section 16.6).
+
+### 16.13. Storage
+
+Measured with the reference post office (SQLite page sizes, indexes included) with one million addresses, of which 10000 changed in one epoch:
 
 | What | Size |
 |---|---|
-| Tree | About 100 bytes per address |
-| Roots of past epochs | 32 bytes per hour, about 280 KB per year |
-| Record history | 30 days |
-| Per-epoch change lists for auditors | 30 days |
+| Tree | 167 bytes per address: 121 for its leaf with the index, 46 for inner nodes. 167 MB for one million addresses |
+| Heads | About 130 bytes per hour, about 1.1 MB per year; signatures for 30 days |
+| Record versions and their steps | 117 bytes per change, kept 30 days after the version that superseded them entered the tree |
+| Pending bindings | Until the version is in the tree |
+| Updates for witnesses | 478 bytes per change, kept 8 days |
+| Nodes a build replaced | About 340 bytes per change of the last epoch, until the next build |
+| Devices removed from an address | 30 days |
 
-Nothing grows with time beyond the 32-byte roots.
+Everything a log signs rests on what it stored, so it is on stable storage before it is signed: a post office writes a head, and the versions a pending binding promises, durably before it signs them, and a witness writes a head it accepts before it cosigns it. A log that lost them in a crash could sign a different head for the same epoch, which is a fork ([section 16.9](#169-witnesses)).
 
-### 16.11. Post-quantum note
+Nothing grows with time beyond the heads of a generation. With one million addresses of which 1% change every day, the log takes about 167 MB for the tree, 35 MB for superseded versions and 38 MB for updates.
 
-Integrity rests on SHA-256 and on hybrid signatures and remains secure against quantum attacks. The VRF is classical. A future quantum attacker could reverse VRF outputs and list addresses, which affects privacy of the address list only, not the security of letters. A post-quantum VRF will replace it when one is standardised.
+### 16.14. Post-quantum note
+
+Integrity rests on SHA-256 and on hybrid signatures and remains secure against quantum attacks. The VRF is classical. A future quantum attacker could reverse VRF outputs and list addresses, which affects the privacy of the address list only, not the security of letters. A post-quantum VRF will replace it when one is standardised.
 
 ## 17. Versioning and conformance
 
@@ -1455,5 +1805,4 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 - Confirm the HPKE KEM identifier for X-Wing (`0x647a`) when the draft is final.
 - Format of the recovery code.
 - Exact first-contact budget defaults for the reference post office.
-- Federation endpoints for witnesses and auditors.
 - Post-quantum VRF once standardised.

@@ -264,14 +264,6 @@ type Letter struct {
 	Subject     string  `cbor:"subject,omitempty"`
 }
 
-// SeenHead is a key transparency tree head seen by the sender (section 16.8).
-type SeenHead struct {
-	Domain string          `cbor:"domain"`
-	Epoch  uint64          `cbor:"epoch"`
-	Chain  []byte          `cbor:"chain"`
-	Sig    HybridSignature `cbor:"sig"`
-}
-
 // SignedLetter is the letter with the sender's certificate and signature.
 // It is what gets encrypted inside an envelope.
 type SignedLetter struct {
@@ -384,8 +376,13 @@ type OfficeDescriptor struct {
 	PushGateway string          `cbor:"push_gateway,omitempty"`
 	VRFKey      []byte          `cbor:"vrf_key,omitempty"`
 	KT          bool            `cbor:"kt"`
-	ValidUntil  uint64          `cbor:"valid_until"`
-	Sig         HybridSignature `cbor:"sig"`
+	KTLog       string          `cbor:"kt_log,omitempty"` // section 16.2
+	// KTGeneration and KTStart name the log's current generation and the
+	// Unix time it started (section 16.12).
+	KTGeneration uint64          `cbor:"kt_generation,omitempty"`
+	KTStart      uint64          `cbor:"kt_start,omitempty"`
+	ValidUntil   uint64          `cbor:"valid_until"`
+	Sig          HybridSignature `cbor:"sig"`
 }
 
 func (d OfficeDescriptor) unsigned() any {
@@ -397,8 +394,11 @@ func (d OfficeDescriptor) unsigned() any {
 		PushGateway string          `cbor:"push_gateway,omitempty"`
 		VRFKey      []byte          `cbor:"vrf_key,omitempty"`
 		KT          bool            `cbor:"kt"`
+		KTLog       string          `cbor:"kt_log,omitempty"`
+		KTGen       uint64          `cbor:"kt_generation,omitempty"`
+		KTStart     uint64          `cbor:"kt_start,omitempty"`
 		ValidUntil  uint64          `cbor:"valid_until"`
-	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.ValidUntil}
+	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.ValidUntil}
 }
 
 // Sign signs the descriptor with the domain key.
@@ -465,6 +465,7 @@ type Invitation struct {
 type PrekeyBundle struct {
 	Record  AddressRecord `cbor:"record"`
 	Prekeys []Prekey      `cbor:"prekeys"`
+	KTProof *KTProof      `cbor:"kt_proof,omitempty"` // section 16.7
 }
 
 // SignedBytesOf returns the exact bytes a signature of obj covers, for test

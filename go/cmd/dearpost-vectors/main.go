@@ -4,6 +4,7 @@
 //
 //	dearpost-vectors gen > ../testvectors/v0.1.json
 //	dearpost-vectors gen-registration > ../testvectors/registration-v0.1.json
+//	dearpost-vectors gen-kt [file]      (testvectors/kt-v0.1.json)
 //	dearpost-vectors open <file with hex envelope>
 //	dearpost-vectors gen-push > ../testvectors/push-v0.1.json
 //	dearpost-vectors open-push <file with hex sealed push token>
@@ -197,7 +198,7 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | open <hexfile> | gen-push | open-push <hexfile>")
+		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -205,6 +206,12 @@ func main() {
 		gen()
 	case "gen-registration":
 		genRegistration()
+	case "gen-kt":
+		path := ""
+		if len(os.Args) > 2 {
+			path = os.Args[2]
+		}
+		genKTFile(path)
 	case "open":
 		open(os.Args[2])
 	case "gen-push":

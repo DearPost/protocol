@@ -6,15 +6,16 @@ package dearpost
 // LookupResponse answers GET /v0/address/{address}.
 type LookupResponse struct {
 	Record  AddressRecord `cbor:"record"`
-	KTProof []byte        `cbor:"kt_proof,omitempty"` // section 16.5, absent while "kt" is false
+	KTProof *KTProof      `cbor:"kt_proof,omitempty"` // section 16.7, absent while "kt" is false
 }
 
 // ErrorResponse is the body of every 4xx and 5xx answer.
 type ErrorResponse struct {
 	Error   string       `cbor:"error"`
 	Message string       `cbor:"message,omitempty"`
-	Move    *MovePointer `cbor:"move,omitempty"` // with address-closed, if the owner left one (section 6.8)
-	Time    uint64       `cbor:"time,omitempty"` // with request-expired: the post office's time (section 9.1)
+	Move    *MovePointer `cbor:"move,omitempty"`     // with address-closed, if the owner left one (section 6.8)
+	Time    uint64       `cbor:"time,omitempty"`     // with request-expired: the post office's time (section 9.1)
+	KTProof *KTProof     `cbor:"kt_proof,omitempty"` // with no-such-address: the index is empty (section 16.7)
 }
 
 // Error codes.
@@ -55,6 +56,12 @@ const (
 	ErrCodeBusy = "busy"
 
 	ErrCodeNotFound = "not-found" // an upload or item that does not exist (any more)
+
+	// Key transparency (section 16.12).
+	ErrCodeKTUnavailable = "kt-unavailable" // 404: log, epoch or update not known or no longer kept
+	ErrCodeKTBehind      = "kt-behind"      // 503 + Retry-After: a witness is still auditing earlier epochs
+	ErrCodeKTFork        = "kt-fork"        // 409: a witness accepted a different head of this epoch
+	ErrCodeKTRejected    = "kt-rejected"    // 422: a witness refuses a head or update that breaks the rules
 )
 
 // PrekeysUpload is the body of POST /v0/prekeys.

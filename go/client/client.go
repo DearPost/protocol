@@ -10,15 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/DearPost/protocol/go/dearpost"
+	"github.com/DearPost/protocol/go/kt"
 )
 
 // APIError is a non-2xx answer from the post office.
@@ -32,7 +35,8 @@ type APIError struct {
 	// for the contact before using it.
 	Move *dearpost.MovePointer
 	// Time is the post office's time with request-expired (section 9.1).
-	Time time.Time
+	Time    time.Time
+	KTProof *dearpost.KTProof // with no-such-address from a post office with key transparency
 }
 
 func (e *APIError) Error() string {
@@ -49,8 +53,48 @@ func IsCode(err error, code string) bool {
 type Client struct {
 	Base   string // API base URL of the device's own post office
 	Device *dearpost.Device
-	HTTP   *http.Client
-	Now    func() time.Time
+	// HTTP sends the requests. New sets one with timeouts for connecting,
+	// the TLS handshake and the headers of every answer (DefaultHTTP).
+	HTTP *http.Client
+	Now  func() time.Time
+	// Timeout bounds each request of a check of the device's own address,
+	// the answer's headers and body: the history, the heads it needs, and
+	// each witness asked with the descriptor that finds it (PROTOCOL.md,
+	// section 16.8). When the check's context has a deadline, the history
+	// and its heads get at most half of the time left, so that the
+	// witnesses have the rest. 0 means kt.RequestTimeout.
+	Timeout time.Duration
+	// Resolver finds the SRV records of post offices (section 5); nil
+	// means net.DefaultResolver.
+	Resolver *net.Resolver
+	// KT verifies key transparency proofs and keeps what was verified
+	// (PROTOCOL.md, section 16). It is created on first use if nil. Its
+	// state (pinned domain keys, latest heads, verified versions and open
+	// promises) is what protects later lookups, so it must survive
+	// restarts: call LoadKT once at start to keep it in a file, or store
+	// KT.Export() yourself after every change and KT.Import() it at start.
+	KT *kt.Verifier
+	// Directory, if set, is the post office directory: listed offices need
+	// a proof from the first lookup, the listed domain key and cosignatures
+	// of a majority of their listed witnesses (section 16.9). It is used
+	// when KT.Policy is nil.
+	Directory kt.Directory
+	// Discover, if set, returns the API base URL of the post office of a
+	// domain; it is used to ask witnesses directly (section 16.8). By
+	// default the client asks https://<domain>/.well-known/dearpost, or
+	// the host of its _dearpost._tcp SRV record, and checks the signed
+	// descriptor.
+	Discover func(ctx context.Context, domain string) (string, error)
+
+	ktMu   sync.Mutex
+	ktPath string
+
+	// The time of the post office's last answer (its Date header) and the
+	// device's time when it came: to tell a wrong device clock from a post
+	// office that hides (section 16.8). In memory only.
+	dateMu      sync.Mutex
+	officeDate  time.Time
+	officeLocal time.Time
 
 	// PendingRegistration holds the exact bytes of a register request
 	// sent without an answer yet. RegisterWith sends them again, as they
@@ -61,7 +105,31 @@ type Client struct {
 
 // New creates a client for a device.
 func New(base string, d *dearpost.Device) *Client {
-	return &Client{Base: strings.TrimRight(base, "/"), Device: d, HTTP: http.DefaultClient, Now: time.Now}
+	return &Client{Base: strings.TrimRight(base, "/"), Device: d, HTTP: DefaultHTTP(), Now: time.Now}
+}
+
+// DefaultHTTP returns an HTTP client that gives up on a post office that
+// does not accept a connection within 10 seconds, does not finish the TLS
+// handshake within 10 seconds, or sends no answer headers within
+// kt.RequestTimeout of the request. Bodies, of envelopes and of streams,
+// take as long as their context allows: the client sets no overall
+// timeout, which streams cannot have.
+func DefaultHTTP() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = 10 * time.Second
+	t.ResponseHeaderTimeout = kt.RequestTimeout
+	t.ExpectContinueTimeout = time.Second
+	t.IdleConnTimeout = 90 * time.Second
+	return &http.Client{Transport: t}
+}
+
+// timeout returns the bound of one request of a check.
+func (c *Client) timeout() time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return kt.RequestTimeout
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in any, out any, signed bool) error {
@@ -78,6 +146,10 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any, s
 // send is do with the body already encoded.
 func (c *Client) send(ctx context.Context, method, path string, body []byte, out any, signed bool) error {
 	_, data, err := c.request(ctx, method, path, body, nil, signed)
+	if raw, ok := out.(*rawAnswer); ok {
+		raw.data = data
+		out = raw.out
+	}
 	if err != nil {
 		return err
 	}
@@ -106,14 +178,20 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 			return nil, nil, err
 		}
 	}
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.HTTP.Do(traceReach(req))
 	if err != nil {
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
+	noteAnswer(ctx)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
 		return resp, nil, err
+	}
+	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+		c.dateMu.Lock()
+		c.officeDate, c.officeLocal = d, c.Now()
+		c.dateMu.Unlock()
 	}
 	if resp.StatusCode/100 != 2 {
 		return resp, data, apiError(resp, data)
@@ -125,7 +203,7 @@ func apiError(resp *http.Response, data []byte) *APIError {
 	e := &APIError{Status: resp.StatusCode}
 	var er dearpost.ErrorResponse
 	if dearpost.Unmarshal(data, &er) == nil {
-		e.Code, e.Message, e.Move = er.Error, er.Message, er.Move
+		e.Code, e.Message, e.Move, e.KTProof = er.Error, er.Message, er.Move, er.KTProof
 		if er.Time != 0 {
 			e.Time = time.Unix(int64(er.Time), 0)
 		}
@@ -136,6 +214,30 @@ func apiError(resp *http.Response, data []byte) *APIError {
 	return e
 }
 
+// ErrClockSkew means the device clock differs from the post office's by
+// more than dearpost.MaxClockSkew: proofs cannot be checked, and the office
+// refuses signed requests, until the device clock is set right.
+var ErrClockSkew = errors.New("dearpost: the device clock differs from the post office's: check the device clock")
+
+// clockSkew returns how far the device clock is ahead of the post office's
+// by the Date of its last answer, and whether there was one.
+func (c *Client) clockSkew() (time.Duration, bool) {
+	c.dateMu.Lock()
+	defer c.dateMu.Unlock()
+	if c.officeDate.IsZero() {
+		return 0, false
+	}
+	return c.officeLocal.Sub(c.officeDate), true
+}
+
+// clockWrong reports whether the last answer of the post office shows the
+// device clock off by more than dearpost.MaxClockSkew. The Date header has a
+// resolution of one second, less than the margin.
+func (c *Client) clockWrong() bool {
+	d, ok := c.clockSkew()
+	return ok && (d > dearpost.MaxClockSkew || d < -dearpost.MaxClockSkew)
+}
+
 // Register creates the device's address with a first batch of prekeys on a
 // post office with open registration. Attested registration uses
 // RegisterWith.
@@ -143,26 +245,29 @@ func (c *Client) Register(ctx context.Context, prekeys int) (dearpost.AddressRec
 	return c.RegisterWith(ctx, RegisterOptions{Prekeys: prekeys})
 }
 
-// Lookup returns the verified record of an address.
+// Lookup returns the verified record of an address. The record is
+// checked against the key transparency log of its domain (section 16.7).
 func (c *Client) Lookup(ctx context.Context, address string) (dearpost.AddressRecord, error) {
 	var out dearpost.LookupResponse
-	if err := c.do(ctx, http.MethodGet, "/v0/address/"+url.PathEscape(address), nil, &out, true); err != nil {
-		return out.Record, err
+	raw := &rawAnswer{out: &out}
+	if err := c.do(ctx, http.MethodGet, "/v0/address/"+url.PathEscape(address)+c.ktSince(address), nil, raw, true); err != nil {
+		return out.Record, c.checkAbsent(address, err)
 	}
-	if err := out.Record.Verify(); err != nil {
+	if err := c.checkRecord(address, raw.data, &out.Record, out.KTProof); err != nil {
 		return out.Record, err
-	}
-	if out.Record.Address != address {
-		return out.Record, errors.New("dearpost: record for another address")
 	}
 	return out.Record, nil
 }
 
-// Claim takes one prekey per active device of an address.
+// Claim takes one prekey per active device of an address, with the
+// record checked like Lookup does.
 func (c *Client) Claim(ctx context.Context, address string) (dearpost.PrekeyBundle, error) {
 	var out dearpost.PrekeyBundle
-	err := c.do(ctx, http.MethodPost, "/v0/address/"+url.PathEscape(address)+"/prekeys", nil, &out, true)
-	return out, err
+	raw := &rawAnswer{out: &out}
+	if err := c.do(ctx, http.MethodPost, "/v0/address/"+url.PathEscape(address)+"/prekeys"+c.ktSince(address), nil, raw, true); err != nil {
+		return out, c.checkAbsent(address, err)
+	}
+	return out, c.checkRecord(address, raw.data, &out.Record, out.KTProof)
 }
 
 // SendOptions are optional parts of a letter.
@@ -259,12 +364,14 @@ func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dea
 	if identity != nil && !b.Record.IdentityKey.Equal(*identity) {
 		return dearpost.Envelope{}, dearpost.HybridPublicKey{}, &KeyChangedError{Record: b.Record}
 	}
+	_, toDomain := dearpost.SplitAddress(letter.To)
 	env, err := dearpost.Seal(dearpost.SealOptions{
 		Letter:     letter,
 		SenderCert: c.Device.Cert,
 		SenderKey:  c.Device.Key,
 		Recipient:  b.Record,
 		Prekeys:    b.Prekeys,
+		SeenHeads:  c.seenHeads(toDomain),
 		Now:        c.Now(),
 	})
 	return env, b.Record.IdentityKey, err
@@ -553,9 +660,24 @@ func (c *Client) UploadPrekeys(ctx context.Context, n int, lastResort bool) (int
 	return out.OneTimeLeft, err
 }
 
-// UpdateRecord uploads a new signed address record.
+// UpdateRecord uploads a new signed address record and checks the pending
+// binding the post office answers with.
 func (c *Client) UpdateRecord(ctx context.Context, rec dearpost.AddressRecord) error {
-	return c.do(ctx, http.MethodPut, "/v0/address-record", rec, nil, true)
+	var out dearpost.LookupResponse
+	raw := &rawAnswer{out: &out}
+	if err := c.do(ctx, http.MethodPut, "/v0/address-record"+c.ktSince(rec.Address), rec, raw, true); err != nil {
+		return err
+	}
+	if err := sameRecord(raw.data, rec); err != nil {
+		return err
+	}
+	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+		return err
+	}
+	// The device's own change: its history check verifies it without
+	// reporting it back (section 16.8).
+	c.verifier().RecordUpload(rec.Address, rec)
+	return c.saveKT()
 }
 
 // Block stops letters from a sender.

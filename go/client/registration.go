@@ -218,27 +218,60 @@ func (c *Client) registerOnce(ctx context.Context, opt RegisterOptions, at time.
 // office answers, with the address or a refusal, they are no longer kept.
 func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.AddressRecord, error) {
 	var out dearpost.LookupResponse
-	err := c.send(ctx, http.MethodPost, "/v0/register", body, &out, false)
-	if err == nil || registrationRefused(err) {
+	raw := &rawAnswer{out: &out}
+	err := c.send(ctx, http.MethodPost, "/v0/register", body, raw, false)
+	if registrationRefused(err) {
 		c.PendingRegistration = nil
 	}
 	if err != nil {
 		return dearpost.AddressRecord{}, err
 	}
+	// The post office answered: the bytes are done with, unless the proof
+	// of the answer does not verify (below).
+	keep := false
+	defer func() {
+		if !keep {
+			c.PendingRegistration = nil
+		}
+	}()
 	if err := out.Record.Verify(); err != nil {
 		return out.Record, err
 	}
 	if out.Record.Address != c.Device.Address || !out.Record.IdentityKey.Equal(c.Device.Identity.Public()) {
 		return out.Record, errors.New("dearpost: the post office answered with another record")
 	}
-	// The prekeys of the accepted request are the device's first stock;
-	// they are read from the bytes sent, which may be a request kept from
+	// The request is read back from the bytes sent, which may be kept from
 	// before a restart.
 	var req dearpost.RegisterRequest
-	if err := dearpost.Unmarshal(body, &req); err == nil {
-		c.Device.RegisteredPrekeys(req.Prekeys, c.Now())
+	if err := dearpost.Unmarshal(body, &req); err != nil {
+		return out.Record, err
 	}
-	return out.Record, nil
+	// The device checks its own pending binding like any sender would
+	// (section 16.7). A copy of the request built before, with other
+	// signatures of the same record by the same identity key, may be the
+	// one stored ("already yours").
+	rec := req.Record
+	if err := sameRecord(raw.data, rec); err != nil {
+		if !out.Record.SameUnsigned(rec) {
+			return out.Record, err
+		}
+		rec = out.Record
+	}
+	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+		// The bytes stay pending: sent again, they are answered with the
+		// stored record however late (section 9.1), so the device checks
+		// the proof again once, for example, its clock is set right.
+		if c.clockWrong() {
+			err = errors.Join(ErrClockSkew, err)
+		}
+		keep = true
+		return out.Record, err
+	}
+	c.verifier().WatchOwn(rec.Address)
+	c.verifier().RecordUpload(rec.Address, rec)
+	// The prekeys of the accepted request are the device's first stock.
+	c.Device.RegisteredPrekeys(req.Prekeys, c.Now())
+	return out.Record, c.saveKT()
 }
 
 // registrationRefused reports whether err is the post office's final answer
@@ -291,11 +324,23 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 		return rec, err
 	}
 	var out dearpost.LookupResponse
-	err = c.do(ctx, http.MethodPost, "/v0/rebind/commit", dearpost.RebindCommit{Ticket: t.Ticket, Record: rec, Prekeys: keys}, &out, false)
-	if err == nil {
-		c.Device.RegisteredPrekeys(keys, c.Now())
+	raw := &rawAnswer{out: &out}
+	err = c.do(ctx, http.MethodPost, "/v0/rebind/commit"+c.ktSince(rec.Address), dearpost.RebindCommit{Ticket: t.Ticket, Record: rec, Prekeys: keys}, raw, false)
+	if err != nil {
+		return out.Record, err
 	}
-	return out.Record, err
+	c.Device.RegisteredPrekeys(keys, c.Now())
+	// The device checks the pending binding of its record like any sender
+	// would, and from now on watches the address as its own (section 16).
+	if err := sameRecord(raw.data, rec); err != nil {
+		return out.Record, err
+	}
+	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+		return out.Record, err
+	}
+	c.verifier().WatchOwn(rec.Address)
+	c.verifier().RecordUpload(rec.Address, rec)
+	return out.Record, c.saveKT()
 }
 
 // CancelRebind cancels a rebind of the client's address that is on hold.
@@ -311,8 +356,20 @@ func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, erro
 		return rec, err
 	}
 	var out dearpost.LookupResponse
-	err = c.do(ctx, http.MethodPost, "/v0/rebind/cancel", rec, &out, true)
-	return out.Record, err
+	raw := &rawAnswer{out: &out}
+	if err := c.do(ctx, http.MethodPost, "/v0/rebind/cancel"+c.ktSince(rec.Address), rec, raw, true); err != nil {
+		return out.Record, err
+	}
+	if err := sameRecord(raw.data, rec); err != nil {
+		return out.Record, err
+	}
+	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+		return out.Record, err
+	}
+	// The device's own change: its history check verifies it without
+	// reporting it back (section 16.8).
+	c.verifier().RecordUpload(rec.Address, rec)
+	return out.Record, c.saveKT()
 }
 
 // CompleteRebind uploads the record of the client's address again without

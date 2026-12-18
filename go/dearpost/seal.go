@@ -86,6 +86,9 @@ func Seal(o SealOptions) (Envelope, error) {
 	if o.Letter.To != o.Recipient.Address {
 		return Envelope{}, errors.New("dearpost: letter recipient does not match the record")
 	}
+	if len(o.SeenHeads) > MaxSeenHeads {
+		return Envelope{}, errors.New("dearpost: too many seen heads")
+	}
 	active := o.Recipient.ActiveDevices(o.Now)
 	if len(active) == 0 {
 		return Envelope{}, errors.New("dearpost: recipient has no active devices")
@@ -221,6 +224,9 @@ func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup
 	}
 	if !bytes.Equal(signed.EnvelopeID, env.EnvelopeID) {
 		return Opened{}, errors.New("dearpost: envelope id mismatch")
+	}
+	if len(signed.SeenHeads) > MaxSeenHeads {
+		return Opened{}, errors.New("dearpost: too many seen heads")
 	}
 	if err := signed.SenderCert.Verify(); err != nil {
 		return Opened{}, err
