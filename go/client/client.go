@@ -6,6 +6,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -76,43 +77,63 @@ func (c *Client) do(ctx context.Context, method, path string, in any, out any, s
 
 // send is do with the body already encoded.
 func (c *Client) send(ctx context.Context, method, path string, body []byte, out any, signed bool) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
+	_, data, err := c.request(ctx, method, path, body, nil, signed)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Content-Type", dearpost.ContentType)
-	if signed {
-		if err := dearpost.SignRequest(req, body, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now()); err != nil {
-			return err
-		}
-	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, dearpost.MaxEnvelopeSize+1<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode/100 != 2 {
-		e := &APIError{Status: resp.StatusCode}
-		var er dearpost.ErrorResponse
-		if dearpost.Unmarshal(data, &er) == nil {
-			e.Code, e.Message, e.Move = er.Error, er.Message, er.Move
-			if er.Time != 0 {
-				e.Time = time.Unix(int64(er.Time), 0)
-			}
-		}
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
-			e.RetryAfter = time.Duration(s) * time.Second
-		}
-		return e
 	}
 	if out != nil && len(data) > 0 {
 		return dearpost.Unmarshal(data, out)
 	}
 	return nil
+}
+
+// maxAnswer bounds an answer read into memory.
+const maxAnswer = dearpost.MaxEnvelopeSize + 1<<20
+
+// request sends a request and reads the answer. A non-2xx answer is an
+// *APIError.
+func (c *Client) request(ctx context.Context, method, path string, body []byte, header http.Header, signed bool) (*http.Response, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	req.Header.Set("Content-Type", dearpost.ContentType)
+	if signed {
+		if err := dearpost.SignRequest(req, body, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now()); err != nil {
+			return nil, nil, err
+		}
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	if err != nil {
+		return resp, nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return resp, data, apiError(resp, data)
+	}
+	return resp, data, nil
+}
+
+func apiError(resp *http.Response, data []byte) *APIError {
+	e := &APIError{Status: resp.StatusCode}
+	var er dearpost.ErrorResponse
+	if dearpost.Unmarshal(data, &er) == nil {
+		e.Code, e.Message, e.Move = er.Error, er.Message, er.Move
+		if er.Time != 0 {
+			e.Time = time.Unix(int64(er.Time), 0)
+		}
+	}
+	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+		e.RetryAfter = time.Duration(s) * time.Second
+	}
+	return e
 }
 
 // Register creates the device's address with a first batch of prekeys on a
@@ -249,16 +270,266 @@ func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dea
 	return env, b.Record.IdentityKey, err
 }
 
-// Post hands a sealed envelope to the post office (also used for retries).
+// Post hands a sealed envelope to the post office in one request. A
+// retry after a lost answer posts the same envelope again: the post office
+// knows it by its sender and body hash and accepts it at once (PROTOCOL.md,
+// section 8.2). Large envelopes, and any envelope on a poor link, go
+// better with Upload.
 func (c *Client) Post(ctx context.Context, env dearpost.Envelope) error {
 	return c.do(ctx, http.MethodPost, "/v0/envelopes", env, nil, true)
 }
 
-// Inbox returns items waiting for this device.
+// Inbox returns the first page of items waiting for this device.
 func (c *Client) Inbox(ctx context.Context) ([]dearpost.InboxItem, error) {
+	items, _, err := c.InboxPage(ctx)
+	return items, err
+}
+
+// InboxPage returns one page of items waiting for this device and whether
+// more wait after it. The next page comes after this one is acknowledged.
+// Envelopes listed without their body are fetched (FetchEnvelope).
+func (c *Client) InboxPage(ctx context.Context) ([]dearpost.InboxItem, bool, error) {
 	var out dearpost.InboxResponse
-	err := c.do(ctx, http.MethodGet, "/v0/inbox", nil, &out, true)
-	return out.Items, err
+	if err := c.do(ctx, http.MethodGet, "/v0/inbox", nil, &out, true); err != nil {
+		return nil, false, err
+	}
+	for i := range out.Items {
+		if err := c.fill(ctx, &out.Items[i]); err != nil {
+			return nil, false, err
+		}
+	}
+	return out.Items, out.More, nil
+}
+
+// fill fetches the body of an envelope listed without it.
+func (c *Client) fill(ctx context.Context, it *dearpost.InboxItem) error {
+	if !it.Listed() {
+		return nil
+	}
+	env, err := c.FetchEnvelope(ctx, it.ID(), it.Size)
+	if err != nil {
+		return err
+	}
+	it.Envelope = &env
+	return nil
+}
+
+// FetchAttempts bounds how often FetchEnvelope and an Upload pick up a
+// broken transfer in a row before giving up.
+const FetchAttempts = 8
+
+// FetchEnvelope downloads an envelope that an inbox page or the stream
+// listed by id and size (GET /v0/items, section 9.6). A broken transfer
+// resumes where it stopped.
+func (c *Client) FetchEnvelope(ctx context.Context, id []byte, size uint64) (dearpost.Envelope, error) {
+	if size == 0 || size > dearpost.MaxEnvelopeSize {
+		return dearpost.Envelope{}, fmt.Errorf("dearpost: listed envelope of %d bytes", size)
+	}
+	buf := make([]byte, 0, size)
+	path := "/v0/items/" + dearpost.ItemEnvelope + "/" + dearpost.B64(id)
+	for failures := 0; uint64(len(buf)) < size; {
+		had := len(buf)
+		var err error
+		buf, err = c.fetchFrom(ctx, path, buf)
+		var api *APIError
+		switch {
+		case err == nil || len(buf) > had:
+			failures = 0 // progress
+		case errors.As(err, &api), ctx.Err() != nil:
+			return dearpost.Envelope{}, err
+		default:
+			if failures++; failures >= FetchAttempts {
+				return dearpost.Envelope{}, err
+			}
+		}
+	}
+	env, err := dearpost.ParseEnvelope(buf)
+	if err != nil {
+		return env, err
+	}
+	if !bytes.Equal(env.EnvelopeID, id) {
+		return env, errors.New("dearpost: fetched another envelope")
+	}
+	return env, nil
+}
+
+// fetchFrom asks for the bytes of an item after those in buf and appends
+// what arrives, up to the capacity of buf.
+func (c *Client) fetchFrom(ctx context.Context, path string, buf []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
+	if err != nil {
+		return buf, err
+	}
+	if len(buf) > 0 {
+		req.Header.Set("Range", "bytes="+strconv.Itoa(len(buf))+"-")
+	}
+	if err := dearpost.SignRequest(req, nil, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now()); err != nil {
+		return buf, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return buf, err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusOK && len(buf) == 0:
+	case resp.StatusCode == http.StatusPartialContent:
+		var from, to, total int
+		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &from, &to, &total); err != nil || from != len(buf) || total != cap(buf) {
+			return buf, fmt.Errorf("dearpost: unexpected Content-Range %q", resp.Header.Get("Content-Range"))
+		}
+	case resp.StatusCode/100 != 2:
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return buf, apiError(resp, data)
+	default:
+		return buf, fmt.Errorf("dearpost: unexpected status %d for a range", resp.StatusCode)
+	}
+	for len(buf) < cap(buf) {
+		n, err := resp.Body.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return buf, err
+		}
+	}
+	if len(buf) < cap(buf) {
+		return buf, io.ErrUnexpectedEOF
+	}
+	return buf, nil
+}
+
+// UploadOptions tune Upload.
+type UploadOptions struct {
+	// Chunk is the most bytes one request carries, rounded down to a
+	// multiple of dearpost.UploadChunk; default 1 MiB. Smaller chunks
+	// lose less to a broken connection.
+	Chunk int
+}
+
+// Upload is a resumable upload of one envelope (POST /v0/uploads, section
+// 9.5). Run sends what the post office does not have yet; after an error
+// it may be called again and continues the same upload.
+type Upload struct {
+	c      *Client
+	data   []byte
+	chunk  int
+	status dearpost.UploadStatus
+}
+
+// StartUpload reserves room for an envelope at the post office.
+func (c *Client) StartUpload(ctx context.Context, env dearpost.Envelope, opt UploadOptions) (*Upload, error) {
+	data, err := dearpost.Marshal(env)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	chunk := opt.Chunk / dearpost.UploadChunk * dearpost.UploadChunk
+	if chunk <= 0 {
+		chunk = 1 << 20
+	}
+	u := &Upload{c: c, data: data, chunk: chunk}
+	err = c.do(ctx, http.MethodPost, "/v0/uploads", dearpost.UploadRequest{
+		Size: uint64(len(data)), SHA256: sum[:], EnvelopeID: env.EnvelopeID, To: env.To,
+	}, &u.status, true)
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// Status is what the post office last said about the upload.
+func (u *Upload) Status() dearpost.UploadStatus { return u.status }
+
+// Run sends the rest of the envelope and returns nil once the post office
+// accepted it, as Post does. A broken connection is picked up where the
+// post office stopped, up to FetchAttempts times in a row, and so is a
+// part the post office found too slow (408 slow-upload); any other answer
+// of the post office ends Run with an *APIError.
+func (u *Upload) Run(ctx context.Context) error {
+	if u.status.Done {
+		return nil
+	}
+	path := "/v0/uploads/" + dearpost.B64(u.status.UploadID)
+	for failures := 0; ; {
+		off := u.status.Offset
+		if off > uint64(len(u.data)) {
+			return errors.New("dearpost: the post office holds more than the envelope")
+		}
+		end := min(off+uint64(u.chunk), uint64(len(u.data)))
+		resp, data, err := u.c.request(ctx, http.MethodPut, path+"/"+strconv.FormatUint(off, 10), u.data[off:end], nil, true)
+		var api *APIError
+		switch {
+		case err == nil && resp.StatusCode == http.StatusAccepted:
+			u.status.Done = true
+			return nil
+		case err == nil:
+			if err := dearpost.Unmarshal(data, &u.status); err != nil {
+				return err
+			}
+			if u.status.Done {
+				return nil // accepted before; only an answer was lost
+			}
+			failures = 0
+			continue
+		case errors.As(err, &api) && api.Status == http.StatusConflict && api.Code == dearpost.ErrCodeConflict:
+			// Another offset than ours, or a broken request still holds
+			// the upload: wait as asked, then ask where it stands.
+			if api.RetryAfter > 0 {
+				if failures++; failures >= FetchAttempts {
+					return err
+				}
+				t := time.NewTimer(min(api.RetryAfter, time.Minute))
+				select {
+				case <-t.C:
+				case <-ctx.Done():
+					t.Stop()
+					return ctx.Err()
+				}
+			}
+		case errors.As(err, &api) && api.Status == http.StatusRequestTimeout && api.Code == dearpost.ErrCodeSlowUpload,
+			!errors.As(err, &api) && ctx.Err() == nil:
+			// The part came too slowly, or the connection broke: ask
+			// where the upload stands and go on from there.
+			if failures++; failures >= FetchAttempts {
+				return err
+			}
+		default:
+			return err
+		}
+		var st dearpost.UploadStatus
+		if err := u.c.do(ctx, http.MethodGet, path, nil, &st, true); err != nil {
+			if errors.As(err, &api) || ctx.Err() != nil {
+				return err
+			}
+			if failures++; failures >= FetchAttempts {
+				return err
+			}
+			continue
+		}
+		if st.Offset > u.status.Offset {
+			failures = 0 // the broken request still got bytes through
+		}
+		u.status = st
+		if st.Done {
+			return nil // the answer to the last part was lost
+		}
+	}
+}
+
+// Cancel drops the upload and the room it holds.
+func (u *Upload) Cancel(ctx context.Context) error {
+	return u.c.do(ctx, http.MethodDelete, "/v0/uploads/"+dearpost.B64(u.status.UploadID), nil, nil, true)
+}
+
+// SendUpload is Upload for one call: it starts the upload and runs it.
+func (c *Client) SendUpload(ctx context.Context, env dearpost.Envelope, opt UploadOptions) error {
+	u, err := c.StartUpload(ctx, env, opt)
+	if err != nil {
+		return err
+	}
+	return u.Run(ctx)
 }
 
 // Ack acknowledges stored items.
@@ -314,6 +585,7 @@ func (c *Client) PublishMove(ctx context.Context, to string) error {
 // Stream is an open WebSocket to the post office.
 type Stream struct {
 	conn *websocket.Conn
+	c    *Client
 }
 
 // OpenStream opens GET /v0/stream.
@@ -323,22 +595,29 @@ func (c *Client) OpenStream(ctx context.Context) (*Stream, error) {
 		return nil, err
 	}
 	u := c.Base + "/v0/stream"
-	conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.HTTP, HTTPHeader: req.Header})
+	conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.HTTP, HTTPHeader: req.Header,
+		Subprotocols: []string{dearpost.StreamFragments}})
 	if err != nil {
 		return nil, err
 	}
-	conn.SetReadLimit(dearpost.MaxEnvelopeSize + 1<<20)
-	return &Stream{conn: conn}, nil
+	conn.SetReadLimit(dearpost.MaxInlineItem + 64<<10)
+	return &Stream{conn: conn, c: c}, nil
 }
 
-// Next waits for the next message from the post office.
+// Next waits for the next message from the post office. An envelope
+// listed without its body is fetched (FetchEnvelope).
 func (s *Stream) Next(ctx context.Context) (dearpost.StreamMessage, error) {
 	var m dearpost.StreamMessage
 	_, data, err := s.conn.Read(ctx)
 	if err != nil {
 		return m, err
 	}
-	err = dearpost.Unmarshal(data, &m)
+	if err := dearpost.Unmarshal(data, &m); err != nil {
+		return m, err
+	}
+	if m.Item != nil {
+		err = s.c.fill(ctx, m.Item)
+	}
 	return m, err
 }
 

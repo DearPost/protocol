@@ -46,14 +46,23 @@ func FromB64(s string) ([]byte, error) { return b64.DecodeString(s) }
 // SignRequest adds authentication headers to an HTTP request.
 // signerHeader is HeaderDevice or HeaderOffice; signer is its value.
 func SignRequest(req *http.Request, body []byte, signerHeader, signer string, key *SigningKey, now time.Time) error {
-	nonce := RandomBytes(16)
 	sum := sha256.Sum256(body)
+	return SignRequestSum(req, sum[:], signerHeader, signer, key, now)
+}
+
+// SignRequestSum is SignRequest for a body that is not in memory: sum is
+// the SHA-256 of the body the request will carry.
+func SignRequestSum(req *http.Request, sum []byte, signerHeader, signer string, key *SigningKey, now time.Time) error {
+	if len(sum) != sha256.Size {
+		return errors.New("dearpost: body hash must be a SHA-256")
+	}
+	nonce := RandomBytes(16)
 	obj := RequestToSign{
 		Method:     req.Method,
 		Path:       req.URL.EscapedPath(),
 		Time:       uint64(now.Unix()),
 		Nonce:      nonce,
-		BodySHA256: sum[:],
+		BodySHA256: sum,
 		Signer:     signer,
 	}
 	sig, err := signObject(key, TypeRequest, obj)
@@ -64,7 +73,7 @@ func SignRequest(req *http.Request, body []byte, signerHeader, signer string, ke
 	req.Header.Set(HeaderTime, strconv.FormatUint(obj.Time, 10))
 	req.Header.Set(HeaderNonce, B64(nonce))
 	req.Header.Set(HeaderSignature, B64(MustMarshal(sig)))
-	req.Header.Set(HeaderBodySHA256, B64(sum[:]))
+	req.Header.Set(HeaderBodySHA256, B64(sum))
 	return nil
 }
 
@@ -115,16 +124,34 @@ func ParseRequestHeaders(req *http.Request, signerHeader string, now time.Time) 
 // that Verify works before the body is read.
 func (p *ParsedRequestAuth) BodyHashed() bool { return p.hashed }
 
+// BodySHA256 returns the SHA-256 of the body the signature covers: the
+// DearPost-Body-SHA256 header of a BodyHashed request, otherwise the hash
+// that Body or BodySum computed (nil before). A post office can name the
+// body by it before reading it, as it names a repeated envelope
+// (PROTOCOL.md, section 8.2).
+func (p *ParsedRequestAuth) BodySHA256() []byte {
+	return append([]byte(nil), p.obj.BodySHA256...)
+}
+
 // Body gives the request body: for a request with DearPost-Body-SHA256 it
 // checks that the body matches the hash, otherwise it hashes the body for
 // Verify.
 func (p *ParsedRequestAuth) Body(body []byte) error {
 	sum := sha256.Sum256(body)
+	return p.BodySum(sum[:])
+}
+
+// BodySum is Body for a body that was read as a stream: sum is the
+// SHA-256 of all of it.
+func (p *ParsedRequestAuth) BodySum(sum []byte) error {
+	if len(sum) != sha256.Size {
+		return errors.New("dearpost: body hash must be a SHA-256")
+	}
 	if !p.hashed {
-		p.obj.BodySHA256 = sum[:]
+		p.obj.BodySHA256 = append([]byte(nil), sum...)
 		return nil
 	}
-	if subtle.ConstantTimeCompare(sum[:], p.obj.BodySHA256) != 1 {
+	if subtle.ConstantTimeCompare(sum, p.obj.BodySHA256) != 1 {
 		return errors.New("dearpost: body does not match " + HeaderBodySHA256)
 	}
 	return nil

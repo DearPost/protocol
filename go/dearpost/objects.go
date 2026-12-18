@@ -309,6 +309,51 @@ type Envelope struct {
 	Ciphertext []byte      `cbor:"ciphertext"`
 }
 
+// SizeHint is an upper bound of the length of the envelope's CBOR
+// encoding, for sizing buffers.
+func (e *Envelope) SizeHint() int {
+	const field = 24 // key, type and length bytes of one field
+	n := 8 + 6*field + len(e.V) + len(e.EnvelopeID) + len(e.To) + len(e.Nonce) + len(e.Ciphertext)
+	for _, k := range e.Keys {
+		n += 8 + 4*field + len(k.DeviceID) + len(k.Enc) + len(k.SealedKey)
+	}
+	return n
+}
+
+// EncodedSize is the exact length of the envelope's deterministic CBOR
+// encoding, computed without encoding it: the size that the limit of
+// section 7.4 applies to.
+func (e *Envelope) EncodedSize() int {
+	n := cborHead(6) + cborText("v") + cborText("envelope_id") + cborText("to") +
+		cborText("keys") + cborText("nonce") + cborText("ciphertext") +
+		cborText(e.V) + cborBytes(e.EnvelopeID) + cborText(e.To) +
+		cborBytes(e.Nonce) + cborBytes(e.Ciphertext) + cborHead(uint64(len(e.Keys)))
+	for _, k := range e.Keys {
+		n += cborHead(4) + cborText("device_id") + cborText("prekey_id") + cborText("enc") + cborText("sealed_key") +
+			cborBytes(k.DeviceID) + cborHead(k.PrekeyID) + cborBytes(k.Enc) + cborBytes(k.SealedKey)
+	}
+	return n
+}
+
+// cborHead is the length of a CBOR item head carrying the argument v.
+func cborHead(v uint64) int {
+	switch {
+	case v < 24:
+		return 1
+	case v <= 0xff:
+		return 2
+	case v <= 0xffff:
+		return 3
+	case v <= 0xffffffff:
+		return 5
+	default:
+		return 9
+	}
+}
+
+func cborText(s string) int  { return cborHead(uint64(len(s))) + len(s) }
+func cborBytes(b []byte) int { return cborHead(uint64(len(b))) + len(b) }
+
 // CheckShape validates the envelope structure without decrypting it.
 func (e Envelope) CheckShape() error {
 	if e.V != Version {
@@ -320,8 +365,15 @@ func (e Envelope) CheckShape() error {
 	if _, err := NormalizeAddress(e.To); err != nil {
 		return err
 	}
+	if e.EncodedSize() > MaxEnvelopeSize {
+		return ErrEnvelopeTooLarge
+	}
 	return nil
 }
+
+// ErrEnvelopeTooLarge says an envelope is over MaxEnvelopeSize (section
+// 7.4).
+var ErrEnvelopeTooLarge = fmt.Errorf("dearpost: envelope over the limit of %d bytes", MaxEnvelopeSize)
 
 // OfficeDescriptor describes a post office for one domain (section 5.1).
 type OfficeDescriptor struct {
@@ -373,16 +425,28 @@ type ReturnNotice struct {
 
 // Return reasons.
 const (
-	ReturnExpired  = "expired"
-	ReturnRejected = "rejected"
-	ReturnClosed   = "closed" // the address was closed (section 5.3)
+	ReturnExpired  = "expired"  // no device picked the envelope up within 7 days
+	ReturnRejected = "rejected" // the recipient's post office refused it
+	ReturnLost     = "lost"     // the recipient's post office could not keep it; send again
+	ReturnClosed   = "closed"   // the address was closed (section 5.3)
 )
 
 // Delivery is an envelope passed between post offices (section 10.2).
+// SHA256 is the hash of the envelope's encoding: it names the envelope
+// before its bytes arrive, so a retry is answered without them (section
+// 8.2), and the receiving post office checks it against them. Meta, if
+// any, is what the sending post office says about the envelope besides
+// its sender: deterministic CBOR of at most MaxDeliveryMeta bytes, outside
+// the envelope, so the envelope arrives as the device sealed it.
 type Delivery struct {
 	Envelope Envelope `cbor:"envelope"`
 	From     string   `cbor:"from"`
+	Meta     []byte   `cbor:"meta,omitempty"`
+	SHA256   []byte   `cbor:"sha256"`
 }
+
+// MaxDeliveryMeta bounds the meta of a delivery (section 10.2).
+const MaxDeliveryMeta = 4 << 10
 
 // FederatedReturn carries a return notice to the sender's post office.
 type FederatedReturn struct {

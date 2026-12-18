@@ -7,6 +7,7 @@
 3. Produce the same signed bytes (`*_signed`) and verify the signatures.
 4. Open the envelope with Bob's prekey seed and read the letter body.
 5. Seal a letter to Bob's last-resort prekey that `go run ./go/cmd/dearpost-vectors open <file>` opens.
+6. A post office: decode both deliveries of the envelope (`delivery.plain`, without meta, and `delivery.with_meta`), encode them again to the same bytes, and read the sender, the meta and the envelope's hash from each prefix (`*_prefix`) without reading into the envelope.
 
 ML-DSA and CryptoKit's Ed25519 signatures are randomized, so signatures are checked by verifying, not by comparing bytes.
 

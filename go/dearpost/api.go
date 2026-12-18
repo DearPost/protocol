@@ -23,8 +23,10 @@ const (
 	ErrCodeNoPostOffice  = "no-post-office"  // no post office for the domain: ordinary email
 	ErrCodeOfficeDown    = "office-down"     // post office exists but does not answer: wait, never fall back
 	ErrCodeCacheFull     = "cache-full"
+	ErrCodeTooLarge      = "too-large" // 413: the envelope can never be taken; do not retry
 	ErrCodeRateLimited   = "rate-limited"
-	ErrCodeBadRequest    = "bad-request"
+	ErrCodeBadRequest    = "bad-request" // 400: the request is malformed; do not send it again as it is
+	ErrCodeSlowUpload    = "slow-upload" // 408: the body came too slowly; send the same bytes again, like after a lost answer
 	ErrCodeUnauthorized  = "unauthorized"
 	ErrCodeNameTaken     = "name-taken"
 	ErrCodeNameReserved  = "name-reserved"
@@ -51,6 +53,8 @@ const (
 	// ErrCodeBusy: a push gateway is at capacity (section 11.5). 503 with
 	// Retry-After.
 	ErrCodeBusy = "busy"
+
+	ErrCodeNotFound = "not-found" // an upload or item that does not exist (any more)
 )
 
 // PrekeysUpload is the body of POST /v0/prekeys.
@@ -71,37 +75,72 @@ const (
 	ItemDomain   = "domain" // section 5.3: a hosted domain may pass to another owner
 )
 
+// MaxInlineItem is the largest envelope a post office sends within an
+// inbox page or a stream message. A larger one is listed by its id and
+// size only, and the device fetches it with GET /v0/items, which can
+// resume where a broken transfer stopped (section 9.6).
+const MaxInlineItem = 64 << 10
+
 // InboxItem is an envelope, a return notice or an alert waiting for a
 // device.
+//
+// An envelope item always carries the envelope id and its encoded size;
+// it carries the envelope itself only up to MaxInlineItem bytes.
 type InboxItem struct {
 	Kind     string        `cbor:"kind"`
 	Envelope *Envelope     `cbor:"envelope,omitempty"`
 	Return   *ReturnNotice `cbor:"return,omitempty"`
 	Rebind   *RebindAlert  `cbor:"rebind,omitempty"`
 	Domain   *DomainAlert  `cbor:"domain,omitempty"`
+	EnvID    []byte        `cbor:"id,omitempty"`
+	Size     uint64        `cbor:"size,omitempty"`
+}
+
+// SizeHint is an upper bound of the length of the item's CBOR encoding.
+func (i *InboxItem) SizeHint() int {
+	n := 96 + len(i.Kind) + len(i.EnvID)
+	if i.Envelope != nil {
+		n += i.Envelope.SizeHint()
+	}
+	if i.Return != nil {
+		n += 128 + len(i.Return.EnvelopeID) + len(i.Return.Reason)
+	}
+	if i.Rebind != nil {
+		n += 160 + len(i.Rebind.ID) + len(i.Rebind.Address) + len(i.Rebind.IdentityFingerprint)
+	}
+	if i.Domain != nil {
+		n += 96 + len(i.Domain.ID) + len(i.Domain.Domain) + len(i.Domain.Event)
+	}
+	return n
 }
 
 // ID returns the id the item is acknowledged with: the envelope id, or the
 // id of an alert.
 func (i InboxItem) ID() []byte {
-	if i.Envelope != nil {
+	switch {
+	case i.EnvID != nil:
+		return i.EnvID
+	case i.Envelope != nil:
 		return i.Envelope.EnvelopeID
-	}
-	if i.Return != nil {
+	case i.Return != nil:
 		return i.Return.EnvelopeID
-	}
-	if i.Rebind != nil {
+	case i.Rebind != nil:
 		return i.Rebind.ID
-	}
-	if i.Domain != nil {
+	case i.Domain != nil:
 		return i.Domain.ID
 	}
 	return nil
 }
 
-// InboxResponse answers GET /v0/inbox.
+// Listed reports whether the item is an envelope listed without its body,
+// to be fetched with GET /v0/items.
+func (i InboxItem) Listed() bool { return i.Kind == ItemEnvelope && i.Envelope == nil }
+
+// InboxResponse answers GET /v0/inbox with one page of items. More says
+// that further items wait: the device acknowledges this page and asks again.
 type InboxResponse struct {
 	Items []InboxItem `cbor:"items"`
+	More  bool        `cbor:"more,omitempty"`
 }
 
 // Ack acknowledges that a device stored an item.
@@ -122,13 +161,46 @@ const (
 	StreamAck        = "ack"         // device -> office
 )
 
-// StreamMessage is one WebSocket frame.
+// StreamFragments is the WebSocket subprotocol a device offers on GET
+// /v0/stream to take messages in fragments (section 9.6): it reassembles
+// a message from its frames, as RFC 6455 requires, and takes the type of
+// the message from the first. A post office that agrees writes each
+// message in fragments, so control frames pass between them on a slow
+// link. To a device that does not offer it, each message is one frame.
+const StreamFragments = "dearpost.1"
+
+// StreamMessage is one WebSocket message.
 type StreamMessage struct {
 	T     string     `cbor:"t"`
 	Item  *InboxItem `cbor:"item,omitempty"`
 	Ack   *Ack       `cbor:"ack,omitempty"`
 	Count int        `cbor:"count,omitempty"`
 }
+
+// UploadRequest opens a resumable upload of an envelope (POST
+// /v0/uploads, section 9.5). The post office reserves room for it at
+// once, so the upload cannot fail for space later.
+type UploadRequest struct {
+	Size       uint64 `cbor:"size"`        // length of the encoded envelope
+	SHA256     []byte `cbor:"sha256"`      // of the encoded envelope
+	EnvelopeID []byte `cbor:"envelope_id"` // the envelope's id
+	To         string `cbor:"to"`          // the envelope's recipient
+}
+
+// UploadStatus describes a resumable upload.
+type UploadStatus struct {
+	UploadID []byte `cbor:"upload_id"`
+	Offset   uint64 `cbor:"offset"`  // bytes the post office holds; send from here (0 once done)
+	Expires  uint64 `cbor:"expires"` // Unix time; an unfinished upload is dropped then, a done one forgotten
+	// Done says the post office accepted this envelope: there is nothing
+	// to send (a retry after a lost answer).
+	Done bool `cbor:"done,omitempty"`
+}
+
+// UploadChunk is the unit in which a post office keeps the bytes of an
+// upload: after an interruption it holds a multiple of UploadChunk bytes
+// (or the whole envelope), so clients send a multiple of it per request.
+const UploadChunk = 64 << 10
 
 // BlockRequest is the body of POST /v0/blocks and POST /v0/blocks/remove.
 type BlockRequest struct {

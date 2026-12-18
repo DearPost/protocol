@@ -3,6 +3,7 @@
 package dearpost
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
@@ -12,7 +13,7 @@ import (
 const Version = "0.1"
 
 var (
-	encMode cbor.EncMode
+	encMode cbor.UserBufferEncMode
 	decMode cbor.DecMode
 )
 
@@ -20,7 +21,7 @@ func init() {
 	var err error
 	opts := cbor.CoreDetEncOptions()
 	opts.NilContainers = cbor.NilContainerAsEmpty
-	encMode, err = opts.EncMode()
+	encMode, err = opts.UserBufferEncMode()
 	if err != nil {
 		panic(err)
 	}
@@ -35,8 +36,31 @@ func init() {
 }
 
 // Marshal encodes v as deterministic CBOR (RFC 8949, section 4.2.1).
+//
+// It does not use the CBOR library's buffer pool: that pool keeps buffers
+// of any size, so after encoding a few large envelopes it would hold tens
+// of megabytes that no budget accounts for. For a large value whose size
+// is known, MarshalAppend avoids the growing copies as well.
 func Marshal(v any) ([]byte, error) {
-	return encMode.Marshal(v)
+	b, err := MarshalAppend(nil, v)
+	if err != nil {
+		return nil, err
+	}
+	if cap(b)-len(b) > len(b)/4+64 {
+		b = append([]byte(nil), b...) // do not keep the slack of the last growth
+	}
+	return b, nil
+}
+
+// MarshalAppend appends the deterministic CBOR encoding of v to dst and
+// returns the extended slice. With enough spare capacity in dst it does
+// not allocate.
+func MarshalAppend(dst []byte, v any) ([]byte, error) {
+	buf := bytes.NewBuffer(dst)
+	if err := encMode.MarshalToBuffer(v, buf); err != nil {
+		return dst, err
+	}
+	return buf.Bytes(), nil
 }
 
 // Unmarshal decodes CBOR into v. Duplicate map keys are rejected.

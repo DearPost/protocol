@@ -139,6 +139,7 @@ func gen() {
 		"envelope": map[string]string{
 			"cbor": hx(dearpost.MustMarshal(env)),
 		},
+		"delivery": deliveryVectors(env, sender, dearpost.MustMarshal(map[string]string{"note": "a test vector"})),
 		"request": map[string]string{
 			"method":      reqObj.Method,
 			"path":        reqObj.Path,
@@ -157,6 +158,21 @@ func gen() {
 }
 
 func sha(b []byte) []byte { h := sha256.Sum256(b); return h[:] }
+
+// deliveryVectors are the deliveries of an envelope between post offices
+// (section 10.2), without and with meta, and their prefixes.
+func deliveryVectors(env dearpost.Envelope, from string, meta []byte) map[string]string {
+	sum := sha(dearpost.MustMarshal(env))
+	return map[string]string{
+		"from":             from,
+		"envelope_sha256":  hx(sum),
+		"meta":             hx(meta),
+		"plain":            hx(dearpost.MustMarshal(dearpost.Delivery{Envelope: env, From: from, SHA256: sum})),
+		"plain_prefix":     hx(dearpost.DeliveryPrefix(from, nil, sum)),
+		"with_meta":        hx(dearpost.MustMarshal(dearpost.Delivery{Envelope: env, From: from, Meta: meta, SHA256: sum})),
+		"with_meta_prefix": hx(dearpost.DeliveryPrefix(from, meta, sum)),
+	}
+}
 
 func open(path string) {
 	raw, err := os.ReadFile(path)

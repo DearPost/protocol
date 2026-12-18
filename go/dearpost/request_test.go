@@ -2,6 +2,7 @@ package dearpost
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"net/http"
 	"testing"
 	"time"
@@ -36,6 +37,10 @@ func TestRequestHeadersBeforeBody(t *testing.T) {
 	if !p.BodyHashed() {
 		t.Fatal("the body hash header was not seen")
 	}
+	sum := sha256.Sum256(body)
+	if got := p.BodySHA256(); !bytes.Equal(got, sum[:]) {
+		t.Fatal("the signed body hash is not known from the headers")
+	}
 	if err := p.Verify(k.Public()); err != nil {
 		t.Fatalf("headers alone: %v", err)
 	}
@@ -67,7 +72,7 @@ func TestRequestHeadersBeforeBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.BodyHashed() {
+	if p.BodyHashed() || p.BodySHA256() != nil {
 		t.Fatal("hashed without the header")
 	}
 	if err := p.Verify(k.Public()); err == nil {
@@ -75,6 +80,9 @@ func TestRequestHeadersBeforeBody(t *testing.T) {
 	}
 	if err := p.Body(body); err != nil {
 		t.Fatal(err)
+	}
+	if got := p.BodySHA256(); !bytes.Equal(got, sum[:]) {
+		t.Fatal("the body hash is not known after the body")
 	}
 	if err := p.Verify(k.Public()); err != nil {
 		t.Fatal(err)

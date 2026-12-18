@@ -55,7 +55,7 @@ The protocol exists to connect people who are far from each other through real l
 | Last-resort prekey | A signed prekey used only when the device has no one-time prekeys left. Rotated at least weekly. |
 | Letter | The plaintext a person writes: body text and optional photos. |
 | Envelope | A sealed letter plus the routing data a post office needs. |
-| Cache | The fixed-size storage where a post office holds envelopes that could not be passed to a device directly. |
+| Cache | The fixed-size storage where a post office holds every envelope it accepted until the recipient's devices pick it up or it expires. |
 | Return | A notice to the sender that an envelope was not picked up within 7 days. |
 | Old email | Ordinary SMTP email. In the user interface this is called "Old Email". |
 | Push gateway | A server run by the publisher of an app that wakes the app's devices through Apple and Google push services on behalf of any post office. |
@@ -458,6 +458,8 @@ The sender's device:
 
 The content is encrypted once. Each additional device adds only one sealed key of about 1.2 KB.
 
+`envelope_id` is random and new for every envelope, including a letter sent again after a `lost` return ([section 8.4](#84-returns)). A retry sends the same envelope again, byte for byte ([section 8.2](#82-storing-an-envelope)); a letter sealed anew is a new envelope with a new `envelope_id`. A post office names an envelope by its recipient and its id, and the recipient's devices discard an id they have seen ([section 7.3](#73-opening)).
+
 The sender's address, certificate and signature are inside the ciphertext. The outer envelope carries only the recipient and the envelope id. The sending post office vouches for the sender in the federation request ([section 10.2](#102-deliver-an-envelope)).
 
 ### 7.3. Opening
@@ -471,7 +473,9 @@ The recipient's device:
 
 ### 7.4. Maximum size
 
-An envelope MUST NOT exceed 32 MiB. Clients compress photos so that normal letters stay far below this limit. The limit exists so that a single envelope cannot fill a post office's cache.
+An envelope MUST NOT exceed 32 MiB (33,554,432 bytes) in its deterministic CBOR encoding. Clients compress photos so that normal letters stay far below this limit. The limit exists so that a single envelope cannot fill a post office's cache. A post office answers a larger envelope with 413 `too-large`, from a device or from another post office.
+
+A post office reads an envelope as a stream, without holding it in memory, and accepts only its deterministic encoding ([section 3.2](#32-encoding)), that is with its fields in the order `v`, `to`, `keys`, `nonce`, `ciphertext`, `envelope_id`. Anything else is answered 400 `bad-request`.
 
 ### 7.5. Invitations
 
@@ -499,20 +503,44 @@ sender device -> sender's post office -> recipient's post office -> recipient de
 
 Clients talk only to their own post office. A sender's post office makes all requests to other post offices on the client's behalf (address lookup, prekey claims, delivery), so other post offices never see a client's IP address.
 
-### 8.2. Direct pass and cache
+### 8.2. Storing an envelope
 
 When an envelope arrives at the recipient's post office:
 
-1. The post office writes the envelope to the cache before it answers the sender, so every accepted envelope survives a restart and the answer does not reveal whether a device is connected.
-2. If any recipient device holds an open connection ([section 9.6](#96-receive-envelopes)), the post office passes the envelope to it at once. Otherwise it wakes the devices with an empty push signal ([section 11.8](#118-post-office-behaviour)).
-3. The envelope is deleted when every active device has acknowledged it, or 7 days after arrival, whichever comes first.
-4. If at least one device acknowledged it, the remaining devices get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)). If no device acknowledged it within 7 days, the post office sends a return ([section 8.4](#84-returns)).
+1. The post office stores every envelope in the cache and answers only then, the same way for every sender, whether or not a device of the recipient is connected and whether or not the recipient blocks the sender: it checks the envelope against the shares of its sender and the sender's domain ([section 13.4](#134-cache-fairness)), writes it to stable storage, charges it to those shares for its 7 days and answers 202. An accepted envelope survives a crash or a power loss. Neither the status of the answer nor its timing depends on the recipient's devices, so they never show whether the recipient is online.
+2. Once the envelope is stored, the post office offers it at once to devices that hold an open stream ([section 9.6](#96-receive-envelopes)) and wakes the others with an empty push signal ([section 11.8](#118-post-office-behaviour)). The sender's answer does not wait for this: it waits for its step (below).
+3. An envelope from a sender the recipient blocks ([section 9.8](#98-block-and-report)) takes the same steps up to the answer, and is then deleted without a return.
+4. A sender that did not get the answer sends the same envelope again, byte for byte. The post office remembers every envelope it accepted, and every envelope of its own senders that another post office accepted, until the envelope's charges end ([section 13.4](#134-cache-fairness)), by a keyed hash of the sender and the SHA-256 of the envelope's encoding alone. Every request that carries an envelope names that hash before the envelope: `DearPost-Body-SHA256` of `POST /v0/envelopes`, whose body is the envelope; the `sha256` of a resumable upload ([section 9.5](#95-send-an-envelope)); the `sha256` of a delivery ([section 10.2](#102-deliver-an-envelope)), checked against the envelope when it has arrived. Nothing a post office wraps around an envelope, and nothing that differs from one request to the next (time, nonce, how the sender is written), is part of the name. A request whose sender and envelope hash the post office remembers is a repeat: it is answered 202 before the envelope is read, one step after its headers (below); it is not checked against or charged to any share, and it is not stored again. This holds whether the first copy was picked up, dropped for a block, is still waiting or was lost, so the answer tells the sender nothing it did not know, and a sender whose share is full does not wait for a letter that was delivered. Only the sender can send a matching request, since the sender comes from the request's authentication. Requests with the same sender and envelope hash that arrive while one of them is being stored wait for it and are then answered as repeats when it is answered, so copies sent at once are not refused for the room the first one takes, and their answers show no more than its answer does. A retry of an envelope that was never accepted (its upload broke off or was refused) is handled as a new envelope.
+5. The post office names an envelope by its recipient address and its envelope id. Another envelope under the recipient and id of one the post office holds (from another sender, or with other bytes) is accepted, charged like a new envelope and dropped; one that arrives after the first has left is stored, and the recipient's devices discard it as a duplicate ([section 7.3](#73-opening)). The answer and the charge are the same in both cases. The same id for another recipient names another envelope.
+6. The envelope waits for the devices that were active when it arrived. It is deleted, and its storage freed at once, when each of them has acknowledged it, or 7 days after arrival, whichever comes first.
+7. If at least one device acknowledged it, the remaining devices get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)). If no device acknowledged it within 7 days, the post office sends a return ([section 8.4](#84-returns)).
+8. When a device is revoked ([section 6.6](#66-revoking-a-device)), envelopes stop waiting for it. An envelope that no other device waits for and that no device has acknowledged is deleted, and the sender gets a return with reason `lost`. This holds as well for an envelope whose devices were all revoked while it was being stored.
+
+Nothing a sender is told (the status of an answer, its `Retry-After`, its timing) depends on whether or when an envelope was picked up, dropped for a block or deleted. This is why the shares of [section 13.4](#134-cache-fairness) are rolling charges: an accepted envelope counts toward the shares of its sender and of its sender's domain from acceptance until its own expiry 7 days later, whatever becomes of it. If a pickup gave the share back, a sender could fill its share exactly with one letter to someone and learn from its next answer when that person's device came online, or that the person blocks it. The storage itself is freed as soon as the envelope leaves. For the same reason a retry is recognised by what its sender sent, not by what the post office still holds.
+
+Nor may a post office's other work show in what a sender is told. Memory for senders' requests and memory for devices picking up their envelopes are kept apart, so that a sender waiting for memory never waits behind a device ([section 8.3](#83-bounded-cache-and-backpressure)). The writes to the post office's storage cannot be kept apart: a device's acknowledgement is written as an envelope is. So:
+
+- Nothing a post office does with a request before the request's body has been read waits for another request's writes. The room for an envelope is checked against the shares and reserved in memory, and written to storage together with the envelope; a request writes only after its body has been read. When a sender's body is read tells it nothing.
+- Every request that writes to the post office's storage, from a device or another post office, is answered on a step: envelopes, uploads and their parts, deliveries, return notices, acknowledgements, prekeys and prekey claims, blocks, address records, push handles and registrations. The step counts from the request's anchor: the end of the last phase of the request whose length the requester can choose. That is the last byte of its body read, or, when its body is not read, the moment its headers have been checked, and later the end of any other such phase: fetching the descriptor of the requester's post office to check its signature; the answer of another post office the request is passed on to, which the requester may run (a delivery or a prekey claim for its recipient); a copy of the same envelope that the request waits for; and work that takes as long as the size of what the requester sent (checking a resumable upload when its last part has arrived, writing an envelope to stable storage, checking signatures of records and prekeys). After its anchor a request gets only work whose length nothing the requester chose decides, and its answer, whatever it is, waits for the end of the first whole step after that work is done. A requester can end its phases where it likes, but not where the step falls after them, so a wait for other writes that is shorter than the step, a recipient's acknowledgement included, never moves its answer.
+- An envelope is checked as it streams in (its encoding, its shape and its hash), so no work in proportion to its size follows its last byte. A repeat (item 4) is answered one step after its headers have been checked; a copy that waited for another (item 4) is answered when that one is.
+- The step is longer than the post office's writes take, and the same for every request. A post office measures how long a write takes, from the moment it asks for the storage, its wait behind other writes included, to its commit, and how long other work holds the storage (the reference post office: truncating its write-ahead log). It keeps the step above that: the reference post office takes 100 ms, or twice the 99.9th percentile of the last hour's times if that is longer and the hour had at least 1,000 of them; the step rises at most once an hour, falls only after a day of lower times and then by at most a quarter a day, is kept across restarts, and is at most 5 s (storage slower than that is reported to the operator, at most once an hour, as the step no longer hides its writes). The step then shows the load of the whole post office, never one recipient's.
+- A device's acknowledgements are written in batches with other devices', so a device that is online does not take the writer once per envelope.
+- The only answer off the step is the refusal of a request because too many of the requester's own requests are in flight at once (429 `rate-limited`, [section 9.2](#92-authentication)): it is given when the headers have been checked, before the step starts, and it counts only requests of the same device and address, of the same post office, or for requests that cannot be authenticated from their headers, of the same network. It shows nothing of a recipient.
 
 ### 8.3. Bounded cache and backpressure
 
-A post office allocates a fixed amount of storage for the cache. It MUST NOT exceed it. When the cache is full, it answers a delivery with HTTP 503 and a `Retry-After` header. The sending device keeps the letter and retries automatically. Nothing is lost, because the sender's device holds the letter until delivery or return.
+The operator of a post office sets the size of the cache. The post office reserves that storage when it starts, so other data cannot take it later, and MUST NOT store more envelopes than fit in it, however many addresses it serves and however many envelopes wait. The rest of its storage (addresses, keys, prekeys) grows with the number of addresses, not with traffic. The cache holds only envelopes; it is a temporary store, not an archive. Return notices are small and kept apart from it, within bounds of their own ([section 8.4](#84-returns)).
 
-The cache is shared fairly ([section 13.4](#134-cache-fairness)), so one sender cannot take it all.
+- Expiry runs continuously in small steps, so an expired envelope leaves the cache soon after it expires and its return goes out within minutes.
+- When a delivery would not fit in the cache, or in the share of the cache its sender may use ([section 13.4](#134-cache-fairness)), the post office answers HTTP 503 with error `cache-full` and a `Retry-After` header. Others keep sending while one sender waits.
+- `Retry-After` says when the sender can succeed, from nothing that depends on the recipients' devices. For a full share it is when enough of the share's charges end: up to 7 days and an hour ([section 13.4](#134-cache-fairness)). For a full cache, or a full part for other post offices, it is the next full hour, when the space that envelopes left during the hour before counts as free again; every refusal in that hour names the same moment. It is at least 10 seconds, and the post office adds up to 20% at random (the reference post office: at most 12 minutes) so that refused senders do not all return at once.
+- A post office never holds memory for bytes a client has not sent. It authenticates a request from its headers ([section 9.2](#92-authentication)), answers a retry it remembers before reading its body ([section 8.2](#82-storing-an-envelope)), reserves room in the cache for the declared size, charged to the sender's share at once, and then streams the body into the cache in chunks, with one small buffer per upload (the reference post office: about 144 KiB). Only bodies of at most 1 MiB that cannot be authenticated before they are read are held in memory, within a pool of their own and a cap per client network.
+- A post office bounds the uploads in flight: per sender address and per other post office (by registrable domain), and, for uploads whose request it cannot authenticate from its headers, per client network by count and by declared bytes (the reference post office: 4 per address, 64 per other post office, 16 per IPv4 address or IPv6 /64 and 64 per IPv4 /24 or IPv6 /48, and per network at most 1/8 of the cache, 1/4 per wider network). Uploads authenticated from their headers count only against their sender or their post office, so users behind one carrier's NAT address do not crowd each other out, and a post office on one address has all of its own. Above them it answers 429 `rate-limited` with `Retry-After`. A post office that is short of memory answers 503 `cache-full` with a short `Retry-After`. Senders, devices picking up their envelopes and the post office's own calls that deliver returns have memory budgets of their own that never lend to each other, and none waits behind another's queue (the reference post office: 1 MiB for the return calls; of the memory left after them and the pool for bodies it cannot authenticate first, a quarter for pickups and for devices managing their address, the rest for senders and other post offices).
+- What a post office keeps to count shares and recognise repeats is bounded by what may send, not by traffic. The reference post office keeps one charge row per party and full hour in which charges end ([section 13.4](#134-cache-fairness)): one per own address, one per own domain, one for the total, and per other post office one for its domain, one for its return notices and one for each of 64 buckets of its senders. The parties of other post offices are bounded per class by the size of the cache, however many post offices send (per 4 KiB block of the cache, 1/256 bucket and 1/4096 domain or post office with return notices, at least 1,024 and 256); a party past its bound is charged in one of 64 overflow groups of its class and shares the group's share until a place frees. So the charges take at most (own addresses + own domains + 1 + buckets + 64 + 2 × (domains + 64)) × 169 rows of about 88 bytes: about 1/60 of the cache, plus about 15 KiB per own address. Repeat tags are bounded per party by what its share lets it send in 7 days, so a party within its share never loses one, and per class (own senders, other post offices, their return notices) by the size of the cache (the reference post office: one tag per two 4 KiB blocks of the cache, per block and per four blocks, each at least 65,536; about 190 bytes each, at most about 8% of the cache). Above a bound the party's own oldest tags go first, or, for a class, those of the party of the class that holds the most, so a flood pushes out only the flooder's tags.
+- An envelope that can never fit, because it is larger than the cache or than the share of its sender, is answered 413 `too-large`. The sending device does not retry; it moves the letter to Returned.
+- A post office that cannot write its cache (a failed disk) answers 503 `office-down` with `Retry-After` until its operator repairs it.
+- The sending device keeps the letter and retries automatically, not before `Retry-After`. The sender's post office passes the recipient's `Retry-After` through. Nothing is lost, because the sender's device holds the letter until delivery or return.
+- If a post office loses envelopes it accepted (a failed disk, a database restored from a backup without the cache), it sends a return with reason `lost` for each one that no device acknowledged.
 
 A post office SHOULD keep a small part of the cache that envelopes never use: returns may use part of it and alerts all of it (rebind alerts, [section 6.7](#67-losing-everything-and-rebinding-an-address), and domain alerts, [section 5.3](#53-domains-hosted-for-their-owners)), so a cache full of envelopes never holds back the alert that lets an owner stop a stolen address or domain. A rebind commit that still finds no room is answered `503 cache-full` with a `Retry-After` well within the ticket's 10 minutes.
 
@@ -521,11 +549,25 @@ A post office SHOULD keep a small part of the cache that envelopes never use: re
 ```
 return-notice = {
   "envelope_id": bstr .size 16,
-  "reason": "expired" / "rejected" / "closed"
+  "reason": "expired" / "rejected" / "lost" / "closed"
 }
 ```
 
-`closed` means the address was closed while the envelope waited ([section 5.3](#53-domains-hosted-for-their-owners)). The sender's app shows the letter in Returned at its next delivery hour, like any return, and shows the contact as closed. A return carries no content. The sender's post office passes it to the sender's devices. The sending device moves its own copy of the letter to Returned. A sender's device keeps a hidden copy of each sent letter for 7 days and deletes it if no return arrives.
+| `reason` | Meaning | The sending device |
+|---|---|---|
+| `expired` | No device picked the envelope up within 7 days. | Moves its copy of the letter to Returned. |
+| `rejected` | The recipient's post office refused the envelope. | Moves its copy to Returned. |
+| `lost` | The recipient's post office could not keep the envelope ([sections 8.2](#82-storing-an-envelope) and [8.3](#83-bounded-cache-and-backpressure)). | Sends the letter again automatically, sealed anew for the recipient's current devices, in an envelope with a new `envelope_id` ([section 7.2](#72-sealing)). If that does not succeed within 7 days of the first sending, it moves the copy to Returned. |
+| `closed` | The address was closed while the envelope waited ([section 5.3](#53-domains-hosted-for-their-owners)). | Moves its copy to Returned, like any return, and shows the contact as closed. |
+
+The sender's app shows a returned letter at its next delivery hour. A return carries no content. The sender's post office passes it to the sender's devices. A sender's device keeps a hidden copy of each sent letter for 7 days and deletes it if no return arrives.
+
+Because no return means the letter was picked up, a lost return loses a letter silently. Therefore:
+
+- The recipient's post office records the return in the same step that removes the envelope, so a crash or a restart between the two cannot lose it.
+- It sends the return to the sender's post office ([section 10.4](#104-returns-and-reports)) and retries for 7 days, counted from when the return fell due, with growing delays, honouring `Retry-After`. It gives up only on the answers 400, 403, 404, 409, 410 and 413; anything else (a network error, 401, 429, 5xx) is retried. A post office that answers 400 to the reason `lost` (one that does not know it yet) gets the return again as `expired`.
+- It keeps one queue of returns per sender domain and works on the queues side by side, each for a bounded time per round. A post office that does not answer, or answers 429 or 5xx, stops its own queue until the next round (or `Retry-After`); it never holds up the returns for other domains, and returns waiting behind it do not age faster. The reference post office reports the returns it gave up on and the age of the oldest waiting one in its metrics, so the operator sees a stuck queue before its returns are lost.
+- The sender's post office does not count return notices against its envelope cache, so a full cache never refuses them. It MAY cap the return notices it holds from one other post office and answer 503 `cache-full` with `Retry-After` above the cap; the reference post office keeps them within a reservation of 1/32 of its cache (at least 16 MiB) and allows one other post office its domain share of that reservation. The cap counts the notices one post office left over their 7 days, picked up or not, like a share ([section 13.4](#134-cache-fairness)), and the reservation is credited hourly like the cache. A notice it took before that comes again from the same post office (the answer was lost) is answered 202 again, outside the cap, like a repeated envelope ([section 8.2](#82-storing-an-envelope)).
 
 There are no delivery receipts. No return within 7 days means the letter was picked up.
 
@@ -533,7 +575,7 @@ Letters from a sender the recipient has blocked are discarded silently and do no
 
 ### 8.5. Between the owner's devices
 
-An envelope does not always reach every device of the recipient. The post office deletes it once one device has acknowledged it and the others have not picked it up in time ([section 8.2](#82-direct-pass-and-cache)), and a sender leaves out devices that have no prekey ([section 9.4](#94-claim-prekeys)). The owner's devices therefore pass letters to each other.
+An envelope does not always reach every device of the recipient. The post office deletes it once one device has acknowledged it and the others have not picked it up in time ([section 8.2](#82-storing-an-envelope)), and a sender leaves out devices that have no prekey ([section 9.4](#94-claim-prekeys)). The owner's devices therefore pass letters to each other.
 
 - Synchronisation between the owner's devices is not part of the post office protocol. A post office MUST NOT take part in it and never stores letters for it.
 - A client SHOULD synchronise directly over the local network when the devices are near each other.
@@ -632,7 +674,7 @@ DearPost-Signature: <base64url(cbor(hybrid-signature))>
 DearPost-Body-SHA256: <base64url(SHA-256 of the body)>
 ```
 
-base64url is unpadded. `DearPost-Body-SHA256` repeats the `body_sha256` the signature covers, so a post office can check the signature before it reads the body, and the body against the hash after reading it. Clients and post offices MUST send it. A post office MAY accept requests without it from older clients, within tighter limits on unauthenticated requests ([section 8.3](#83-bounded-cache-and-backpressure)). The signature is made as in [section 3.2](#32-encoding) with object type `request` over:
+base64url is unpadded. `DearPost-Body-SHA256` repeats the `body_sha256` the signature covers, so a post office can check the signature before it reads the body, and the body against the hash after reading it. Clients and post offices MUST send it. A post office MAY accept a request without it if its body is at most 1 MiB, within tighter limits on bodies it cannot authenticate before reading them ([section 8.3](#83-bounded-cache-and-backpressure)), and answers a larger one without it with 400 `bad-request`. The only request whose signature a post office cannot check from the headers is one by a device that is not yet in the address record it uploads ([section 9.7](#97-device-management)). The signature is made as in [section 3.2](#32-encoding) with object type `request` over:
 
 ```
 request = {
@@ -647,7 +689,11 @@ request = {
 
 The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes.
 
-A request body larger than 1 MiB MUST declare its length with `Content-Length` (otherwise 411). A body must keep arriving: a post office MAY cut off one that stalls or that arrives slower than a minimum rate. The reference post office allows 15 seconds between chunks of 64 KiB, and expects 32 KiB/s on average from devices and 256 KiB/s from post offices after the first 15 seconds.
+A request body larger than 1 MiB MUST declare its length with `Content-Length` (otherwise 411), and SHOULD be sent with `Expect: 100-continue`, so that a refusal comes before the body. A body must keep arriving: a post office MAY cut off one that stalls or that arrives far slower than any real link. The reference post office allows 30 seconds without a byte, and expects on average 1 KiB/s from devices and 16 KiB/s from post offices after the first 30 seconds, the same for its answers to them; a 64 kbit/s link is eight times faster than the floor for devices. A letter that is large for its link goes up in a resumable upload ([section 9.5](#95-send-an-envelope)) and comes down in ranges ([section 9.6](#96-receive-envelopes)), so a broken connection costs only the bytes in flight.
+
+A post office that cuts off a body because it stalled or came below the floor answers 408 `slow-upload`. Nothing was wrong with the request: the client treats the answer as a lost one and sends the same bytes again after a delay that grows with each try, with random jitter, as after a broken connection. If the bytes were stored after all, the retry is a repeat ([section 8.2](#82-storing-an-envelope)): it is answered before its body is read, one step after its headers, and charged nothing. A client that goes away in the middle of a body gets no answer: the post office drops the connection and sends no other answer in place of one. Only a request that arrived whole and is malformed is answered 400 `bad-request`, and is not sent again as it is.
+
+A post office answers as soon as it has decided, even before a body has arrived, and does not read a body it did not need afterwards: it closes the connection instead. It bounds the requests in flight and answers 429 `rate-limited` with `Retry-After` above a bound. A request it authenticates from its headers counts against its device and the device's address, or against the registrable domain of the post office that signed it; only a request it cannot authenticate before reading its body counts against the client's network, and so do connections. Clients behind one shared address (a carrier's NAT) are then not crowded out by one of them (the reference post office: 32 requests per device, 64 per address, and per network 256 per IPv4 address or IPv6 /64 and 1,024 per /24 or /48).
 
 Errors are answered with a CBOR body:
 
@@ -665,8 +711,10 @@ error-response = {
 | `no-such-address` | The post office exists and has no such address: ordinary email. |
 | `no-post-office` | The domain has no post office: ordinary email. |
 | `office-down` | The post office exists but does not answer. Never fall back to ordinary email. |
-| `cache-full` | 503 with `Retry-After`. |
+| `cache-full` | 503 with `Retry-After`: the recipient's cache, or the sender's share of it, is full ([section 8.3](#83-bounded-cache-and-backpressure)). |
+| `too-large` | 413: the envelope is over the limit ([section 7.4](#74-maximum-size)) or can never fit into the recipient's cache. Do not retry. |
 | `rate-limited` | 429 with `Retry-After`. |
+| `slow-upload` | 408: the body stalled or came below the floor. Send the same bytes again with backoff, as after a lost answer. |
 | `no-prekeys` | No recipient device has a prekey right now. 503 with `Retry-After`. |
 | `stale-record` | 409: the envelope is sealed only for devices that are no longer active, for example the devices a rebind retired. Fetch the record and prekeys again and seal again at once. |
 | `unavailable` | A service the post office relies on (Apple, Google) does not answer, or it could not store a registration in time ([section 9.1](#91-registration)). 503 with `Retry-After`. Never fall back to ordinary email. |
@@ -674,7 +722,10 @@ error-response = {
 | `challenge-expired`, `request-expired`, `attestation-failed`, `account-limit`, `device-limit` | Registration and rebind ([section 9.1](#91-registration)). |
 | `no-such-domain` | The device's owner hosts no such domain here ([section 5.3](#53-domains-hosted-for-their-owners)). |
 | `push-unavailable` | The post office cannot reach the push gateway right now ([section 9.7](#97-device-management)). 503 with `Retry-After`. |
-| `unauthorized`, `forbidden`, `conflict`, `bad-request`, `name-taken`, `name-reserved` | As named. |
+| `not-found` | 404: the upload or item does not exist, or no longer ([sections 9.5](#95-send-an-envelope) and [9.6](#96-receive-envelopes)). |
+| `conflict` | 409: an upload part at another offset than the one the post office holds, or while another request writes the upload (then with `Retry-After`). Also a record version that does not follow the current one. An envelope is never answered 409 `conflict`: a reused envelope id is a retry or another recipient's envelope ([section 8.2](#82-storing-an-envelope)). |
+| `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is. |
+| `unauthorized`, `forbidden`, `name-taken`, `name-reserved` | As named. |
 
 ### 9.3. Look up an address
 
@@ -698,20 +749,46 @@ A closed address is answered `410 address-closed`. A device that has no prekey a
 
 | Status | Meaning |
 |---|---|
-| 202 | Accepted by the sender's post office. |
-| 503 + `Retry-After` | Cache full on the way. Retry later. |
-| 429 + `Retry-After` | First-contact budget exhausted. Retry later. |
+| 202 | Accepted by the sender's post office. Also the answer to a retry of an envelope already accepted, before the body is read and one step after the headers, whatever the shares ([section 8.2](#82-storing-an-envelope)). |
+| 503 + `Retry-After` | `cache-full`: the recipient's cache, or this sender's share of it, is full. Retry after the given time ([section 8.3](#83-bounded-cache-and-backpressure)). |
+| 503 + `Retry-After` | `office-down`: the post office cannot take envelopes right now. Retry after the given time. |
+| 413 | `too-large`: the envelope can never be taken. The letter goes to Returned. |
+| 429 + `Retry-After` | First-contact budget exhausted, or too many requests or uploads at once from this address or the client's network. Retry later. |
 | 409 `stale-record` | The envelope has no key for any active device of the recipient. The app claims prekeys again. If the identity key is the one the letter was sealed for, it seals the letter again at once for the current devices and replaces the copy in transit. If the identity key changed ([section 6.7](#67-losing-everything-and-rebinding-an-address)), it MUST NOT seal the letter to the new key on its own: it shows the change and asks the person, and the letter goes to Returned unless they send it again. A second 409 for the same letter is handled like 503: the app keeps the letter in transit, retries later and returns it 7 days after it was written. |
 | 410 `address-closed` | The address is closed ([section 5.3](#53-domains-hosted-for-their-owners)), until its domain passes back, if ever. The letter goes to Returned with reason `closed`; it is never sent as ordinary email without the downgrade warning. |
 | 4xx | Malformed or rejected. |
 
 The recipient's post office accepts an envelope only if at least one of its keys is for a device that is active now. An address that has no active device at the moment (for example, its only device becomes active tomorrow) answers `503 no-prekeys` with `Retry-After`: there is nothing to seal for yet. `409 stale-record` is only for an envelope sealed for devices that are no longer active while others are. Devices left out of an envelope get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
 
+**Resumable uploads.** A device SHOULD send an envelope over 1 MiB, or any envelope over a poor link, as a resumable upload, so that a broken connection costs only the bytes in flight:
+
+```
+POST /v0/uploads                     ; body: upload-request
+upload-request = {
+  "size": uint,                      ; length of the encoded envelope
+  "sha256": bstr .size 32,           ; SHA-256 of the encoded envelope
+  "envelope_id": bstr .size 16,
+  "to": tstr
+}
+upload-status = {
+  "upload_id": bstr .size 16,
+  "offset": uint,                    ; bytes the post office holds: send from here; 0 once done
+  "expires": uint,                   ; Unix time; an unfinished upload is dropped then, a done one forgotten
+  "done": bool                       ; the envelope was accepted; omitted when false
+}
+```
+
+- `POST /v0/uploads` reserves room in the cache for `size` bytes, charged to the sender's share at once, and answers 201 with an `upload-status`. It answers like `POST /v0/envelopes` when the room is not there (503 `cache-full`, 413 `too-large`), 404 `no-such-address` for an unknown local recipient, and 429 when the address has too many unfinished uploads (the reference post office: 16, kept for 24 hours). For a retry of an envelope already accepted ([section 8.2](#82-storing-an-envelope)), named by `sha256`, it answers 201 with `done` set, on the step like any write, and reserves nothing: there is nothing left to send. A later `GET` of that `upload_id` says `done` as well, and any part sent to it is answered 202.
+- `PUT /v0/uploads/{upload_id}/{offset}` sends the next bytes, from `offset` on, signed with `DearPost-Body-SHA256` (required here). It answers 200 with the new `upload-status` while bytes are missing, and like `POST /v0/envelopes` once the last byte is in: the post office then checks the whole envelope against `size`, `sha256`, `envelope_id` and `to`, and stores or forwards it. A part at another offset is answered 409 `conflict`, and so is any part while another request writes the upload, with `Retry-After`.
+- After a broken part, or one answered 408 `slow-upload`, the post office keeps the whole chunks of 64 KiB that arrived. `GET /v0/uploads/{upload_id}` answers the `upload-status`: the device continues from `offset`. It says `done` when the envelope was accepted and only the answer was lost; any part sent to the upload is then answered 202, without its body.
+- `DELETE /v0/uploads/{upload_id}` drops an unfinished upload and frees its room. An upload that does not exist, belongs to another address or expired is answered 404 `not-found`.
+- `{upload_id}` is base64url. An upload is held only for the address that opened it. Parts may have any length; the reference client sends 1 MiB.
+
 ### 9.6. Receive envelopes
 
-A device opens a WebSocket at `GET /v0/stream`. The post office sends cached envelopes and then streams new ones as they arrive. The device acknowledges each envelope by id after storing it, and the post office deletes it once all active devices have acknowledged it.
+A device opens a WebSocket at `GET /v0/stream`. The post office sends cached envelopes in the order it accepted them, and then streams new ones as they arrive. The device acknowledges each envelope by id after storing it, and the post office deletes it once all the devices it waits for have acknowledged it. Acknowledging an item twice, or an item the post office no longer has, is not an error.
 
-Each WebSocket message is one binary CBOR frame:
+Each WebSocket message is binary and holds one CBOR map:
 
 ```
 stream-message = {
@@ -722,7 +799,9 @@ stream-message = {
 }
 inbox-item = {
   "kind": "envelope" / "return" / "rebind" / "domain",
-  "envelope": envelope,              ; kind "envelope"
+  "envelope": envelope,              ; kind "envelope", when at most 64 KiB
+  "id": bstr .size 16,               ; kind "envelope": its envelope id
+  "size": uint,                      ; kind "envelope": length of its encoding
   "return": return-notice,           ; kind "return"
   "rebind": rebind-alert,            ; kind "rebind", section 6.7
   "domain": domain-alert             ; kind "domain", section 5.3
@@ -730,7 +809,28 @@ inbox-item = {
 ack = { "kind": "envelope" / "return" / "rebind" / "domain", "id": bstr .size 16 }
 ```
 
-Clients MUST skip items of a kind they do not know. A device that cannot hold a connection open (for example, an app woken briefly by a push signal) uses `GET /v0/inbox`, which returns `{ "items": [* inbox-item] }`, and `POST /v0/inbox/ack` with `{ "acks": [* ack] }`.
+Clients MUST skip items of a kind they do not know.
+
+An envelope larger than 64 KiB is listed by its `id` and `size` without the envelope. The device fetches it with `GET /v0/items/envelope/{id}` (`{id}` in base64url), which answers 200 with the encoded envelope. A broken download resumes with `Range: bytes=N-`, answered 206 with `Content-Range` (416 for a range past the end). Only a device the envelope waits for may fetch it; for others, and once it is gone, the answer is 404 `not-found`.
+
+A device may offer the WebSocket subprotocol `dearpost.1` (`Sec-WebSocket-Protocol: dearpost.1`). A post office that selects it may send any message in fragments ([RFC 6455, section 5.4](https://www.rfc-editor.org/rfc/rfc6455#section-5.4)): a binary frame without FIN, then continuation frames, the last with FIN. A device that offers it reassembles each message from its frames and takes the message's type from the first; control frames may arrive between fragments. To a device that does not offer it, the post office sends every message in a single frame. The device sends its own messages in single frames. The reference post office sends fragments of 2 KiB, so that on a link at the minimum rate of [section 9.2](#92-authentication) a pong waits about two seconds behind a message. Without fragments a pong waits behind the whole message and may be dropped, so a device counts its stream alive, while a ping goes unanswered, as long as the message on its way arrives at the minimum rate.
+
+A device holds at most two streams at once: a third closes the one that has been quiet longest with WebSocket status 1008 (policy violation) and the reason `replaced`, and the device does not reopen a stream closed that way. A device must take each message at the minimum rate of [section 9.2](#92-authentication), or the post office closes the stream.
+
+When a post office shuts down it closes open streams with WebSocket status 1001 (going away), and while it shuts down it answers new stream requests with 503 `office-down` and `Retry-After`. The device reconnects after a delay with random jitter.
+
+A device that cannot hold a connection open (for example, an app woken briefly by a push signal) uses `GET /v0/inbox` and `POST /v0/inbox/ack` with `{ "acks": [* ack] }`. The inbox answers one page:
+
+```
+inbox-response = {
+  "items": [* inbox-item],    ; in the order the post office accepted them
+  "more": bool                ; omitted when false
+}
+```
+
+A page holds at least one item if any is waiting; the post office bounds its length and its total size (the reference post office: 100 items or 1 MiB, with envelopes over 64 KiB listed as on the stream). `"more": true` says further items wait: the device acknowledges this page and asks again. A device may have at most two inbox requests and two item downloads in flight; more are answered 429 `rate-limited`.
+
+An acknowledgement counts only from a device the item waits for. Acknowledging an item that another device holds, or an envelope id for which the device holds nothing, changes nothing.
 
 ### 9.7. Device management
 
@@ -761,7 +861,9 @@ DearPost-Office: <sender domain>
 DearPost-Signature: <base64url(hybrid-signature)>
 ```
 
-The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain. For a delivery, the domain MUST be the domain of the `from` address.
+The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain, and applies its rate limit for the requesting registrable domain (its public suffix and one label more, as in [section 13.4](#134-cache-fairness)) before it reads the body. For a delivery, the domain MUST be the domain of the `from` address.
+
+A post office bounds its own calls to other post offices: the calls in flight to one registrable domain and in all (the reference post office: 16 and 256), and the answers it reads (1 MiB for a lookup or prekey claim, 64 KiB for an office descriptor and any other answer), counted in its memory budget as the bytes arrive. A device whose call finds no free slot gets 503 `office-down` with `Retry-After`.
 
 ### 10.2. Deliver an envelope
 
@@ -770,15 +872,23 @@ The signature covers the same fields as in [section 9.2](#92-authentication), wi
 ```
 delivery = {
   "envelope": envelope,
-  "from": tstr     ; sender address, vouched for by the sending post office
+  "from": tstr,                   ; sender address, vouched for by the sending post office
+  ? "meta": bstr .size (1..4096), ; deterministic CBOR the sending post office adds
+  "sha256": bstr .size 32         ; SHA-256 of the encoded envelope
 }
 ```
 
-The receiving post office uses `from` for budgets, blocks and reports. The recipient's client verifies the real sender from the signed letter inside the envelope. It answers as in [section 9.5](#95-send-an-envelope), including `409 stale-record` and `410 address-closed`, and the sender's post office passes the answer on to the sending device unchanged, with its `Retry-After` and `move`.
+The receiving post office uses `from` for budgets, blocks, reports and cache shares. The recipient's client verifies the real sender from the signed letter inside the envelope.
+
+`meta`, when present, holds one item of deterministic CBOR, at most 4 KiB, that the sending post office says about the envelope besides its sender. It travels outside the envelope, so the envelope arrives byte for byte as the device sealed it, and it is not part of the envelope's name. A delivery with an empty `meta`, a larger one or one that is not a single CBOR item is answered 400 `bad-request`. A post office sends `meta` only when it has something to say.
+
+In the deterministic encoding `from`, `meta` and `sha256` come before `envelope`, so a post office reads the sender, the meta and the envelope's hash first and streams the envelope into its cache ([section 8.3](#83-bounded-cache-and-backpressure)). `sha256` names the envelope for repeats ([section 8.2](#82-storing-an-envelope)); a delivery whose envelope does not match it is answered 400 `bad-request` and nothing of it is kept. A delivery body is at most 8 KiB larger than its envelope, and one over 1 MiB MUST carry `DearPost-Body-SHA256`.
+
+The answers are those of [section 9.5](#95-send-an-envelope): 202 once the envelope is on stable storage ([section 8.2](#82-storing-an-envelope)), and, before the envelope is read and one step after the headers, for a retry of an envelope already accepted, whatever the shares; 503 `cache-full` with `Retry-After` when it does not fit ([section 8.3](#83-bounded-cache-and-backpressure)), 413 `too-large` when it never will; 408 `slow-upload` when the delivery came too slowly, which the sending post office treats as a lost answer; `409 stale-record` and `410 address-closed`, which the sender's post office passes on to the sending device unchanged, with its `Retry-After` and `move`. A post office that delivers an envelope again after a lost answer sends the same envelope; it is a repeat by its `sha256`, however the delivery around it differs.
 
 ### 10.3. Look up and claim prekeys
 
-`GET /v0/federation/address/{address}` and `POST /v0/federation/address/{address}/prekeys` behave like their client counterparts, including `410 address-closed` with `move`, and are rate-limited per requesting domain. The client's post office passes such answers on unchanged.
+`GET /v0/federation/address/{address}` and `POST /v0/federation/address/{address}/prekeys` behave like their client counterparts, including `410 address-closed` with `move`, and are rate-limited per requesting registrable domain. The client's post office passes such answers on unchanged.
 
 ### 10.4. Returns and reports
 
@@ -943,7 +1053,7 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 
 ### 11.8. Post office behaviour
 
-- A post office signals a device when it stores an item for it ([section 8.2](#82-direct-pass-and-cache)) and the device has a handle. Every accepted item is stored first, including one passed at once to a connected device.
+- A post office signals a device when it stores an item for it ([section 8.2](#82-storing-an-envelope)) and the device has a handle. Every accepted item is stored first, including one passed at once to a connected device.
 - It also signals a device whose stock of one-time prekeys runs low ([section 13.5](#135-prekey-claims)).
 - A device that holds an open stream gets the item through it. If the item is still not acknowledged a minute later, the connection is probably dead (a phone that fell asleep with its socket open), and the device is signalled.
 - Just before signalling, the post office checks that the device still has items it has not acknowledged, or still needs prekeys. A device that fetched meanwhile is not woken.
@@ -1028,8 +1138,14 @@ A report is a signed signal "this address sends unwanted letters", without conte
 
 ### 13.4. Cache fairness
 
-- Envelopes from senders in the recipient's contacts have priority.
-- Each sender address and each sending domain may occupy at most a fair share of the cache. Above it, that sender gets 503 while others continue.
+- Each sender address may occupy at most a fair share of the cache, and so may each other post office's domain together. Above its share, that sender gets 503 `cache-full` while others continue ([section 8.3](#83-bounded-cache-and-backpressure)).
+- The shares are set by each post office. The reference post office allows one sender address 1/20 of the cache and one other domain 1/4, but never less than one envelope of the maximum size ([section 7.4](#74-maximum-size)), so a single letter always fits into an empty share. Senders on the post office's own domains have only the per-address share.
+- The share of another post office is that of its registrable domain: its public suffix and one label more (`mail.example.com` and `example.com` share one). Subdomains, which cost nothing, do not multiply it.
+- All other post offices together may hold at most a part of the cache (the reference post office: 3/4), so the post office's own senders always have room.
+- A share is a rolling 7-day charge. An upload counts toward it from the moment it reserves its room. An accepted envelope counts from acceptance until its own expiry 7 days later, whether it is picked up, dropped because the recipient blocks the sender, or still waiting; a retry of it counts nothing more ([section 8.2](#82-storing-an-envelope)). So no answer shows whether or when a recipient picked a letter up or blocks the sender ([section 8.2](#82-storing-an-envelope)). A share bounds what one sender or one domain may send in any 7 days, not only what it has waiting. The reference post office sums the charges per party and per hour in which they end, under a keyed hash of the sender address or domain, never with an envelope id or a recipient; a charge ends at the first full hour at or after its envelope's expiry. It charges a sender of another post office to one of 64 buckets of that post office's registrable domain, chosen by a keyed hash of the sender address, and gives each bucket the share of one sender, so a post office that names a new sender for every envelope does not add rows. The cost: senders of one post office in one bucket share one sender's share, and a sender that fills it holds back the others in its bucket (about 1/64 of that post office's senders) until its charges end, within the share of their domain. So that many new domains do not add rows either, it charges the buckets, domains and return notices of other post offices under their own names only up to a bound per class set by the size of the cache, from a party's first charge until its last one ends; a party past the bound is charged to one of 64 overflow groups of its class, chosen by a keyed hash of its name, and shares that group's share until a place frees ([section 8.3](#83-bounded-cache-and-backpressure)).
+- The limits for the whole cache and for all other post offices together count what the cache holds, so the cache never needs room for a week of traffic. Space that envelopes leave counts as free again only at the next full hour of the post office's clock, and while such a limit is full, every refusal names that hour ([section 8.3](#83-bounded-cache-and-backpressure)). Between two full hours these limits change only with what arrives.
+- What remains: several senders together (several addresses or domains) can keep the whole cache, or the part for other post offices, exactly full. On a post office with little other traffic they then see at each full hour whether anything left during the hour before, and if they know that only one recipient had letters waiting, they learn to the hour when that recipient picked up, or that it blocks them. One sender or one domain alone cannot do this, since its share is smaller than these limits; a larger cache makes it costlier ([section 14](#14-what-a-post-office-sees-and-stores)).
+- A post office does not know the recipient's contacts ([section 14](#14-what-a-post-office-sees-and-stores)), so it cannot give them priority. Shares per sender keep a flood from one sender or one domain from crowding out everyone else.
 
 ### 13.5. Prekey claims
 
@@ -1041,7 +1157,14 @@ Prekeys are handed out only to authenticated devices and post offices. A request
 |---|---|---|
 | Letter content, photos, subject | Never | Never |
 | Sender address of an envelope | Yes | Until the envelope is delivered or expires |
+| Charges of the shares: per own sender address, per bucket of another post office's senders, per sender domain or other post office, under a keyed hash, the bytes accepted, summed per hour | Yes | Until the envelopes' 7 days have passed (to the full hour), whether they were picked up or not. Never with an envelope id or a recipient ([section 13.4](#134-cache-fairness)) |
+| Repeat tags: per envelope accepted or passed on, a keyed hash of its sender and the SHA-256 of the envelope; per return notice taken from another post office, a keyed hash of that post office's domain and the notice; each with the party it counts against (a keyed hash of the sender or domain) and the hour its charges end; per party, the number of its tags | Yes | Until the charges end, whether the envelope or notice was picked up or not; nothing else, never an address or an envelope id ([section 8.2](#82-storing-an-envelope)). Bounded per party and per class ([section 8.3](#83-bounded-cache-and-backpressure)); above a bound the flooding party's oldest go first |
+| Finished uploads: a keyed hash of the sender and the `upload_id`, and when it is forgotten | Yes | 24 hours after the upload was opened, so a device that lost the answer learns its upload is done ([section 9.5](#95-send-an-envelope)) |
+| The key of these keyed hashes | No | In a file of its own next to the database, never in it, left out of backups. Losing it only empties the shares and forgets repeats and finished uploads |
 | Recipient address, envelope size, time | Yes | Until the envelope is delivered or expires |
+| Envelopes (already end-to-end encrypted) | Yes | In the cache until delivered or expired ([section 8.3](#83-bounded-cache-and-backpressure)) |
+| Return notices (envelope id, reason, sender address) | Yes | Until the sender's devices take them, or for 7 days while they are sent to the sender's post office |
+| Aggregate counters for operations (envelopes accepted and refused, cache use) | Yes | As the operator keeps metrics; never per address or per IP |
 | Public keys and address records | Yes | Yes |
 | One-time prekeys | Yes | Until handed out |
 | Keyed hash of the registration account and the number of addresses issued to it | Yes | Yes |
@@ -1060,11 +1183,13 @@ Prekeys are handed out only to authenticated devices and post offices. A request
 | Waiting push signals (device, due time, attempts) | Yes | Until sent, at most 24 hours |
 | Key transparency tree and roots | Yes | Yes, bounded ([section 16.10](#1610-storage)) |
 | Previous versions of address records | Yes | 30 days |
-| IP addresses | While connected | Never logged |
+| IP addresses | While connected | Never logged or written to disk. In memory only: while requests run, the post office counts the requests it cannot authenticate before their body, the connections, uploads and unauthenticated bytes in flight per network (an IPv4 address or /24, an IPv6 /64 or /48) and forgets the network when they end. For registration it counts recent registrations per network (an IPv4 address and /24, an IPv6 /64 and /48) and forgets a network once its allowance is full again (the reference post office: within 30 minutes) |
 | Read status, delivery time, presence | Not part of the protocol | Never |
 | Sent letters, contacts, delivery schedule | Never | Never |
 
-Post offices MUST NOT include the cache in backups.
+A post office's answers to senders show nothing about recipients' devices, with two residual signals. First, several senders together that keep the whole cache, or the part for other post offices, exactly full on a post office with little other traffic can learn at each full hour whether envelopes left during the hour before, and so, to the hour, when a recipient they alone wrote to picked up, or that it blocks them ([section 13.4](#134-cache-fairness)). A post office MUST NOT make this signal finer than a full hour. A large cache makes it costly: the group must fill it, with at least three registrable domains for the part for other post offices. Second, a requester that claims a device's one-time prekeys faster than they last gets the device's signed fallback prekey once they are spent, and one-time prekeys again once the device has connected and refilled them ([section 13.5](#135-prekey-claims)), so it learns when the device was online last. Claims are limited per requester, which bounds how often it can look; the signal is the price of forward secrecy with one-time prekeys.
+
+Post offices MUST NOT include the cache in backups. The reference post office seals each cached envelope once more with a random key of its own, kept in its database and deleted with the envelope. The database overwrites deleted rows, and its write-ahead log, which holds recent changes, is emptied about once a minute. So once an envelope has left, the post office's files no longer hold its key, and the storage it took cannot be read back; a copy of the cache file without the database cannot be read either. Flash drives may keep old copies of rewritten blocks out of reach of the file system; full-disk encryption covers those.
 
 ## 15. Post office directory
 
