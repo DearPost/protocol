@@ -44,6 +44,13 @@ const (
 
 	// Hosted domains (section 5.3).
 	ErrCodeNoSuchDomain = "no-such-domain" // 404: the caller hosts no such domain at this post office
+
+	// ErrCodePushUnavailable: the post office cannot reach a push gateway
+	// right now (section 9.7). 503 with Retry-After.
+	ErrCodePushUnavailable = "push-unavailable"
+	// ErrCodeBusy: a push gateway is at capacity (section 11.5). 503 with
+	// Retry-After.
+	ErrCodeBusy = "busy"
 )
 
 // PrekeysUpload is the body of POST /v0/prekeys.
@@ -126,10 +133,4 @@ type StreamMessage struct {
 // BlockRequest is the body of POST /v0/blocks and POST /v0/blocks/remove.
 type BlockRequest struct {
 	Address string `cbor:"address"`
-}
-
-// PushRegistration is the body of POST /v0/push: an opaque handle issued by
-// the push gateway (section 11).
-type PushRegistration struct {
-	Handle []byte `cbor:"handle"`
 }

@@ -2,6 +2,7 @@ package dearpost
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -16,8 +17,12 @@ const (
 	HeaderSignature = "DearPost-Signature"
 	HeaderNonce     = "DearPost-Nonce"
 	HeaderTime      = "DearPost-Time"
-	ContentType     = "application/cbor"
-	MaxClockSkew    = 5 * time.Minute
+	// HeaderBodySHA256 carries the SHA-256 of the body, the hash the
+	// signature covers, so a server can verify the signature before it
+	// reads the body.
+	HeaderBodySHA256 = "DearPost-Body-SHA256"
+	ContentType      = "application/cbor"
+	MaxClockSkew     = 5 * time.Minute
 )
 
 // RequestToSign is the object covered by a request signature.
@@ -59,6 +64,7 @@ func SignRequest(req *http.Request, body []byte, signerHeader, signer string, ke
 	req.Header.Set(HeaderTime, strconv.FormatUint(obj.Time, 10))
 	req.Header.Set(HeaderNonce, B64(nonce))
 	req.Header.Set(HeaderSignature, B64(MustMarshal(sig)))
+	req.Header.Set(HeaderBodySHA256, B64(sum[:]))
 	return nil
 }
 
@@ -69,11 +75,62 @@ type ParsedRequestAuth struct {
 	Time   time.Time
 	sig    HybridSignature
 	obj    RequestToSign
+	hashed bool // the body hash came from DearPost-Body-SHA256
 }
+
+// maxSignatureHeader bounds the DearPost-Signature header; a hybrid
+// signature takes about 4.5 KB in base64.
+const maxSignatureHeader = 8 << 10
 
 // ParseRequestAuth reads authentication headers. The caller looks up the
 // public key for Signer and calls Verify.
 func ParseRequestAuth(req *http.Request, body []byte, signerHeader string, now time.Time) (*ParsedRequestAuth, error) {
+	p, err := ParseRequestHeaders(req, signerHeader, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.Body(body); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// ParseRequestHeaders reads the authentication headers of a request whose
+// body has not been read yet. If the request carries DearPost-Body-SHA256
+// (BodyHashed), the server can Verify the signature at once and check the
+// body against it later with Body; otherwise it calls Body before Verify.
+func ParseRequestHeaders(req *http.Request, signerHeader string, now time.Time) (*ParsedRequestAuth, error) {
+	var sum []byte
+	if raw := req.Header.Get(HeaderBodySHA256); raw != "" {
+		s, err := FromB64(raw)
+		if err != nil || len(s) != sha256.Size {
+			return nil, errors.New("dearpost: bad " + HeaderBodySHA256)
+		}
+		sum = s
+	}
+	return parseRequestAuth(req, sum, signerHeader, now)
+}
+
+// BodyHashed reports whether the request named the hash of its body, so
+// that Verify works before the body is read.
+func (p *ParsedRequestAuth) BodyHashed() bool { return p.hashed }
+
+// Body gives the request body: for a request with DearPost-Body-SHA256 it
+// checks that the body matches the hash, otherwise it hashes the body for
+// Verify.
+func (p *ParsedRequestAuth) Body(body []byte) error {
+	sum := sha256.Sum256(body)
+	if !p.hashed {
+		p.obj.BodySHA256 = sum[:]
+		return nil
+	}
+	if subtle.ConstantTimeCompare(sum[:], p.obj.BodySHA256) != 1 {
+		return errors.New("dearpost: body does not match " + HeaderBodySHA256)
+	}
+	return nil
+}
+
+func parseRequestAuth(req *http.Request, bodySum []byte, signerHeader string, now time.Time) (*ParsedRequestAuth, error) {
 	signer := req.Header.Get(signerHeader)
 	if signer == "" {
 		return nil, errors.New("dearpost: missing " + signerHeader)
@@ -90,7 +147,11 @@ func ParseRequestAuth(req *http.Request, body []byte, signerHeader string, now t
 	if err != nil || len(nonce) != 16 {
 		return nil, errors.New("dearpost: bad nonce")
 	}
-	rawSig, err := FromB64(req.Header.Get(HeaderSignature))
+	h := req.Header.Get(HeaderSignature)
+	if len(h) > maxSignatureHeader {
+		return nil, errors.New("dearpost: signature header too long")
+	}
+	rawSig, err := FromB64(h)
 	if err != nil {
 		return nil, errors.New("dearpost: bad signature encoding")
 	}
@@ -98,18 +159,18 @@ func ParseRequestAuth(req *http.Request, body []byte, signerHeader string, now t
 	if err := Unmarshal(rawSig, &sig); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(body)
 	return &ParsedRequestAuth{
 		Signer: signer,
 		Nonce:  nonce,
 		Time:   t,
 		sig:    sig,
+		hashed: bodySum != nil,
 		obj: RequestToSign{
 			Method:     req.Method,
 			Path:       req.URL.EscapedPath(),
 			Time:       ts,
 			Nonce:      nonce,
-			BodySHA256: sum[:],
+			BodySHA256: bodySum,
 			Signer:     signer,
 		},
 	}, nil
@@ -117,5 +178,8 @@ func ParseRequestAuth(req *http.Request, body []byte, signerHeader string, now t
 
 // Verify checks the request signature against the signer's public key.
 func (p *ParsedRequestAuth) Verify(key HybridPublicKey) error {
+	if p.obj.BodySHA256 == nil {
+		return errors.New("dearpost: the body is needed to verify this request")
+	}
 	return verifyObject(key, TypeRequest, p.obj, p.sig)
 }

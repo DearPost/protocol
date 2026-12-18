@@ -58,6 +58,8 @@ The protocol exists to connect people who are far from each other through real l
 | Cache | The fixed-size storage where a post office holds envelopes that could not be passed to a device directly. |
 | Return | A notice to the sender that an envelope was not picked up within 7 days. |
 | Old email | Ordinary SMTP email. In the user interface this is called "Old Email". |
+| Push gateway | A server run by the publisher of an app that wakes the app's devices through Apple and Google push services on behalf of any post office. |
+| Push handle | An opaque string, issued by a push gateway, that lets one post office wake one device without knowing its push token. |
 
 ## 3. Cryptography and encoding
 
@@ -153,7 +155,7 @@ office-descriptor = {
   "domain": tstr,                 ; the domain being served
   "api": tstr,                    ; base URL of the post office API
   "domain_key": hybrid-public-key,; signs federation requests (10.1)
-  "push_gateway": tstr,           ; optional, see section 11
+  "push_gateway": tstr,           ; optional, informative: a push gateway this office signals through (section 11)
   "vrf_key": bstr,                ; key transparency VRF public key, see section 16
   "kt": bool,                     ; true once key transparency is enabled
   "valid_until": uint,            ; Unix time
@@ -502,7 +504,7 @@ Clients talk only to their own post office. A sender's post office makes all req
 When an envelope arrives at the recipient's post office:
 
 1. The post office writes the envelope to the cache before it answers the sender, so every accepted envelope survives a restart and the answer does not reveal whether a device is connected.
-2. If any recipient device holds an open connection ([section 9.6](#96-receive-envelopes)), the post office passes the envelope to it at once. Otherwise it wakes the devices with an empty push signal ([section 11](#11-push-gateway)).
+2. If any recipient device holds an open connection ([section 9.6](#96-receive-envelopes)), the post office passes the envelope to it at once. Otherwise it wakes the devices with an empty push signal ([section 11.8](#118-post-office-behaviour)).
 3. The envelope is deleted when every active device has acknowledged it, or 7 days after arrival, whichever comes first.
 4. If at least one device acknowledged it, the remaining devices get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)). If no device acknowledged it within 7 days, the post office sends a return ([section 8.4](#84-returns)).
 
@@ -627,9 +629,10 @@ DearPost-Device: <base64url(device_id)>
 DearPost-Time: <Unix time, decimal>
 DearPost-Nonce: <base64url(16 random bytes)>
 DearPost-Signature: <base64url(cbor(hybrid-signature))>
+DearPost-Body-SHA256: <base64url(SHA-256 of the body)>
 ```
 
-base64url is unpadded. The signature is made as in [section 3.2](#32-encoding) with object type `request` over:
+base64url is unpadded. `DearPost-Body-SHA256` repeats the `body_sha256` the signature covers, so a post office can check the signature before it reads the body, and the body against the hash after reading it. Clients and post offices MUST send it. A post office MAY accept requests without it from older clients, within tighter limits on unauthenticated requests ([section 8.3](#83-bounded-cache-and-backpressure)). The signature is made as in [section 3.2](#32-encoding) with object type `request` over:
 
 ```
 request = {
@@ -643,6 +646,8 @@ request = {
 ```
 
 The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes.
+
+A request body larger than 1 MiB MUST declare its length with `Content-Length` (otherwise 411). A body must keep arriving: a post office MAY cut off one that stalls or that arrives slower than a minimum rate. The reference post office allows 15 seconds between chunks of 64 KiB, and expects 32 KiB/s on average from devices and 256 KiB/s from post offices after the first 15 seconds.
 
 Errors are answered with a CBOR body:
 
@@ -668,6 +673,7 @@ error-response = {
 | `address-closed` | 410: the address was closed when its domain passed to another owner; it is served again if the domain passes back, so clients ask again at the next send ([section 5.3](#53-domains-hosted-for-their-owners)). Never fall back to ordinary email on your own: the letter goes to Returned with reason `closed`, and `move` may lead to the owner's new address ([section 6.8](#68-moving-to-another-post-office)). |
 | `challenge-expired`, `request-expired`, `attestation-failed`, `account-limit`, `device-limit` | Registration and rebind ([section 9.1](#91-registration)). |
 | `no-such-domain` | The device's owner hosts no such domain here ([section 5.3](#53-domains-hosted-for-their-owners)). |
+| `push-unavailable` | The post office cannot reach the push gateway right now ([section 9.7](#97-device-management)). 503 with `Retry-After`. |
 | `unauthorized`, `forbidden`, `conflict`, `bad-request`, `name-taken`, `name-reserved` | As named. |
 
 ### 9.3. Look up an address
@@ -732,7 +738,9 @@ Clients MUST skip items of a kind they do not know. A device that cannot hold a 
 - `GET /v0/kt/history` returns all versions of the device owner's address record from the last 30 days, with proofs ([section 16.6](#166-monitoring-by-the-owner)).
 - `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers `{ "one_time_left": uint }`.
 - A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)).
-- `POST /v0/push` registers `{ "handle": bstr }`, the device's opaque push gateway handle ([section 11](#11-push-gateway)).
+- `GET /v0/push/gateways` returns `{ "gateways": [* push-gateway-descriptor] }`, the push gateways this post office signals through ([section 11.3](#113-gateway-descriptor)). It answers 503 `push-unavailable` when it uses gateways but holds no valid descriptor of any of them, and an empty list when it uses none.
+- `POST /v0/push` registers the device for push signals with `{ "gateway": tstr, "sealed": sealed-push-token }` ([section 11.4](#114-sealed-token-and-handle)). `gateway` is the `url` of one of the gateways above. The post office forwards the sealed token to that gateway, keeps the handle it returns for the device in place of any earlier one, and answers `{ "expires": uint }`. A 400 or 403 from the gateway is passed on to the device; any other failure is 503 `push-unavailable`. A device registering many times an hour gets 429.
+- `POST /v0/push/remove` forgets the device's handle: no more push signals.
 - `POST /v0/rebind`, `POST /v0/rebind/commit` and `POST /v0/rebind/cancel` implement [section 6.7](#67-losing-everything-and-rebinding-an-address).
 - `/v0/domains` manages domains hosted for their owners ([section 5.3](#53-domains-hosted-for-their-owners)).
 - `POST /v0/move` leaves a move pointer for a closed address ([section 6.8](#68-moving-to-another-post-office)). It is the only request the devices of a closed address may still make.
@@ -753,7 +761,7 @@ DearPost-Office: <sender domain>
 DearPost-Signature: <base64url(hybrid-signature)>
 ```
 
-The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time` and `DearPost-Nonce` headers. The receiving post office verifies it against the office descriptor of the named domain. For a delivery, the domain MUST be the domain of the `from` address.
+The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain. For a delivery, the domain MUST be the domain of the `from` address.
 
 ### 10.2. Deliver an envelope
 
@@ -778,12 +786,208 @@ The receiving post office uses `from` for budgets, blocks and reports. The recip
 
 ## 11. Push gateway
 
-Only the publisher of a mobile app can send pushes to it. The DearPost push gateway therefore relays empty "check your mail" signals from any post office to Apple and Google push services.
+Only the publisher of a mobile app can send pushes to it: Apple accepts pushes only with the publisher's APNs key, and Google only with its Firebase service account. Post offices are run by anyone, so they cannot wake the app themselves. A **push gateway**, run by the publisher of an app, relays empty "check your mail" signals from any post office to Apple Push Notification service (APNs) and Firebase Cloud Messaging (FCM).
 
-- A device registers its push token with the gateway and receives an **opaque handle**: the token encrypted to the gateway and bound to the device's post office domain.
-- The device gives the handle to its own post office only. Other post offices never see it.
-- The gateway accepts a signal for a handle only from the post office it is bound to, verified by the domain key. It collapses frequent signals into one.
-- A signal carries no content, sender or envelope id. The app wakes, connects to its post office and fetches envelopes silently. Letters are shown at the user's delivery hour, which never leaves the device.
+### 11.1. Overview
+
+1. The app ships with the public signing key of its gateway. It fetches the gateway descriptor through its post office, checks it against that key, and seals its platform push token to the gateway ([section 11.4](#114-sealed-token-and-handle)).
+2. The post office forwards the sealed token to the gateway, signed with its domain key. The gateway answers with an opaque **handle**. The post office keeps the handle; the token never reaches it.
+3. When the post office stores an item for a device that has a handle, it sends a **signal** for the handle ([section 11.8](#118-post-office-behaviour)). The gateway wakes the device with an empty push ([section 11.7](#117-platform-delivery)).
+4. The app connects to its post office and fetches its items silently. Letters are shown at the user's delivery hour, which never leaves the device.
+
+A signal carries no content, sender, recipient or envelope id, and is the same for every item.
+
+### 11.2. Who sees what
+
+- A post office sees only handles: opaque strings of one fixed length. It learns neither the push token nor the platform or the app.
+- The gateway sees the token, platform and app of a device, and the domain of the post office that signals it, at the moment of a signal. It never sees addresses, senders, envelope ids or content.
+- Handles of one device issued to different post offices, or at different times, cannot be linked by anyone but the gateway. A handle works only for the post office it was issued to.
+- No post office can learn from the gateway's answers whether another post office woke a device: the push window is kept per post office ([section 11.5](#115-gateway-api)).
+- Apple and Google see that the app is woken and when, as for any app.
+
+### 11.3. Gateway descriptor
+
+```
+push-gateway-descriptor = {
+  "v": "0.1",
+  "url": tstr,                        ; origin of the gateway API
+  "sign_key": hybrid-public-key,      ; the gateway's key, pinned by its apps
+  "kem_key": bstr .size 1216,         ; X-Wing public key for sealing push tokens
+  "kem_key_id": uint,                 ; names kem_key
+  "valid_until": uint,                ; Unix time
+  "sig": hybrid-signature             ; by sign_key
+}
+```
+
+The object type is `push-gateway-descriptor`. `url` is an origin, `https://host[:port]` in lowercase, without path, query, fragment or user info, because requests are signed over their path ([section 9.2](#92-authentication)). Plain `http` is allowed only for loopback hosts, for tests.
+
+The gateway serves its descriptor at `GET <url>/v0/descriptor` with `Content-Type: application/cbor`. A post office fetches the descriptors of the gateways it uses, checks the signature, the validity and that `url` is the configured URL, and fetches them again after at most an hour, in the background: devices are served the last valid descriptor at once. After a failed fetch the next one waits a growing time (in the reference post office from 5 seconds, doubling up to 5 minutes, with jitter); the last descriptor is served while it is still valid. A device accepts a descriptor only if `sign_key` is the key its app pins: otherwise its own post office could put in its own key and read the token.
+
+### 11.4. Sealed token and handle
+
+The device seals its platform push token:
+
+```
+push-token = {
+  "platform": "apns" / "fcm",
+  "token": bstr,                      ; see below
+  "app": tstr,                        ; APNs topic (bundle id) or Android package name
+  "sandbox": bool,                    ; APNs development environment; false for FCM
+  "time": uint                        ; when the device sealed it, Unix time
+}
+sealed-push-token = {
+  "kem_key_id": uint,                 ; from the descriptor
+  "enc": bstr .size 1120,             ; HPKE encapsulated key
+  "ciphertext": bstr                  ; at most 1024 bytes
+}
+```
+
+- An APNs `token` is the raw device token, at most 100 bytes. An FCM `token` is the registration token as UTF-8, at most 256 bytes, of letters, digits and `-`, `_`, `:`, `.`.
+- `app` is at most 128 bytes of letters, digits and `-`, `_`, `.`.
+- Sealing is HPKE base mode ([section 3.1](#31-algorithms)) to `kem_key` with an empty `aad`, the plaintext `cbor(push-token)` and
+
+  ```
+  info = "DearPost-v0.1:push-token" || 0x00 || domain
+  ```
+
+  where `domain` is the domain of the device's address in lowercase. The gateway opens the token with the authenticated domain of the post office that forwards it, so a sealed token taken by one post office cannot be registered through another.
+- The gateway refuses a `time` more than 10 minutes away from its clock, so a post office cannot renew a handle long after the device gave it a sealed token.
+
+The gateway answers with a handle of at most 1024 bytes and its expiry, at most 30 days ahead. Its format is the gateway's own; to everyone else it is opaque. A handle MUST:
+
+- work only for the post office domain it was issued to;
+- have one length for all platforms, tokens and apps, and fresh randomness, so handles cannot be linked;
+- be verifiable by the gateway, including its expiry, without a table of tokens.
+
+The reference gateway encrypts the token to itself:
+
+```
+handle  = 0x01 || master_id (4) || epoch (4 bytes, big endian) || salt (16) || nonce (12) || AES-256-GCM(key, nonce, padded, aad)
+master_id = the first 4 bytes of HKDF-SHA256(master, empty salt, "DearPost-v0.1:push-master-id")
+key     = HKDF-SHA256(master, salt, "DearPost-v0.1:push-handle-key" || epoch)
+aad     = "DearPost-v0.1:push-handle" || 0x00 || domain || 0x00 || the first 37 bytes of the handle
+padded  = length (2 bytes, big endian) || cbor(handle-content) || zero bytes, 476 bytes in all
+handle-content = { "platform", "token", "app", "sandbox" as in push-token, "issued": uint, "expires": uint }
+```
+
+Every handle is 529 bytes. `master_id` names the master secret, so the gateway can tell a handle that another of its master secrets made (an instance started with the wrong secret, [section 11.6](#116-key-schedule)) from a forged or dead one. The device registers again when its push token changes, when the app is reinstalled, and at least once a week while the app runs, so its handle never runs out.
+
+### 11.5. Gateway API
+
+Every request except the descriptor is signed by a post office as in [section 10.1](#101-request-signing), with its domain in `DearPost-Office`. The gateway finds the post office ([section 5.1](#51-finding-a-post-office)) and checks the signature with its domain key. Bodies are CBOR and errors are `error-response` ([section 9.2](#92-authentication)).
+
+- `POST /v0/register` with `{ "sealed": sealed-push-token }` answers `{ "handle": bstr, "expires": uint }`. 400 `bad-request`: the token is malformed, sealed to a key the gateway does not accept ([section 11.6](#116-key-schedule)), does not open for this post office, or is too old or too new. 403 `forbidden`: the gateway does not serve this platform or app.
+- `POST /v0/signal` with `{ "handles": [1*100 bstr] }` answers `{ "results": [* signal-result] }`, one result per handle, in order:
+
+  ```
+  signal-result = {
+    "status": "sent" / "gone" / "later",
+    ? "retry_after": uint             ; seconds, with "later"
+  }
+  ```
+
+  | `status` | Meaning | The post office |
+  |---|---|---|
+  | `sent` | The push service accepted a push for the device. | Is done with the signal. |
+  | `gone` | The handle is dead: not issued to this post office, malformed, expired, or the push service no longer knows the token. | Forgets the handle. |
+  | `later` | Nothing was sent: the device was woken by this post office within the window, the push service asked to wait or is failing, the gateway is busy, the post office is over its limit of pushes to tokens no push was accepted for yet, or the gateway is misconfigured at the moment (not set up for the device's platform or app, or running with another master secret than the one that made the handle). | Signals again after `retry_after`. |
+
+For any request: 401 `unauthorized` for a bad or replayed signature or a domain without a post office (a post office signs every attempt anew, with a new nonce: a gateway may record the nonce of a request whose signature verified even when it answers it `busy` or `rate-limited`), 403 `forbidden` for a refused post office, 413 `bad-request` for a body larger than the gateway takes (the reference gateway: 4 KiB for `register`, 100 handles of the largest size for `signal`), 429 `rate-limited`, and 503 `busy`, the gateway is at capacity, with `Retry-After`. The post office then retries the whole request later. Devices never see `busy`.
+
+**Push window.** The gateway sends at most one push to a device per post office per window (20 minutes in the reference gateway, so at most three an hour, the most Apple recommends for background pushes). Many letters become one wake-up. The window is kept per post office and device, not per device, so the answers do not tell one post office what another one did. A push that was not sent does not count.
+
+**Dead tokens.** When APNs answers 410, `BadDeviceToken` or `DeviceTokenNotForTopic`, or FCM answers `UNREGISTERED`, `SENDER_ID_MISMATCH` or `INVALID_ARGUMENT` about the registration token, the gateway answers `gone` and remembers the token as dead, so that the other handles of that token issued before are answered `gone` without asking the push service again. A handle issued later, after the app registered the same token anew, works. Other errors (quota, server errors, configuration) are answered `later`. A gateway answers `gone` only for a handle it cannot open or a token the push service reports as dead. A handle of a platform or app the gateway is not configured for, or one whose `master_id` names another master secret, is a configuration mistake, not a dead device: it is answered `later` with a long `retry_after` (15 minutes in the reference gateway), so that fixing the configuration loses no device.
+
+**Outages.** When a push service fails for every device of an app (network errors, server errors, refused credentials), the gateway stops calling it for a growing time and answers `later` until then, then lets one probe through. In the reference gateway that happens after 10 such failures in a row, for 30 seconds doubling up to 15 minutes, with jitter on every `later` it answers, so that the post offices it told to wait do not come back together. A temporary failure without `Retry-After` is answered `later` with at least 30 seconds. Errors that may depend on the token never count: whoever sends signals chooses the tokens, and must not be able to stop pushes for everyone else.
+
+**Limits.** A gateway limits per registrable domain of the post office (its public suffix and one more label, so that the subdomains anyone can make with wildcard DNS count as one; names under a suffix of the private section of the Public Suffix List, which services give out to anyone, such as `github.io` or `duckdns.org`, count as that suffix, and each name there gets a part of the suffix's limits, a quarter in the reference gateway, so that one name cannot take what the others need) the handles signalled and the tokens registered per hour, the signature checks per hour and at once, the signal requests and, separately, the registrations at once, the request nonces it holds, its share of the sends at once to each push service, and the pushes to tokens that no push service has accepted a push for yet; per connecting address (per /64 for IPv6) the requests per hour and at once before authentication, the time to send the body, and the post office lookups at once; and per network the post office lookups its requests cause. IPv6 limits also apply to the wider prefixes a single provider or customer holds (in the reference gateway per /48 at four times and per /32 at sixteen times the allowance of a /64), so that addresses taken across a large block cannot multiply them. A request whose nonce the gateway holds, or that a request it is checking carries, is refused before anything else is spent on it, and the nonce of a request is recorded as soon as its signature verified, so that copies of a request, also sent at once, cost no further check. A request answered busy spends no rate, and the check of its signature is given back (in the reference gateway at most as many again as the domain's check budget, so that its checks stay bounded); a request rate-limited after its signature verified spends that check, but none of the rate that refused it. The signature checks of a registrable domain are counted only when they verify, so that requests others forge in its name cannot spend them; forgeries spend the budget of the network they come from, or of the domain of the ticket they carry. A gateway that refuses a domain refuses its subdomains too.
+
+**Pushes to new tokens.** Anyone can make handles of made-up tokens, and pushes to invalid tokens count against the gateway at the push services. The reference gateway lets a registrable domain that is not established (see below) make 10 pushes an hour to tokens no push was accepted for yet, counting only the ones the push service refuses as invalid, so the first pushes to the real devices of a new post office pass; a domain, established or not, whose pushes to such tokens were invalid more than a fifth of the time, of at least 20 within the current and the previous hour, gets one an hour until the share drops. Tokens a push was accepted for are never held up.
+
+**Fair shares.** The requests a gateway handles at once and its sends at once to each push service are not handed out first come, first served. When none is free, callers wait (2 seconds in the reference gateway) in a queue per registrable domain, and each freed slot goes to the next waiting domain in turn, however many requests or sends each has waiting: a busy post office gets no fewer turns than a quiet one, and many domains made for the purpose get one turn each, like everyone else. Registrable domains that are not established hold at most a part of the slots before the established ones (a quarter in the reference gateway). In the reference gateway a registrable domain is established once the gateway has known post offices under it for 7 days and the push services accepted its pushes for at least three devices on at least three days; it stores only these counts per domain, never which devices. Past that part, freed slots go to established domains first, so a post office the gateway has long served is never held up by more than one freed slot, however many new domains appear. While no established domain waits, new ones use every slot, so a new gateway, where every post office is new, runs at full capacity. The reference gateway also bounds who may wait for a request slot: per registrable domain 8 signal requests and 8 registrations, in all as many as there are slots, and of new domains a quarter of that; and for a send slot as many sends per registrable domain as its signal requests under way carry, and at least as many as it may hold, so that its own sends are never turned away for waiting, a send past that being answered `later` at once; the names under a private suffix together hold and have waiting at most a quarter of the slots plus the most a registrable domain may have waiting (192 of 256 by default), and may run all of them at once, where a registrable domain runs a quarter, so theirs are never turned away only within that bound; once the most a domain may have waiting reaches three quarters of the slots, they can take every slot. A full waiting room is shared max-min fairly: a newcomer takes the place of the newest waiter of the domain of the same standing with the most waiters, if it has at least two more than the newcomer's, and an established newcomer first that of a new domain with more waiters than its own. Signature checks are shared the same way (in the reference gateway twice as many at once as there are CPUs). Per registrable domain, the checks of requests with a valid ticket (see below) and of those without, which anyone can send in the domain's name, take separate slots and wait for the gateway's check slots apart, so that forgeries cannot take the post office's slots or its places in the queue: in the reference gateway 12 at once with a ticket, and 4 without, which wait for each other in turn per registrable domain.
+
+**Connections.** A gateway that accepts connections itself, without a reverse proxy, bounds them before any request: the connections and TLS handshakes at once in all and per connecting network (in the reference gateway 8,192 connections and as many handshakes, so that a stalled handshake holds only its own connection and one of its network's handshake slots; per IPv4 address or IPv6 /64 64 connections and 8 handshakes, four times that per /48, sixteen times the connections per /32). Handshakes are handed out in turn per network. The work of handshakes is bounded apart, since each costs the gateway a key exchange and a signature before the client proves anything: in the reference gateway at most half as many handshakes compute at once as there are CPUs, at least one, and a handshake holds that place only while it computes, never while it waits for the client. These places go first to handshakes resuming after the certificate lookup, once each, then to the networks (IPv4 addresses or IPv6 /48s) holding connections of established post offices kept until they hold half of the places, rounded down, but at least one (so with a single place they take it whenever they wait), then to handshakes alone of their network, first come, first served, and then to the other networks in turn, so that a post office's handshake waits for a few others, not for a flood from networks that keep several going, nor for clients that send their hello a byte at a time. Connections that carried a known post office's authenticated request are kept, within a bound: in the reference gateway at most half of all connections, of which an established registrable domain may hold an equal part among the established domains holding some, from 4 to 32, and one that is not established 2, and domains that are not established a quarter in all. Under a private suffix a name that is established holds its own, and the new names of the suffix share one part. When that bound is reached, the domain holding the most gives its least recently used connection back to its network's bound, if it holds at least two more than the domain asking. The other connections, authenticated ones over that bound included, are not kept. When a network is full, its oldest connection not kept makes room; when the gateway is full, that of the network (IPv4 address or IPv6 /48) holding the most connections not kept, of those holding as many the first to hold that many, and in an IPv6 /48 that of its /64 holding the most, so that connections opened from a few networks, or from another /64 of a post office's /48, close their own, not a post office's new one; and when no network holds more than two, as when a botnet opens one connection per address, the oldest connection not kept of all, so that a new connection lasts until as many have come after it as the gateway holds connections not kept (half of all connections once the kept ones reach their bound). A new connection is never refused. Someone behind the same IPv4 address as a post office (a carrier-grade NAT, say), or in the same IPv6 /48 with a few connections spread over other /64s, can still have a new connection of the post office closed at once, before its first request is through, while others fill the gateway; the post office's kept connections survive.
+
+**Checking before reading.** A post office signs its gateway requests with `DearPost-Body-SHA256` ([section 10.1](#101-request-signing)), so that a gateway can check the signature of a post office it knows from the headers, before it reads the body, and then reads the body within that post office's own limits. A gateway may answer an authenticated request with a ticket in `DearPost-Ticket`: an opaque value of at most 256 bytes that the post office keeps per gateway, sends back with its next requests to that gateway, and replaces whenever an answer brings a new one. A ticket tells the gateway that requests of this domain verified recently, so that it checks them before any limit of the connecting address or network: someone else on the post office's network, or behind the same address, cannot spend what the post office needs. A ticket is not a credential. Every request is still signed, and requests with a ticket whose signatures do not verify, and the lookups they cause, count against the ticket's domain; past a few of them (10, then one every minute, in the reference gateway) its tickets no longer get past the network's limits. The reference gateway makes a ticket valid for 7 days, as an HMAC of the domain and the expiry under a key derived from its master secret, so that a restart or another instance with the same secret takes it, and sends a ticket only with answers to requests that carried no valid one or one that expires within a day. A request without a ticket is checked within its network's limits, and a request of a post office the gateway does not know, or without `DearPost-Body-SHA256`, within those of its connecting address as well; its body is read before it takes any slot of its address.
+
+**Post office keys.** Before a request is authenticated anyone can name any domain, so the lookups it needs must not stand between a gateway and the post offices it serves. A post office whose request verified is known: the gateway keeps its domain key (the reference gateway on disk, so a restart needs no lookups), checks its requests without a lookup while its descriptor is valid, and looks the descriptor up again in the background. A key used recently (30 days in the reference gateway) is never evicted to make room for a new one, and the subdomains of one registrable domain may hold only a share of the known keys (64 in the reference gateway); a post office whose key cannot be kept still works, with a lookup an hour. First-time lookups, background lookups of known post offices, and lookups after a bad signature run in separate pools, so that none of them can hold up another, and each pool takes one lookup at a time per registrable domain and per connecting address. The lookups that the requests from one network cause are limited before any global limit: in the reference gateway 60 an hour (burst 5) per IPv4 /24 and IPv6 /64, four times that per IPv6 /48 and sixteen times per /32, a lookup that finds no post office counting as 4. First-time lookups are also limited per registrable domain, whoever causes them (60 an hour, burst 10, in the reference gateway), so that a wildcard domain publishing a post office under every name cannot spend the global limit, and within all that they are limited globally. Lookups that find no post office draw on a global allowance of their own first, so that naming domains without a post office does not spend what new post offices need. Background lookups are limited in lookup time per registrable domain. Concurrent lookups of one domain share one result, a domain whose lookup failed is not looked up again for a minute, and an address whose lookups under one registrable domain keep failing gets no more lookups there for that minute.
+
+**Key changes.** A lookup never makes the gateway forget the key it has. After a bad signature from a known post office the gateway looks its domain up again, at most once every 10 minutes and not within 10 minutes of any other lookup of it. A new key that the domain publishes is accepted besides the known one for an hour, and replaces it, and is stored, only once a request verifies with it. The replaced key stays accepted for 7 days, so that whoever controls the domain's DNS or web server for a while cannot lock the post office out. A known domain may change its key at most twice within 7 days: a further new key is refused, not accepted besides the known one, until 7 days after the first of those changes. So a gateway accepts at most two replaced keys, and a takeover soon after a real change of key cannot push out the key the post office changed to; the price is that a post office that changes its key a third time within a week waits for the new key to be accepted, while its replaced keys keep working. When one has to go all the same, it is the replaced key that verified a request least recently. A request that verifies with a replaced key makes the gateway look the domain up again, and once the domain publishes that key again, the next such request makes it current again, which is no change and always allowed, and drops at once the keys that were current after it and their changes: changes undone so do not count. That takes in a key the post office moved to after a takeover: should whoever holds the domain bring back a key of its own from before that move, the post office's new key is refused at once, while its key from before the takeover stays accepted for its 7 days. A post office that takes its own key back after a takeover may change its key again at once. So whoever holds the domain may change its key without limit as long as each change is undone; that is acceptable, since whoever holds the domain controls it anyway. The other side of that overlap: a key a post office replaced because it leaked stays accepted for up to 7 days, and whoever holds it can act as that post office at the gateway, which spends only its own limits and wakes only its own devices. A change of a known domain key is a security event ([section 5.1](#51-finding-a-post-office)): the gateway logs every one, at most once a minute per registrable domain.
+
+The reference gateway answers a signal at once and keeps no queue: the post office holds every signal until it is answered, so a restart of the gateway loses nothing.
+
+### 11.6. Key schedule
+
+The reference gateway keeps two secrets on disk: the 64-byte seed of its signing key and a 32-byte master secret. Every other key is derived from the master secret, so keys rotate by themselves and all instances of a gateway that share the two files agree without coordination:
+
+- epoch `e = floor(unix_time / 604800)`, one week;
+- KEM seed of epoch `e` = `HKDF-SHA256(master, empty salt, "DearPost-v0.1:push-kem-seed" || be32(e))`, 32 bytes, with `kem_key_id = e`;
+- key of a handle = `HKDF-SHA256(master, salt of the handle, "DearPost-v0.1:push-handle-key" || be32(e))`, 32 bytes.
+
+The gateway accepts tokens sealed to the previous, current and next epoch's key, and handles made with the next epoch's key as well as older ones, so instances whose clocks differ a little around the weekly change agree. A descriptor is valid until one hour before the epoch after next begins. A new master secret makes all earlier handles useless: the gateway answers them `later`, because it cannot tell a new secret from a wrongly configured one, until the devices register again (within a week). A new signing key no longer matches the key the apps pin. A gateway therefore creates its secrets once, in an explicit step, and refuses to start when either of them is missing instead of creating a new one.
+
+### 11.7. Platform delivery
+
+**Apple (iOS, macOS): background notifications.**
+
+- HTTP/2 to APNs with token authentication: an ES256 JWT with the team id as `iss` and the key id as `kid`, reused for 50 minutes (Apple refuses tokens older than an hour and tokens renewed too often).
+- Headers `apns-push-type: background`, `apns-priority: 5`, `apns-topic: <app>`, `apns-expiration` seven days ahead; payload `{"aps":{"content-available":1}}`.
+- Not alert notifications. An alert is shown at once, which breaks the delivery hour. Hiding it needs a notification service extension with Apple's filtering entitlement, which is granted rarely and fails open: if the extension does not finish in time, the alert is shown. An empty alert such as "you have mail" is exactly the instant notification DearPost does not send.
+- The cost: iOS rations background notifications, holds them in Low Power Mode and does not deliver them to an app the user swiped away. The app therefore also fetches with Background App Refresh and whenever it is opened, and its items wait in the post office for up to 7 days.
+
+**Android: FCM data messages.**
+
+- FCM HTTP v1 with an OAuth 2.0 access token obtained with the service account (an RS256 JWT for the scope `https://www.googleapis.com/auth/firebase.messaging`), reused until five minutes before it expires.
+- A data-only message `{"dearpost": "check"}` with `android.priority` `NORMAL`, `ttl` seven days, `collapse_key` `dearpost` and `restricted_package_name` set to the app.
+- Normal, not high priority. High priority is meant for messages that show something to the user at once; Android lowers the priority of apps that use it without showing a notification. A normal message arrives at once when the device is awake and in the next maintenance window when it dozes, in time for a delivery hour. The collapse key keeps one waiting wake-up per device.
+
+### 11.8. Post office behaviour
+
+- A post office signals a device when it stores an item for it ([section 8.2](#82-direct-pass-and-cache)) and the device has a handle. Every accepted item is stored first, including one passed at once to a connected device.
+- It also signals a device whose stock of one-time prekeys runs low ([section 13.5](#135-prekey-claims)).
+- A device that holds an open stream gets the item through it. If the item is still not acknowledged a minute later, the connection is probably dead (a phone that fell asleep with its socket open), and the device is signalled.
+- Just before signalling, the post office checks that the device still has items it has not acknowledged, or still needs prekeys. A device that fetched meanwhile is not woken.
+- Waiting signals are kept in a durable outbox with at most one entry per device, written in the same transaction that stores the item, so a crash loses none. An item that arrives while a signal is in flight keeps the entry, and the device is signalled again once the window allows.
+- Signals are sent in requests of at most 100 handles, grouped by gateway and by the domain that signs. `later` moves the entry to the time given. Once an entry has had three unsuccessful attempts in a row (`later` answers, failed requests, 429 or 503), every further `later` waits at least as long as a failure would, growing in the same way, so that a push service outage does not keep a post office signalling every few seconds. A failed request, 429 or 503 is retried with exponential backoff and jitter, from 15 seconds up to 30 minutes. An entry not sent within 24 hours is dropped; the items stay in the cache, and the device gets them at its next fetch.
+- A post office forgets a handle when it expires, when the gateway answers `gone`, when the device registers another one or removes it, and when the device leaves the address record.
+- A post office signals only through gateways its operator configured, and registers tokens only with them.
+
+### 11.9. What a gateway sees and stores
+
+| Data | Seen | Stored |
+|---|---|---|
+| Push token, platform and app of a device | At registration and at each signal | Only inside handles, which post offices hold |
+| Domain of the post office that signals | Yes | Time of the last push per post office and device, under a keyed hash, in memory for one to two windows; the domain key of each post office whose request verified, and after a change of key up to two previous ones for 7 days, with the descriptor's expiry, the times of its first verified request, of its last request, of the last use of each key and of its key changes within 7 days, and per registrable domain (per name under a private suffix) how many devices and days, up to three, its pushes were accepted for, with the last day counted, bounded, on disk in the reference gateway, dropped after 90 days without a request |
+| Tokens the push service no longer knows, or accepted a push for | Yes | Keyed hash and time, in memory, bounded; keyed hashes of the up to three devices that count for a registrable domain's standing, each counting for one domain only while that domain is known, in memory |
+| Pushes per registrable domain to tokens no push was accepted for | Yes | How many, and how many were invalid, in the current and the previous hour, in memory, bounded |
+| Addresses, senders, envelope ids, letter content | Never | Never |
+| IP addresses | While connected | Never logged; connection counts and rate limits per address and network (IPv4 address and /24, IPv6 /64, /48 and /32), in memory only |
+| Gateway secrets | | Signing key seed and master secret, on disk |
+
+The keyed hashes use a random key per process that is never written down. A restart forgets everything in memory, which costs at most one extra push per device; the post office keys on disk are public keys that anyone can look up, so a gateway that cannot read them starts without them.
+
+**Shared resources.** Anyone can connect and name any domain, and anyone with a domain can run a post office. Every resource a gateway shares therefore has a bound per consumer (connecting address or network, registrable domain) in front of any global bound, and a global bound delays only parties that are new or over their share, never post offices within their limits. Tables are capped in memory; a full table drops entries rather than refusing requests. Under a private suffix, each name gets a quarter of what the table gives a registrable domain, and all names together no more than one registrable domain: its budgets, and as many slots held and waiting together as one domain may hold and have waiting. So four names made for the purpose can take all of a suffix's limits; a post office on a domain of its own is not affected, which is why a home post office does better with one. Lookups at once are the exception: one per name, four for the suffix. The reference gateway:
+
+| Resource | Used by | Per consumer | Global | When full |
+|---|---|---|---|---|
+| Connections and TLS handshakes, without a reverse proxy | Any address | 64 connections and 8 handshakes at once per address or IPv6 /64, four times that per /48, sixteen times the connections per /32; handshakes in turn per network, 10 s each | 8,192 connections and as many handshakes; half as many handshakes computing at once as CPUs, at least one, fairly per network | The oldest connection not kept goes, of the network if it is full, else of the network (IPv4 address or IPv6 /48, and in a /48 its /64) holding the most, or of all when none holds more than two; a new connection is never refused. A stalled handshake holds only its own connection and one of its network's handshake slots |
+| Kept connections of post offices | Post offices whose request verified | An established registrable domain an equal part among the established domains holding some, 4 to 32; one that is not established 2 | Half of the connections; a quarter of that for domains that are not established | The domain holding the most gives back its least recently used one |
+| Requests before authentication | Requests of unknown post offices, or without `DearPost-Body-SHA256` | 360,000 an hour (burst 2,000) and 16 at once per address or IPv6 /64, four and sixteen times that per /48 and /32; 5 s for the body, read before a slot is taken | 262,144 per tier tracked | That network waits; post offices with a ticket are checked first |
+| Signature checks | Any address naming a domain, with a nonce the gateway does not hold | With a ticket: 10 failures, then 60 an hour, per registrable domain of the ticket; without one, the network's lookup budget, 1 per failure, paid before the check and given back when it verifies. In every case 720,000 checks an hour (burst 24,000) per registrable domain, spent only by checks that verify, and at once 12 with a ticket and, apart from them, 4 without | Twice the CPUs at once, in turn per registrable domain, established ones first; 100,000 domains tracked | `rate-limited` for that network, or `busy` for that domain |
+| First-time lookups | Any address naming any domain | 1 at once per address and per registrable domain; 60 an hour (burst 5) per IPv4 /24 or IPv6 /64, 240 per /48, 960 per /32, failures count 4; 60 an hour (burst 10) per registrable domain | 24 at once; 3,600 an hour (burst 60), failures first from an allowance of their own of the same size | New post offices wait; known ones use other pools |
+| Lookups after a bad signature | Any address naming a known domain | 1 at once per address and per registrable domain; the network budget; once per known domain every 10 minutes | 8 at once | A post office whose key changed waits; its old key still works |
+| Background lookups of known post offices | Known post offices, started by the gateway | 1 at once and 60 s of lookup time an hour per registrable domain | 64 at once; 1,024 waiting up to 30 s | Refreshes wait; requests use the key the gateway has |
+| Looked-up keys no request verified yet | Any address naming a domain with a descriptor | The network budget | 4,096, an hour each | The oldest goes; that post office is looked up once more |
+| Known keys | Post offices whose request verified | 64 per registrable domain | 20,000; a key used within 30 days is never evicted | A new post office is looked up once an hour |
+| Bodies of known post offices | Post offices whose signature verified from the headers | Within the checks at once per registrable domain (12 with a ticket, 4 without), 5 s each | — | `busy` for that post office |
+| Request slots | Post offices | 8 signal and 4 registration requests at once per registrable domain, up to 8 of each waiting | 512, in turn per registrable domain; past 128 held by domains that are not established, established ones first; 512 waiting, 128 of them new, shared max-min fairly; 2 s wait | `busy`, retried |
+| Signals and registrations | Post offices | 1,000,000 handles and 200,000 registrations an hour per registrable domain | 100,000 domains tracked | That domain waits |
+| Replay nonces | Post offices | A quota per registrable domain from its rate limits, at most a quarter of the cache | 1,048,576 over two 20-minute generations | The older generation goes early; the clock window still applies |
+| Sends to a push service | Post offices | A quarter of the slots per registrable domain; waiting, as many as its requests under way carry, at least a quarter | 256, in turn per registrable domain; past 64 held by domains that are not established, established ones first; 2 s wait | `later` |
+| Pushes to tokens never accepted | Post offices, with handles of any token | 10 invalid ones an hour per registrable domain that is not established; one an hour for any domain with more than a fifth invalid | 1,048,576 accepted tokens remembered; 100,000 domains counted | `later`; tokens a push was accepted for are not affected |
+| Push service quotas | Post offices, through the sends | One push per device and post office per window; the signal rate and send share | The sends at once: about 100,000 to 300,000 calls a minute at usual latencies, below FCM's default project quota | `later` with the push service's wait; never an outage, since it may be about one device |
+| Push windows, dead tokens | Post offices | One window per post office and device | 1,048,576 each | One extra push, or one more call to the push service |
+| Circuit breaker per app | Failures of the push service that hold for every device | — | — | `later` for that app until a probe succeeds |
 
 ## 12. Old email
 
@@ -829,7 +1033,7 @@ A report is a signed signal "this address sends unwanted letters", without conte
 
 ### 13.5. Prekey claims
 
-Prekeys are handed out only to authenticated devices and post offices. A requester that claims prekeys without delivering an envelope gets increasing delays. When a device's stock runs low, its post office wakes it to refill.
+Prekeys are handed out only to authenticated devices and post offices. A requester that claims prekeys without delivering an envelope gets increasing delays. When a device's stock runs low, its post office wakes it to refill: through its stream if it is connected, otherwise with a push signal ([section 11.8](#118-post-office-behaviour)).
 
 ## 14. What a post office sees and stores
 
@@ -852,7 +1056,8 @@ Prekeys are handed out only to authenticated devices and post offices. A request
 | Closed addresses on hosted domains | Yes | While closed |
 | Move pointers of closed addresses | Yes | While closed, at most 90 days after the closure |
 | Hashes of blocked senders | Yes | Until the user unblocks |
-| Opaque push handles | Yes | Yes |
+| Opaque push handles, with their gateway and expiry | Yes | Until replaced, removed, reported `gone` or expired (at most 30 days) |
+| Waiting push signals (device, due time, attempts) | Yes | Until sent, at most 24 hours |
 | Key transparency tree and roots | Yes | Yes, bounded ([section 16.10](#1610-storage)) |
 | Previous versions of address records | Yes | 30 days |
 | IP addresses | While connected | Never logged |

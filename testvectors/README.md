@@ -21,3 +21,11 @@ ML-DSA and CryptoKit's Ed25519 signatures are randomized, so signatures are chec
 5. Write and parse the same owner TXT record of a hosted domain ([section 5.3](../PROTOCOL.md#53-domains-hosted-for-their-owners)).
 6. Decode the `move_pointer` and the `address-closed` error answer that carries it, encode them again to the same bytes, produce the same `pointer_signed` and verify the pointer with Bob's identity key ([section 6.8](../PROTOCOL.md#68-moving-to-another-post-office)).
 7. Compute the same App Attest `client_data_hash` from `binding` (the `register` binding) and `device_token`, and `client_data_hash_without_token` from the binding alone ([section 9.1](../PROTOCOL.md#91-registration)).
+
+## Push gateway
+
+`push-v0.1.json` is written by `go run ./go/cmd/dearpost-vectors gen-push`. It holds a push gateway with fixed keys (PROTOCOL.md, section 11). Every client implementation must:
+
+1. Derive `kem_public` from `kem_seed`, decode the descriptor, re-encode it to the same bytes, produce `descriptor_signed` and verify the signature with the key derived from `signing_seed`.
+2. Build the HPKE info string `info` for `office_domain` and open `sealed` with `kem_seed`: the plaintext is `cbor`.
+3. Seal a push token with the descriptor for `office_domain` that `go run ./go/cmd/dearpost-vectors open-push <file>` opens.
