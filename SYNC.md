@@ -406,6 +406,8 @@ schedule      = { "every": 1 / 6 / 24, "at": 0..1439 }    ; hours between delive
 
 The delivery hour is the person's choice, so every device follows it; it never reaches a post office.
 
+Each address of a person synchronises on its own, with keys from its own recovery root. An app that holds several addresses has one schedule for all of them: the one with the newest stamp among their settings. When the owner changes it, or an address brings a newer one, the app writes it, with its stamp, to the settings of every address it holds.
+
 ## 7. View
 
 A device derives everything it shows from its state, with what its held letters caused left out (section 7.1). The reference implementation is `devicesync.ViewOf`.

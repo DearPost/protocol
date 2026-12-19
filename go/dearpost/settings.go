@@ -112,8 +112,9 @@ type SettingsResponse struct {
 	// DefaultSettings apply).
 	Settings *AddressSettings `cbor:"settings,omitempty"`
 	// OldEmailHere is true when this post office receives old email for
-	// the address's domain. It is false on a mixed domain, whose old email
-	// goes to another provider; the settings then have no effect.
+	// the address. It is false on a mixed domain, whose old email goes to
+	// another provider, and for an address whose ordinary mailbox stays on
+	// the mail server in front; the settings then have no effect.
 	OldEmailHere bool `cbor:"old_email_here"`
 	// Languages the post office can write refusals in.
 	Languages []string `cbor:"languages"`
