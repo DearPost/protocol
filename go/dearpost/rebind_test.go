@@ -298,7 +298,7 @@ func FuzzParseDomainOwnerTXT(f *testing.F) {
 // it with another active_from, and no other.
 func TestAdoptCert(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	d, err := NewDevice("vera.lind@writeme.here", nil, now)
+	d, err := NewDevice("vera.lind@mail.example", nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,8 +306,8 @@ func TestAdoptCert(t *testing.T) {
 	if err := d.SetActiveFrom(uint64(now.Add(20 * time.Minute).Unix())); err != nil {
 		t.Fatal(err)
 	}
-	other, _ := NewDevice("vera.lind@writeme.here", d.Identity, now)
-	stranger, _ := NewDevice("vera.lind@writeme.here", nil, now)
+	other, _ := NewDevice("vera.lind@mail.example", d.Identity, now)
+	stranger, _ := NewDevice("vera.lind@mail.example", nil, now)
 	tampered := held
 	tampered.ActiveFrom++
 	for name, c := range map[string]DeviceCertificate{"another device": other.Cert, "another identity": stranger.Cert, "tampered": tampered} {

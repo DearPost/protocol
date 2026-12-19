@@ -252,7 +252,7 @@ func TestJoinOfFullStatesDecodes(t *testing.T) {
 // certificate is malformed: no peer could decode a state holding it.
 func TestLetterFromMustBeNormalized(t *testing.T) {
 	head := enc(map[string]any{"type": TypeLetter, "content": vhash("content", "u"), "size": uint64(1),
-		"from": "Xenia@WriteMe.here", "to": vOwn, "written": uint64(1), "sender": vhash("key", "F1")})
+		"from": "Xenia@Mail.Example", "to": vOwn, "written": uint64(1), "sender": vhash("key", "F1")})
 	tree, err := decodeTree(head)
 	if err != nil {
 		t.Fatal(err)

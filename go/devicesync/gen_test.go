@@ -8,7 +8,7 @@ import (
 
 // Small pools, so that random states share addresses, keys and letters.
 var (
-	poolAddr  = []string{"xenia@writeme.here", "bob@b.test", "carol@calmletters.net"}
+	poolAddr  = []string{"xenia@mail.example", "bob@b.test", "carol@letters.example"}
 	poolFP    = makeFPs(6)
 	poolEnv   = makeEnvs(6)
 	poolTok   = makeToks(3)
@@ -97,7 +97,7 @@ func randHead(r *rand.Rand, id EnvelopeID) *LetterHead {
 	typ := pick(r, []string{TypeLetter, TypeLetter, TypeLetter, TypeOldEmail, TypeReturned, "postcard"})
 	m := map[string]any{
 		"type": typ, "content": sha256Of(id[:], []byte{byte(r.IntN(2))}), "size": uint64(r.IntN(5000)),
-		"from": pick(r, poolAddr), "to": "owner@writeme.here", "written": uint64(1_800_000_000 + r.IntN(100)),
+		"from": pick(r, poolAddr), "to": "owner@mail.example", "written": uint64(1_800_000_000 + r.IntN(100)),
 	}
 	if typ == TypeLetter {
 		fp := pick(r, poolFP)

@@ -14,10 +14,10 @@ import (
 // about them. Fill computes the outputs.
 
 const (
-	vX   = "xenia@writeme.here"
+	vX   = "xenia@mail.example"
 	vB   = "bob@b.test"
-	vC   = "carol@calmletters.net"
-	vOwn = "owner@writeme.here"
+	vC   = "carol@letters.example"
+	vOwn = "owner@mail.example"
 	// VectorTime is the clock of the first step of every scenario:
 	// 2027-01-15T08:00:00Z in milliseconds.
 	VectorTime Stamp = 1_800_000_000_000
@@ -862,7 +862,7 @@ func mergeCases() []MergeCase {
 		inv := func(addr, key, via string) *State {
 			return vstate(withInvitation("I1", joinInvitation(created(1), claim(3, addr, key, via))), withLetter(via, letterFrom(via, addr, key)))
 		}
-		both("answers-tie-address-by-encoding", "5.4; 6.5", "Two answers to one invitation at the same stamp: the address with the smaller encoding is the answer. The encoding puts the length first, so xenia@writeme.here (18 bytes) wins over carol@calmletters.net (21 bytes), although carol sorts first as text.",
+		both("answers-tie-address-by-encoding", "5.4; 6.5", "Two answers to one invitation at the same stamp: the address with the smaller encoding is the answer. The encoding puts the length first, so xenia@mail.example (18 bytes) wins over carol@letters.example (21 bytes), although carol sorts first as text.",
 			inv(vX, "K1", "LX"), inv(vC, "K2", "LC"),
 			&Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact, InvitationMatched: ptrB(true)}, {Address: vC, Absent: true}}})
 	}
@@ -985,7 +985,7 @@ func decodingCases() []DecodeCase {
 		{Name: "float-stamp", What: "item", Data: contactItemRaw(vX, "a1646e616d6582fb41da2d0e1bc00000"+"6558656e6961"), Valid: false},
 		{Name: "integer-not-in-shortest-form", What: "item", Data: contactItemRaw(vX, "a1646e616d65821b"+fmt.Sprintf("%016x", uint64(5))+"6558656e6961"), Valid: false},
 		{Name: "invalid-utf8", What: "item", Data: contactItemRaw(vX, "a1646e616d65821b"+fmt.Sprintf("%016x", t)+"62c328"), Valid: false},
-		{Name: "address-not-normalized", What: "item", Data: item(KindContact, "Xenia@writeme.here", map[string]any{}), Valid: false},
+		{Name: "address-not-normalized", What: "item", Data: item(KindContact, "Xenia@mail.example", map[string]any{}), Valid: false},
 		{Name: "contact-with-nothing", What: "item", Data: contactItem(map[string]any{}), Valid: true},
 		{Name: "stamp-zero", What: "item", Data: contactItem(map[string]any{"name": []any{uint64(0), "X"}}), Valid: false},
 		{Name: "stamp-after-2100", What: "item", Data: contactItem(map[string]any{"name": []any{uint64(MaxStamp) + 1, "X"}}), Valid: false},
@@ -1011,7 +1011,7 @@ func decodingCases() []DecodeCase {
 		{Name: "letter-head-with-a-new-field", What: "item", Data: item(KindLetter, env[:], map[string]any{"head": map[string]any{
 			"type": TypeLetter, "content": vhash("content", "L1"), "size": uint64(10), "from": vX, "to": vOwn, "written": uint64(1), "x_mood": "calm"}, "received": t}), Valid: true},
 		{Name: "letter-from-not-normalized", What: "item", Data: item(KindLetter, env[:], map[string]any{"head": map[string]any{
-			"type": TypeLetter, "content": vhash("content", "L1"), "size": uint64(10), "from": "Xenia@WriteMe.here", "to": vOwn, "written": uint64(1)}, "received": t}), Valid: false},
+			"type": TypeLetter, "content": vhash("content", "L1"), "size": uint64(10), "from": "Xenia@Mail.Example", "to": vOwn, "written": uint64(1)}, "received": t}), Valid: false},
 		{Name: "old-email-from-any-address", What: "item", Data: item(KindLetter, env[:], map[string]any{"head": map[string]any{
 			"type": TypeOldEmail, "content": vhash("content", "L1"), "size": uint64(10), "from": "John.Doe+news@Mail.test", "to": vOwn, "written": uint64(1)}, "received": t}), Valid: true},
 		{Name: "letter-head-without-received", What: "item", Data: item(KindLetter, env[:], map[string]any{"head": map[string]any{
@@ -1082,7 +1082,7 @@ func fullState() *State {
 	r.RenameDevice(tick(), vDev("phone"), "Phone")
 	r.SetSchedule(tick(), 6, 480)
 	r.SetExt(tick(), vB, "x_color", "blue")
-	r.SetRelation(tick(), "dora@writeme.here", RelationBlocked)
+	r.SetRelation(tick(), "dora@mail.example", RelationBlocked)
 	s := r.State
 	s.Others[OtherKey{Kind: "reminder", ID: string(enc(uint64(7)))}] = Ext{"text": {T: tick(), V: enc("call")}}
 	return s

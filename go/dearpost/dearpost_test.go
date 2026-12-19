@@ -8,9 +8,9 @@ import (
 
 func TestNormalizeAddress(t *testing.T) {
 	good := map[string]string{
-		"Anna@WriteMe.Here": "anna@writeme.here",
+		"Anna@Mail.Example": "anna@mail.example",
 		"a.b-c_d@x.org":     "a.b-c_d@x.org",
-		"abc@fruity.email":  "abc@fruity.email",
+		"abc@mail.example":  "abc@mail.example",
 	}
 	for in, want := range good {
 		got, err := NormalizeAddress(in)

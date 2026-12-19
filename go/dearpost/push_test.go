@@ -71,14 +71,14 @@ func TestPushTokenSealOpen(t *testing.T) {
 	now := time.Now()
 	_, kem, d := testGateway(t, now)
 	tok := PushToken{Platform: PushPlatformAPNs, Token: bytes.Repeat([]byte{0xab}, 32), App: "app.dearpost.ios", Sandbox: true, Time: uint64(now.Unix())}
-	s, err := SealPushToken(d, "writeme.here", tok)
+	s, err := SealPushToken(d, "mail.example", tok)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.KEMKeyID != 42 {
 		t.Fatalf("key id %d", s.KEMKeyID)
 	}
-	got, err := OpenPushToken(kem.Seed, "writeme.here", s)
+	got, err := OpenPushToken(kem.Seed, "mail.example", s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,38 +90,38 @@ func TestPushTokenSealOpen(t *testing.T) {
 		t.Fatal("token opened for another post office")
 	}
 	// Domains are case insensitive: the binding is to the lowercase name.
-	upper, err := SealPushToken(d, "WriteMe.Here", tok)
+	upper, err := SealPushToken(d, "Mail.Example", tok)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenPushToken(kem.Seed, "writeme.here", upper); err != nil {
-		t.Fatalf("token sealed for WriteMe.Here: %v", err)
+	if _, err := OpenPushToken(kem.Seed, "mail.example", upper); err != nil {
+		t.Fatalf("token sealed for Mail.Example: %v", err)
 	}
-	if _, err := OpenPushToken(kem.Seed, "WRITEME.HERE", s); err != nil {
-		t.Fatalf("opened as WRITEME.HERE: %v", err)
+	if _, err := OpenPushToken(kem.Seed, "MAIL.EXAMPLE", s); err != nil {
+		t.Fatalf("opened as MAIL.EXAMPLE: %v", err)
 	}
 	if !bytes.Equal(PushTokenInfo("B.Test"), PushTokenInfo("b.test")) {
 		t.Fatal("info depends on case")
 	}
 	// Bound to the gateway key.
 	other, _ := NewPrekeyPair()
-	if _, err := OpenPushToken(other.Seed, "writeme.here", s); err == nil {
+	if _, err := OpenPushToken(other.Seed, "mail.example", s); err == nil {
 		t.Fatal("token opened with another key")
 	}
 	// Integrity.
 	bad := s
 	bad.Ciphertext = append([]byte(nil), s.Ciphertext...)
 	bad.Ciphertext[3] ^= 1
-	if _, err := OpenPushToken(kem.Seed, "writeme.here", bad); err == nil {
+	if _, err := OpenPushToken(kem.Seed, "mail.example", bad); err == nil {
 		t.Fatal("tampered token opened")
 	}
 	// Two seals of the same token share nothing.
-	s2, _ := SealPushToken(d, "writeme.here", tok)
+	s2, _ := SealPushToken(d, "mail.example", tok)
 	if bytes.Equal(s.Enc, s2.Enc) || bytes.Equal(s.Ciphertext, s2.Ciphertext) {
 		t.Fatal("sealing is not randomized")
 	}
 	// Invalid tokens are refused before sealing.
-	if _, err := SealPushToken(d, "writeme.here", PushToken{Platform: "webpush", Token: []byte{1}, App: "x"}); err == nil {
+	if _, err := SealPushToken(d, "mail.example", PushToken{Platform: "webpush", Token: []byte{1}, App: "x"}); err == nil {
 		t.Fatal("unknown platform sealed")
 	}
 }
@@ -192,7 +192,7 @@ func FuzzOpenPushToken(f *testing.F) {
 	now := time.Now()
 	_, kem, d := testGateway(f, now)
 	tok := PushToken{Platform: PushPlatformFCM, Token: []byte("abc:def"), App: "app.dearpost.android", Time: uint64(now.Unix())}
-	s, err := SealPushToken(d, "writeme.here", tok)
+	s, err := SealPushToken(d, "mail.example", tok)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func FuzzOpenPushToken(f *testing.F) {
 		if Unmarshal(data, &s) != nil {
 			return
 		}
-		got, err := OpenPushToken(kem.Seed, "writeme.here", s)
+		got, err := OpenPushToken(kem.Seed, "mail.example", s)
 		if err == nil && got.Check() != nil {
 			t.Fatal("opened an invalid token")
 		}

@@ -147,7 +147,7 @@ func (s *sim) step() {
 			copy(id[:], h)
 		}
 		m := map[string]any{"type": TypeLetter, "content": sha256Of(id[:]), "size": uint64(100), "from": addr,
-			"to": "owner@writeme.here", "written": uint64(now / 1000), "sender": fp[:]}
+			"to": "owner@mail.example", "written": uint64(now / 1000), "sender": fp[:]}
 		if r.IntN(3) == 0 && len(d.State.Invitations) > 0 {
 			var toks []Token
 			for t := range d.State.Invitations {
