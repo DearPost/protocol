@@ -5,12 +5,14 @@ DearPost is calm, end-to-end encrypted mail for the people you care about: only 
 This repository holds the open protocol:
 
 - [PROTOCOL.md](PROTOCOL.md): the specification, draft v0.1.
+- [SYNC.md](SYNC.md): synchronisation between a person's own devices, draft v0.1.
 - [go/](go/): the reference implementation in Go:
   - `dearpost`: protocol objects and cryptography: letters and envelopes, old email sealed by a post office, acceptances that tell replies from first letters, reports and address settings;
   - `kt`: key transparency (section 16): the sparse Merkle tree and its proofs, head rules, the sender's verifier, the owner's monitor, the witness's audit of an epoch, gossip checks and evidence;
   - `vrf`: ECVRF-EDWARDS25519-SHA512-TAI (RFC 9381), tested against the RFC's vectors;
+  - `devicesync`: the state a person's devices share and merge, its encoding and the local network transport (SYNC.md);
   - `client`: a simple client that verifies every lookup against the log before it seals a letter, and keeps what it verified in a file (`LoadKT`).
-- [testvectors/](testvectors/): cross-implementation vectors: `v0.1.json` for objects, signatures and sealing, `kt-v0.1.json` for key transparency, `oldmail-v0.1.json` for old email, settings, acceptances and reports.
+- [testvectors/](testvectors/): cross-implementation vectors: `v0.1.json` for objects, signatures and sealing, `registration-v0.1.json`, `push-v0.1.json` and `prekeys-v0.1.json` for registration, the push gateway and prekey stocks, `kt-v0.1.json` for key transparency, `oldmail-v0.1.json` for old email, settings, acceptances and reports, and `sync/` for device sync.
 
 ## Cryptography at a glance
 

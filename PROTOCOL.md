@@ -5,6 +5,8 @@
 
 DearPost is an open protocol for calm, end-to-end encrypted letters between people. Anyone can run a post office on their own domain. Post offices exchange sealed envelopes over HTTPS. Only the recipient's devices can open them.
 
+Synchronisation between a person's own devices, in which post offices take no part, is specified in [SYNC.md](SYNC.md).
+
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be interpreted as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174).
 
 ## Contents
@@ -267,6 +269,8 @@ Each person has one identity key: a hybrid signing key pair. The private part is
 
 An **identity fingerprint** is `SHA-256(cbor(identity_public_key))`, shown to people as a QR code and as 12 groups of 5 digits.
 
+Each person also has a **recovery root**: 32 random bytes made on the first device together with the identity key. It is kept and travels like the identity key: in the platform keychain, in the recovery code (section 6.7), and to a new device from the device that confirms it (section 6.5). It is never sent to a post office. Device synchronisation derives its keys from it ([SYNC.md section 4.1](SYNC.md#41-keys)).
+
 ### 6.2. Device certificate
 
 ```
@@ -366,6 +370,7 @@ Adding a device is a loud event:
 2. If the user confirms the new device on an existing device (one tap), `active_from` is the current time.
 3. Otherwise `active_from` is 24 hours later. Senders MUST NOT seal letters to a device before its `active_from`.
 4. All existing devices show "A new device was added" with the device type and time.
+5. The device that confirmed the new device, or without a confirmation the device that signed its certificate once `active_from` has passed, sends it the recovery root (section 6.1): a letter of type `device-setup` from and to the own address, sealed only to the new device, with an empty body, no photos and the `recovery_root`. The new device accepts it only from an active, not revoked device of its own address record, keeps the root in its keychain, and never shows, stores or synchronises the letter. A device that already has the root from the platform keychain (two Apple devices on one account) ignores it. So a second Android device, and the devices of a person who has an iPhone and an Android phone, get the root.
 
 This prevents someone with a few minutes of access to an unlocked phone from silently adding a device.
 
@@ -375,7 +380,7 @@ Any device of the same person can revoke another by adding its `device_id` to `r
 
 ### 6.7. Losing everything and rebinding an address
 
-Normally a lost phone does not change the identity: the identity key comes back from the platform keychain or from the optional recovery code. Rebinding an address to a **new** identity key is needed only when all of these are lost. Only the registration account proves the owner here ([section 9.1](#91-registration)), so the rebind is slow, loud and can be cancelled by the old identity.
+Normally a lost phone does not change the identity: the identity key comes back from the platform keychain or from the optional recovery code, which carries the identity key and the recovery root (section 6.1). Rebinding an address to a **new** identity key is needed only when all of these are lost. Only the registration account proves the owner here ([section 9.1](#91-registration)), so the rebind is slow, loud and can be cancelled by the old identity.
 
 ```
 rebind = {
@@ -449,14 +454,15 @@ move-pointer = {
 ```
 letter = {
   "v": "0.1",
-  "type": "letter" / "move",
+  "type": "letter" / "move" / "device-setup",
   "from": tstr,                      ; sender address
   "to": tstr,                        ; exactly one recipient address
   "written": uint,                   ; Unix time, rounded to the minute
   "body": tstr,                      ; UTF-8 plain text
   "photos": [* photo],
   "invite_token": bstr,              ; optional, see 7.5
-  "move_to": tstr                    ; type "move" only
+  "move_to": tstr,                   ; type "move" only
+  "recovery_root": bstr .size 32     ; type "device-setup" only (section 6.5)
 }
 
 photo = {
@@ -517,7 +523,7 @@ The recipient's device opens an envelope of kind `old-email` as described in [se
 
 1. Finds its entry in `keys`, opens `K` with the private part of the named prekey, and deletes that private part.
 2. Decrypts the ciphertext and verifies the sender certificate against the sender's identity key and the letter signature against the sender device key.
-3. Checks that `letter.to` is its own address and that `envelope_id` has not been seen before. Duplicates are discarded silently.
+3. Checks that `letter.to` is its own address, that `letter.from` is exactly the `address` of the sender certificate (both normalised, [section 4.1](#41-syntax)), and that `envelope_id` has not been seen before. A letter that fails any of these, a duplicate included, is discarded silently.
 4. Applies trust on first use: if the sender's identity key differs from the one remembered for that address, the client MUST show a prominent warning.
 
 ### 7.4. Maximum size
@@ -630,7 +636,7 @@ An envelope does not always reach every device of the recipient. The post office
 - A client SHOULD synchronise directly over the local network when the devices are near each other.
 - A client SHOULD also synchronise through an end-to-end encrypted copy in the user's own cloud storage (for example iCloud or Google Drive) when the user has more than one device. The key for this copy is kept in the platform's end-to-end encrypted keychain, next to the identity key ([section 6.1](#61-identity-key)). The storage provider sees only sizes and times.
 - A letter that arrives by synchronisation is shown at the device's next delivery hour, like any other letter.
-- The format of the encrypted copy is client-specific. Interoperability between clients of different vendors on one user's devices is out of scope for v0.1.
+- What the devices share, how they merge it, the local network protocol and the format of the encrypted copy are specified in [SYNC.md](SYNC.md). Clients MUST follow it, so devices of different platforms and vendors of one person synchronise with each other.
 
 ## 9. Client API
 
@@ -736,7 +742,7 @@ request = {
 }
 ```
 
-The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes. Every answer carries an HTTP `Date` header from the clock the post office checks request times and signs tree heads with: a device compares it with its own clock to tell a wrong device clock from a refusal ([section 16.8](#168-monitoring-by-the-owner)).
+The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes. Every answer, an error included, carries the post office's time from the clock it checks request times and signs tree heads with, twice: in the HTTP `Date` header and, as a Unix time, in a `DearPost-Time` header. A device compares it with its own clock to tell a wrong device clock from a refusal ([section 16.8](#168-monitoring-by-the-owner)). A client keeps the offset between it and its own clock and uses the corrected time for its requests. For the stamps of device synchronisation it never goes more than 24 hours ahead of its own clock, so a post office with a wrong time cannot freeze them ([SYNC.md section 5.1](SYNC.md#51-hybrid-logical-clock)).
 
 Limits that apply before a request is authenticated count network sources: the address of the client, or, behind reverse proxies the post office trusts, the right-most address in `X-Forwarded-For` that is not one of them. IPv4 clients are counted per address, IPv6 clients per /64. Sources are kept in memory only, never stored or logged. A limit that would lock a device out of something it is entitled to (its own history, [section 16.8](#168-monitoring-by-the-owner)) counts only requests that fail authentication, never those that pass it.
 

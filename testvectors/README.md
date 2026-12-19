@@ -77,3 +77,14 @@ There is at least one failing case for each of the 8 checks. The `generation-*` 
 5. Turn `old_email.dirty_header` into `old_email.sanitized`: invalid UTF-8 becomes U+FFFD; C0 and C1 controls other than tab and the bidirectional controls are dropped.
 
 Post office implementations that use the reference forms also reproduce `old_email.envelope_id` from `old_email.id_key`, the acceptance tags from `acceptance.a_key` and `acceptance.b_key`, the keys of key epoch `acceptance.epoch`, with `acceptance.expires`, and the delivery tag and report tags in `tags` from the keys there ([section 13.3](../PROTOCOL.md#133-reports)). A post office that seals old email can check its envelopes with `go run ./go/cmd/dearpost-vectors open-old-email <file>`, which opens a hex envelope sealed to Bob's last-resort prekey and signed with the `b.test` domain key.
+
+## Device sync
+
+`sync/` holds the vectors of [SYNC.md](../SYNC.md), written by `go run ./cmd/dearpost-sync-vectors gen` in `go/`. Every implementation of the device sync must:
+
+1. Join the two states of every case in `merge.json` to exactly the recorded bytes and derive the recorded view.
+2. Replay every scenario of `scenarios.json` and reach the recorded state and view at every `expect` step.
+3. Accept exactly the inputs of `decoding.json` marked valid.
+4. Derive every output of `transport.json` from its inputs: the keys, the service name, the cloud copy's names and one handshake.
+
+`go run ./cmd/dearpost-sync-vectors check results.json` compares an implementation's results with the files (SYNC.md section 11).

@@ -33,6 +33,8 @@ const (
 const (
 	LetterTypeLetter = "letter"
 	LetterTypeMove   = "move"
+	// LetterTypeDeviceSetup brings a new device the recovery root (section 6.5).
+	LetterTypeDeviceSetup = "device-setup"
 )
 
 // Envelope kinds (section 7.2). A letter envelope has no "kind"; an old
@@ -271,6 +273,8 @@ type Letter struct {
 	Photos      []Photo `cbor:"photos"`
 	InviteToken []byte  `cbor:"invite_token,omitempty"`
 	MoveTo      string  `cbor:"move_to,omitempty"`
+	// RecoveryRoot is set in a letter of type device-setup only.
+	RecoveryRoot []byte `cbor:"recovery_root,omitempty"`
 }
 
 // SignedLetter is the letter with the sender's certificate and signature.
