@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/fxamacker/cbor/v2"
 )
 
 // Object type names used for domain separation of signatures.
@@ -410,12 +412,101 @@ type OfficeDescriptor struct {
 	// Unix time it started (section 16.12).
 	KTGeneration uint64          `cbor:"kt_generation,omitempty"`
 	KTStart      uint64          `cbor:"kt_start,omitempty"`
+	Registration string          `cbor:"registration,omitempty"` // section 9.1; empty from a post office that predates the field
 	ValidUntil   uint64          `cbor:"valid_until"`
 	Sig          HybridSignature `cbor:"sig"`
+
+	// unknown holds the fields of a received descriptor that this
+	// version does not know, as received: the signature covers them
+	// (section 5.1), and they are encoded again with the descriptor.
+	unknown map[string]cbor.RawMessage
 }
 
-func (d OfficeDescriptor) unsigned() any {
-	return struct {
+// descriptorFields is OfficeDescriptor without its CBOR methods.
+type descriptorFields OfficeDescriptor
+
+// UnmarshalCBOR decodes a descriptor and keeps the fields it does not
+// know, so that a descriptor from a newer post office verifies: its
+// signature covers every field as received (section 5.1). A field this
+// version knows but that its encoding leaves out (an empty value sent
+// all the same) is kept as received too.
+func (d *OfficeDescriptor) UnmarshalCBOR(data []byte) error {
+	var f descriptorFields
+	if err := decMode.Unmarshal(data, &f); err != nil {
+		return err
+	}
+	var all map[string]cbor.RawMessage
+	if err := decMode.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	known, err := fieldMap(f)
+	if err != nil {
+		return err
+	}
+	for k := range known {
+		delete(all, k)
+	}
+	*d = OfficeDescriptor(f)
+	d.unknown = nil
+	if len(all) > 0 {
+		d.unknown = all
+	}
+	return nil
+}
+
+// MarshalCBOR encodes the descriptor with the fields it was received
+// with that this version does not know.
+func (d OfficeDescriptor) MarshalCBOR() ([]byte, error) {
+	v, err := d.withUnknown(descriptorFields(d))
+	if err != nil {
+		return nil, err
+	}
+	return Marshal(v)
+}
+
+// withUnknown returns v, the known fields of the descriptor, with the
+// fields this version does not know added. A field set in v wins.
+func (d OfficeDescriptor) withUnknown(v any) (any, error) {
+	if len(d.unknown) == 0 {
+		return v, nil
+	}
+	m, err := fieldMap(v)
+	if err != nil {
+		return nil, err
+	}
+	for k, raw := range d.unknown {
+		if _, ok := m[k]; !ok {
+			m[k] = raw
+		}
+	}
+	return m, nil
+}
+
+// fieldMap returns the fields of the encoding of v by name.
+func fieldMap(v any) (map[string]cbor.RawMessage, error) {
+	b, err := Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]cbor.RawMessage
+	err = decMode.Unmarshal(b, &m)
+	return m, err
+}
+
+// Registration modes of a post office (section 9.1), as its descriptor
+// states them.
+const (
+	// RegistrationAttested registers only the post office's own app on
+	// a real device, signed in with Apple or Google.
+	RegistrationAttested = "attested"
+	// RegistrationOpen registers anyone, without a sign-in.
+	RegistrationOpen = "open"
+	// RegistrationClosed registers no new addresses.
+	RegistrationClosed = "closed"
+)
+
+func (d OfficeDescriptor) unsigned() (any, error) {
+	return d.withUnknown(struct {
 		V           string          `cbor:"v"`
 		Domain      string          `cbor:"domain"`
 		API         string          `cbor:"api"`
@@ -426,24 +517,34 @@ func (d OfficeDescriptor) unsigned() any {
 		KTLog       string          `cbor:"kt_log,omitempty"`
 		KTGen       uint64          `cbor:"kt_generation,omitempty"`
 		KTStart     uint64          `cbor:"kt_start,omitempty"`
+		Reg         string          `cbor:"registration,omitempty"`
 		ValidUntil  uint64          `cbor:"valid_until"`
-	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.ValidUntil}
+	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.Registration, d.ValidUntil})
 }
 
 // Sign signs the descriptor with the domain key.
 func (d *OfficeDescriptor) Sign(domainKey *SigningKey) error {
 	d.DomainKey = domainKey.Public()
-	sig, err := signObject(domainKey, TypeOfficeDescriptor, d.unsigned())
+	u, err := d.unsigned()
+	if err != nil {
+		return err
+	}
+	sig, err := signObject(domainKey, TypeOfficeDescriptor, u)
 	d.Sig = sig
 	return err
 }
 
-// Verify checks the descriptor signature and validity period.
+// Verify checks the descriptor signature, over every field as received,
+// and its validity period.
 func (d OfficeDescriptor) Verify(now time.Time) error {
 	if d.ValidUntil < uint64(now.Unix()) {
 		return errors.New("dearpost: office descriptor expired")
 	}
-	return verifyObject(d.DomainKey, TypeOfficeDescriptor, d.unsigned(), d.Sig)
+	u, err := d.unsigned()
+	if err != nil {
+		return err
+	}
+	return verifyObject(d.DomainKey, TypeOfficeDescriptor, u, d.Sig)
 }
 
 // ReturnNotice tells a sender that an envelope was not picked up (section 8.4).
@@ -544,7 +645,11 @@ func SignedBytesOf(objectType string, obj any) ([]byte, error) {
 	case Prekey:
 		return SignedBytes(objectType, o.unsigned())
 	case OfficeDescriptor:
-		return SignedBytes(objectType, o.unsigned())
+		u, err := o.unsigned()
+		if err != nil {
+			return nil, err
+		}
+		return SignedBytes(objectType, u)
 	case SignedLetter:
 		return SignedBytes(objectType, o.unsigned())
 	case RequestToSign:

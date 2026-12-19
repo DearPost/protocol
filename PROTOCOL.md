@@ -171,11 +171,16 @@ office-descriptor = {
   "kt_log": tstr,                 ; with "kt": the log holding this domain's addresses (16.2)
   ? "kt_generation": uint,        ; with "kt": the log's current generation, absent for 0 (16.12)
   ? "kt_start": uint,             ; with "kt": Unix time of the head of epoch 0 of that generation; required above generation 0
+  ? "registration": "attested" / "open" / "closed", ; how the post office registers new addresses (section 9.1)
   "vrf_key": bstr .size 32,       ; with "kt": the log's VRF public key (16.2)
   "valid_until": uint,            ; Unix time
   "sig": hybrid-signature         ; by domain_key
 }
 ```
+
+`registration` tells an app how the post office registers new addresses ([section 9.1](#91-registration)), so that the app asks for Sign in with Apple or Google only where registration needs it: `attested` needs it, `open` does not, and `closed` registers no new addresses. A post office MUST state it. An app treats a descriptor without it, from a post office older than the field, or with a value it does not know, as `attested`. Whether the registration endpoints answer tells nothing: an open post office serves challenges too, and a closed one serves them for rebinds.
+
+Fields are added to the descriptor as `registration` was: optional, and covered by the signature. A client verifies the signature over the descriptor as it received it, fields it does not know included, and otherwise ignores those fields, so a post office can add one without breaking older clients.
 
 When the SRV target belongs to another organisation (a domain hosted by someone else's post office), the domain owner proves ownership to that post office with a DNS TXT record `_dearpost-owner.<domain>` ([section 5.3](#53-domains-hosted-for-their-owners)).
 
@@ -374,13 +379,22 @@ Adding a device is a loud event:
 
 This prevents someone with a few minutes of access to an unlocked phone from silently adding a device.
 
+A device that is not active yet cannot change the address record: until its `active_from` has passed (with 5 minutes for clocks), the post office refuses every record it uploads with `403 forbidden`. Otherwise a device that added itself could make itself active at once, or revoke the owner's devices, before the owner sees it.
+
+**Coming back with the recovery code.** A person who lost every device has the address and the recovery code, which carries the identity key and the recovery root (section 6.1). On a new device:
+
+1. The device derives the identity key from the code and looks the address up with a request signed by that key ([section 9.3](#93-look-up-an-address)). It checks the record and its proof as for any lookup, and that the record's `identity_key` is the key from the code; `401 unauthorized` means the code is not the one of this address, or the address does not exist there. If the record carries a rebind on hold whose `previous` has the key from the code, someone is taking the address over with the registration account: the device cancels the rebind with the same key first ([section 6.7](#67-losing-everything-and-rebinding-an-address), step 5), then joins the record that restores the old identity.
+2. It creates its device key and joins as a device that adds itself ([section 9.7](#97-device-management)): the next version of the record, with its own certificate added, `active_from` at least 24 hours ahead, and nothing else changed, signed by the identity key, uploaded with `PUT /v0/address-record` signed by its own device key. The owner's other devices, if any is left, show "A new device was added".
+3. While it waits, it uploads its prekeys and its push handle. Letters written in these 24 hours are sealed for the lost devices only and come back to their senders when those devices are revoked or after 7 days ([section 8.4](#84-returns)).
+4. Once active, it receives letters and revokes the lost devices ([section 6.6](#66-revoking-a-device)).
+
 ### 6.6. Revoking a device
 
 Any device of the same person can revoke another by adding its `device_id` to `revoked` and re-signing the address record. A revoked device receives no further letters.
 
 ### 6.7. Losing everything and rebinding an address
 
-Normally a lost phone does not change the identity: the identity key comes back from the platform keychain or from the optional recovery code, which carries the identity key and the recovery root (section 6.1). Rebinding an address to a **new** identity key is needed only when all of these are lost. Only the registration account proves the owner here ([section 9.1](#91-registration)), so the rebind is slow, loud and can be cancelled by the old identity.
+Normally a lost phone does not change the identity: the identity key comes back from the platform keychain or from the optional recovery code, which carries the identity key and the recovery root (section 6.1), and the new device joins the address as in [section 6.5](#65-adding-a-device). Rebinding an address to a **new** identity key is needed only when all of these are lost. Only the registration account proves the owner here ([section 9.1](#91-registration)), so the rebind is slow, loud and can be cancelled by the old identity.
 
 ```
 rebind = {
@@ -424,7 +438,7 @@ rebind = {
      ```
 
    - The record cannot change except by a cancel.
-5. **Cancel.** A device of the old identity sends `POST /v0/rebind/cancel`, signed by its device key, with the record that restores the old identity: `rebind.previous` with the next version, the same devices and revocations, signed by the old identity key, and gets a `lookup-response`. The new device is removed at once.
+5. **Cancel.** A device of the old identity sends `POST /v0/rebind/cancel`, signed by its device key, with the record that restores the old identity: `rebind.previous` with the next version, the same devices and revocations, signed by the old identity key, and gets a `lookup-response`. The new device is removed at once. An owner who lost every device but kept the old identity key, in the recovery code, sends the same request signed by that key instead ([section 9.2](#92-authentication)), with `DearPost-Identity` and `DearPost-Body-SHA256`; they learn the rebind and the record to restore from an own lookup signed by the same key ([section 9.3](#93-look-up-an-address)). Such a request that does not prove the old identity key (another key, the new identity's included, an address that does not exist, no `DearPost-Body-SHA256`) is answered exactly as a cancel without a signature, `401 unauthorized`, within the limit of such failures per network of section 9.3. Sending the same cancel again gives the same answer, as for a device. The restored record lists only the old devices; the owner's new device then joins it as in [section 6.5](#65-adding-a-device).
 6. **End of the hold.** From `active_from` on, the new identity's devices are the active ones. The post office removes the old devices; letters that were still waiting for them are returned to their senders ([section 8.4](#84-returns)). An envelope sealed for the old devices that arrives later is refused with `409 stale-record` ([section 9.5](#95-send-an-envelope)). The sender's app claims prekeys again and finds another identity key, so it does not seal the letter to it: it shows the key change (step 7) and asks the person. Only if they send it again to the new key does the new identity receive it; otherwise the letter goes to Returned. The new key never receives a letter written for the old one without the sender's decision. The client then uploads the same record without `rebind`, with the next version (`PUT /v0/address-record`). A record carries at most 2 rebinds nested inside each other.
 7. Every step is a new version of the address record and is recorded in key transparency ([section 16](#16-key-transparency)). Contacts' clients MUST show a prominent warning that the key has changed.
 
@@ -650,6 +664,8 @@ A post office runs registration in one of three modes:
 - **closed**: no new addresses (`403 forbidden`). Rebinds ([section 6.7](#67-losing-everything-and-rebinding-an-address)) still work, and the challenge endpoint serves them.
 - **open**: anyone may register with `"kind": "none"`. Only for tests and private post offices.
 
+The descriptor states the mode ([section 5.1](#51-finding-a-post-office)): an app asks for a sign-in only at an `attested` post office and offers no registration at a `closed` one.
+
 Registration creates the address, the first device certificate, the signed address record and the first batch of prekeys. Neither request is signed by a device, since the device is not known yet.
 
 1. `POST /v0/register/challenge` with an empty body answers `{ "challenge": bstr, "expires": uint }`. The challenge is opaque, valid for exactly 10 minutes from when the post office issued it, and serves one request.
@@ -738,9 +754,11 @@ request = {
   "time": uint,                      ; as in DearPost-Time
   "nonce": bstr .size 16,
   "body_sha256": bstr .size 32,      ; SHA-256 of the body, of the empty string if none
-  "signer": tstr                     ; the DearPost-Device (or DearPost-Office) header value
+  "signer": tstr                     ; the DearPost-Device (or DearPost-Office, DearPost-Identity) header value
 }
 ```
+
+**Signed by the identity key.** A person who lost every device still has the identity key, from the recovery code, but no device key. Two requests may be signed by the identity key of an address instead of a device key: `GET /v0/address/{address}` of that same address ([section 9.3](#93-look-up-an-address)), and `POST /v0/rebind/cancel` with the record of that address, by the identity key a rebind on hold replaces ([section 6.7](#67-losing-everything-and-rebinding-an-address)). While a rebind of the address is on hold, the identity key of the address is, for both requests, the one the rebind replaces, never the new one. Such a request carries `DearPost-Identity: <address>`, the address lowercased ([section 4.1](#41-syntax)), in place of `DearPost-Device`, and the other headers as above; `signer` is that address, and the identity key signs. A request that carries `DearPost-Device` is a device's, whatever else it carries. No other request may be signed this way.
 
 The post office rejects a time more than 5 minutes away from its own and a nonce it has seen from the same signer within 10 minutes. Every answer, an error included, carries the post office's time from the clock it checks request times and signs tree heads with, twice: in the HTTP `Date` header and, as a Unix time, in a `DearPost-Time` header. A device compares it with its own clock to tell a wrong device clock from a refusal ([section 16.8](#168-monitoring-by-the-owner)). A client keeps the offset between it and its own clock and uses the corrected time for its requests. For the stamps of device synchronisation it never goes more than 24 hours ahead of its own clock, so a post office with a wrong time cannot freeze them ([SYNC.md section 5.1](SYNC.md#51-hybrid-logical-clock)).
 
@@ -804,6 +822,10 @@ or 404 with `no-such-address` if the address does not exist at that post office,
 A client that holds acceptances from the address ([section 13.2](#132-first-letters)) sends them along: `POST /v0/address/{address}` with the body `lookup-request = { "acceptances": [* acceptance] }` (at most 2) answers the same way, and takes `kt_since` too. A lookup with a valid acceptance from the address is answered even while the budget for addresses that do not exist is spent ([section 13.5](#135-prekey-claims)).
 
 Lookups and prekey claims count the distinct addresses a person asks for ([section 13.5](#135-prekey-claims)).
+
+**Own lookup with the identity key.** A person who lost every device looks their own address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, or `410 address-closed` with `move` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)). Any other such request (a signature that does not verify, an address that does not exist or that the post office does not serve, a `DearPost-Identity` other than the address of the path, a time out of range or a nonce seen before) is answered exactly as a lookup without a signature: `401 unauthorized`, with the same body and headers. An address of a domain the post office serves costs one read of a record and one signature check whether it exists or not. So the request tells nobody but the holder of the identity key whether an address exists. During a rebind hold the answer is the current record, which carries the rebind, so that the owner of the old identity sees it and can cancel it ([section 6.7](#67-losing-everything-and-rebinding-an-address)); the new identity's device reads the record as a device.
+
+The post office limits requests signed by an identity key in memory: those that fail, own lookups and cancels together, per network ([section 9.2](#92-authentication)), and own lookups that pass per address, under a keyed hash (the reference post office: 120 failures an hour with a burst of 30 per network, and 30 lookups an hour with a burst of 10 per address). Beyond a limit it answers `429 rate-limited` with `Retry-After`, for a network that failed too often whatever the address. A lookup that passes never counts against its network, so nobody can lock an owner out by failing in her name or from her network.
 
 ### 9.4. Claim prekeys
 
@@ -933,7 +955,7 @@ The `acceptances` of a letter are the post offices' statements that its sender w
 - `GET /v0/kt/history/{address}?since=<version>` returns the versions of the device owner's address record from the last 30 days, with proofs ([section 16.8](#168-monitoring-by-the-owner)).
 - `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole with `409 conflict`.
 - `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.10](#910-replace-the-prekey-stock)).
-- A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)).
+- A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead ([section 6.5](#65-adding-a-device)). Until its `active_from` has passed, any record it uploads is refused with `403 forbidden`.
 - `GET /v0/push/gateways` returns `{ "gateways": [* push-gateway-descriptor] }`, the push gateways this post office signals through ([section 11.3](#113-gateway-descriptor)). It answers 503 `push-unavailable` when it uses gateways but holds no valid descriptor of any of them, and an empty list when it uses none.
 - `POST /v0/push` registers the device for push signals with `{ "gateway": tstr, "sealed": sealed-push-token }` ([section 11.4](#114-sealed-token-and-handle)). `gateway` is the `url` of one of the gateways above. The post office forwards the sealed token to that gateway, keeps the handle it returns for the device in place of any earlier one, and answers `{ "expires": uint }`. A 400 or 403 from the gateway is passed on to the device; any other failure is 503 `push-unavailable`. A device registering many times an hour gets 429.
 - `POST /v0/push/remove` forgets the device's handle: no more push signals.
@@ -1594,7 +1616,7 @@ Prekeys are handed out only to authenticated devices and post offices. Reference
 | Acceptances it issues ([section 13.2](#132-first-letters)) | Yes | Never: each is checked from its tag alone |
 | Keys of acceptance tags, one per 90-day epoch, encrypted with a key of the post office | Yes | Until the last acceptance made with one expires, at most 490 days |
 | Keyed hashes of delivered old email | Yes | 24 hours, at most 1,000,000 |
-| Counts of new recipients, lookups, missing addresses, prekey claims and prekeys handed out per device and per requesting domain or writer, and of notices of undelivered old email per address | Yes | In memory only, keyed hashes, up to 1 day |
+| Counts of new recipients, lookups, missing addresses, prekey claims and prekeys handed out per device and per requesting domain or writer, and of notices of undelivered old email and own lookups ([section 9.3](#93-look-up-an-address)) per address | Yes | In memory only, keyed hashes, up to 1 day |
 | Cache room held for old email a front mail server has queued, per message and recipient | Yes | In memory only, until delivered, at most 10 minutes |
 | Recipients of old email admitted at the end of data, under a keyed hash of the front mail server's queue id, with the client network's bytes | Yes | In memory only, at most 4 days |
 | Opaque push handles, with their gateway and expiry | Yes | Until replaced, removed, reported `gone` or expired (at most 30 days) |
@@ -1603,7 +1625,7 @@ Prekeys are handed out only to authenticated devices and post offices. Reference
 | Previous versions of address records | Yes | 30 days |
 | Pending bindings and updates for witnesses | Yes | Until in the tree; updates 8 days |
 | Devices removed from an address | Yes | 30 days, to let them read its history ([section 16.8](#168-monitoring-by-the-owner)) |
-| IP addresses | While connected | Never logged or written to disk. In memory only: while requests run, the post office counts the requests it cannot authenticate before their body, the connections, uploads and unauthenticated bytes in flight per network (an IPv4 address or /24, an IPv6 /64 or /48) and forgets the network when they end. For registration it counts recent registrations per network (an IPv4 address and /24, an IPv6 /64 and /48) and forgets a network once its allowance is full again (the reference post office: within 30 minutes) |
+| IP addresses | While connected | Never logged or written to disk. In memory only: while requests run, the post office counts the requests it cannot authenticate before their body, the connections, uploads and unauthenticated bytes in flight per network (an IPv4 address or /24, an IPv6 /64 or /48) and forgets the network when they end. For registration it counts recent registrations per network (an IPv4 address and /24, an IPv6 /64 and /48), and of requests signed by an identity key those that failed per network ([section 9.3](#93-look-up-an-address)), and forgets a network once its allowance is full again (the reference post office: within 30 minutes) |
 | A witness: that an IP address checks a log | When a device asks it while the device's checks fail ([section 16.8](#168-monitoring-by-the-owner)): a witness that answered the device, with a report or an error such as 404, at most once a day, and once more 2 hours 10 minutes after the run of failures reached 48 hours if the witness's head was just short of that point; a witness the device reached that gave no answer (none in time, or 429 or 5xx) at most once every 5 hours. A witness the device could not reach saw no request | Never logged |
 | Read status, delivery time, presence | Not part of the protocol | Never |
 | Sent letters, contacts, delivery schedule | Never | Never |

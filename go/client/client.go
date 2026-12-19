@@ -172,9 +172,20 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body []byte,
 // maxAnswer bounds an answer read into memory.
 const maxAnswer = dearpost.MaxEnvelopeSize + 1<<20
 
-// request sends a request and reads the answer. A non-2xx answer is an
-// *APIError.
+// request sends a request, signed by the device key if signed is true, and
+// reads the answer. A non-2xx answer is an *APIError.
 func (c *Client) request(ctx context.Context, method, path string, body []byte, header http.Header, signed bool) (*http.Response, []byte, error) {
+	var sign func(*http.Request) error
+	if signed {
+		sign = func(req *http.Request) error {
+			return dearpost.SignRequest(req, body, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now())
+		}
+	}
+	return c.requestAs(ctx, method, path, body, header, sign)
+}
+
+// requestAs is request with the request signed by sign, if not nil.
+func (c *Client) requestAs(ctx context.Context, method, path string, body []byte, header http.Header, sign func(*http.Request) error) (*http.Response, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, err
@@ -183,8 +194,8 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 		req.Header[k] = v
 	}
 	req.Header.Set("Content-Type", dearpost.ContentType)
-	if signed {
-		if err := dearpost.SignRequest(req, body, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now()); err != nil {
+	if sign != nil {
+		if err := sign(req); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -277,6 +288,53 @@ func (c *Client) Lookup(ctx context.Context, address string, acceptances ...dear
 		return out.Record, err
 	}
 	return out.Record, nil
+}
+
+// LookupOwn fetches the record of the device's own address with a lookup
+// signed by the identity key instead of a device key (PROTOCOL.md,
+// section 9.3): the way back for a person who lost every device and kept
+// only the identity key, as in the recovery code. The device need not be
+// in the record: it joins it afterwards with UpdateRecord, and becomes
+// active 24 hours later unless a device of the record confirms it
+// (section 6.5). The record is checked as Lookup checks it, and its
+// identity key must be the device's, or, while a rebind to another
+// identity is on hold, the identity key the rebind replaces: the record
+// then carries the rebind, which CancelRebindOwn cancels (section 6.7).
+//
+// The post office answers 401 unauthorized when the identity key is not
+// the one of the address, and also when the address does not exist
+// there, so that the answer tells nobody else whether it does.
+func (c *Client) LookupOwn(ctx context.Context) (dearpost.AddressRecord, error) {
+	var out dearpost.LookupResponse
+	identity := c.Device.Identity
+	if identity == nil {
+		return out.Record, errors.New("dearpost: the device has no identity key")
+	}
+	address := c.Device.Address
+	path := "/v0/address/" + url.PathEscape(address) + c.ktSince(address)
+	_, data, err := c.requestAs(ctx, http.MethodGet, path, nil, nil, c.signAsIdentity(nil))
+	if err != nil {
+		return out.Record, err
+	}
+	if err := dearpost.Unmarshal(data, &out); err != nil {
+		return out.Record, err
+	}
+	if err := c.checkRecord(address, data, &out.Record, out.KTProof); err != nil {
+		return out.Record, err
+	}
+	if !out.Record.IdentityKey.Equal(identity.Public()) &&
+		(out.Record.Rebind == nil || !out.Record.Rebind.Previous.IdentityKey.Equal(identity.Public())) {
+		return out.Record, errors.New("dearpost: the post office answered with the record of another identity")
+	}
+	return out.Record, nil
+}
+
+// signAsIdentity returns a signer of requests by the identity key of the
+// device's address (PROTOCOL.md, section 9.2).
+func (c *Client) signAsIdentity(body []byte) func(*http.Request) error {
+	return func(req *http.Request) error {
+		return dearpost.SignRequest(req, body, dearpost.HeaderIdentity, c.Device.Address, c.Device.Identity, c.Now())
+	}
 }
 
 // Claim takes one prekey per active device of an address, with the

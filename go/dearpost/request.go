@@ -12,8 +12,12 @@ import (
 
 // HTTP headers used to authenticate requests (sections 9.2 and 10.1).
 const (
-	HeaderDevice    = "DearPost-Device"
-	HeaderOffice    = "DearPost-Office"
+	HeaderDevice = "DearPost-Device"
+	HeaderOffice = "DearPost-Office"
+	// HeaderIdentity names the address whose identity key signed a
+	// lookup of that address, made by a person who has no device left
+	// (section 9.3).
+	HeaderIdentity  = "DearPost-Identity"
 	HeaderSignature = "DearPost-Signature"
 	HeaderNonce     = "DearPost-Nonce"
 	HeaderTime      = "DearPost-Time"
@@ -32,7 +36,7 @@ type RequestToSign struct {
 	Time       uint64 `cbor:"time"`
 	Nonce      []byte `cbor:"nonce"`
 	BodySHA256 []byte `cbor:"body_sha256"`
-	Signer     string `cbor:"signer"` // base64url device id, or office domain
+	Signer     string `cbor:"signer"` // base64url device id, office domain, or the address of an identity
 }
 
 var b64 = base64.RawURLEncoding
@@ -44,7 +48,8 @@ func B64(b []byte) string { return b64.EncodeToString(b) }
 func FromB64(s string) ([]byte, error) { return b64.DecodeString(s) }
 
 // SignRequest adds authentication headers to an HTTP request.
-// signerHeader is HeaderDevice or HeaderOffice; signer is its value.
+// signerHeader is HeaderDevice, HeaderOffice or HeaderIdentity; signer is
+// its value.
 func SignRequest(req *http.Request, body []byte, signerHeader, signer string, key *SigningKey, now time.Time) error {
 	sum := sha256.Sum256(body)
 	return SignRequestSum(req, sum[:], signerHeader, signer, key, now)

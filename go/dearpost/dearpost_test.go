@@ -184,3 +184,116 @@ func TestSameUnsigned(t *testing.T) {
 		}
 	}
 }
+
+// The descriptor states the registration mode under its signature, and
+// leaves the field out when it is empty, so a descriptor of a post office
+// that predates the field signs the same bytes as before (section 5.1).
+func TestDescriptorRegistration(t *testing.T) {
+	k, err := NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	d := OfficeDescriptor{V: Version, Domain: "b.test", API: "https://b.test", Registration: RegistrationOpen, ValidUntil: uint64(now.Add(time.Hour).Unix())}
+	if err := d.Sign(k); err != nil {
+		t.Fatal(err)
+	}
+	var got OfficeDescriptor
+	if err := Unmarshal(MustMarshal(d), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Registration != RegistrationOpen || got.Verify(now) != nil {
+		t.Fatalf("registration %q, verify %v", got.Registration, got.Verify(now))
+	}
+	got.Registration = RegistrationAttested
+	if got.Verify(now) == nil {
+		t.Fatal("the registration mode is not covered by the signature")
+	}
+	d.Registration = ""
+	var fields map[string]any
+	if err := Unmarshal(MustMarshal(d), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["registration"]; ok {
+		t.Fatal("an empty registration mode is encoded")
+	}
+}
+
+// A descriptor from a newer post office, with a field this version does
+// not know, verifies over the field as received, and keeps it when it is
+// encoded again (section 5.1).
+func TestDescriptorUnknownFields(t *testing.T) {
+	k, err := NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	base := OfficeDescriptor{V: Version, Domain: "b.test", API: "https://b.test", DomainKey: k.Public(), Registration: RegistrationOpen, ValidUntil: uint64(now.Add(time.Hour).Unix())}
+	fields, err := fieldMap(descriptorFields(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "sig")
+	// The newer post office adds a field, and sends an empty value of a
+	// field this version knows, which this version would leave out.
+	fields["future_field"] = MustMarshal(map[string]any{"limit": 3, "names": []string{"x", "y"}})
+	fields["push_gateway"] = MustMarshal("")
+	msg, err := SignedBytes(TypeOfficeDescriptor, fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := k.SignRaw(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields["sig"] = MustMarshal(sig)
+	received := MustMarshal(fields)
+
+	var d OfficeDescriptor
+	if err := Unmarshal(received, &d); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Verify(now); err != nil {
+		t.Fatalf("a descriptor with a field this version does not know: %v", err)
+	}
+	if d.Registration != RegistrationOpen || d.Domain != "b.test" {
+		t.Fatalf("known fields: %+v", d)
+	}
+	// Encoded again, alone or inside another object, it is the same
+	// descriptor and still verifies.
+	if again := MustMarshal(d); !bytes.Equal(again, received) {
+		t.Fatalf("encoded again: %x, received %x", again, received)
+	}
+	type holder struct {
+		Descriptor OfficeDescriptor `cbor:"descriptor"`
+	}
+	var h holder
+	if err := Unmarshal(MustMarshal(holder{d}), &h); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Descriptor.Verify(now); err != nil {
+		t.Fatalf("inside another object: %v", err)
+	}
+	// The signature still covers the known fields and the unknown ones.
+	changed := d
+	changed.Registration = RegistrationAttested
+	if changed.Verify(now) == nil {
+		t.Fatal("a changed known field verifies")
+	}
+	fields["future_field"] = MustMarshal(map[string]any{"limit": 4, "names": []string{"x", "y"}})
+	var forged OfficeDescriptor
+	if err := Unmarshal(MustMarshal(fields), &forged); err != nil {
+		t.Fatal(err)
+	}
+	if forged.Verify(now) == nil {
+		t.Fatal("a changed unknown field verifies")
+	}
+	delete(fields, "future_field")
+	fields["added"] = MustMarshal(true)
+	if err := Unmarshal(MustMarshal(fields), &forged); err != nil {
+		t.Fatal(err)
+	}
+	if forged.Verify(now) == nil {
+		t.Fatal("a field added after signing verifies")
+	}
+}

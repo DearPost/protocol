@@ -372,6 +372,44 @@ func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, erro
 	return out.Record, c.saveKT()
 }
 
+// CancelRebindOwn cancels a rebind of the device's address on hold with
+// the identity key the rebind replaces, signing the request with that
+// key instead of a device key (PROTOCOL.md, sections 6.7 and 9.2): the
+// way for a person who lost every device but kept the identity key, as
+// in the recovery code, to keep the address. It returns the record that
+// restores the old identity, with the old devices; the client's device
+// joins it afterwards like any new device (section 6.5).
+func (c *Client) CancelRebindOwn(ctx context.Context) (dearpost.AddressRecord, error) {
+	cur, err := c.LookupOwn(ctx)
+	if err != nil {
+		return cur, err
+	}
+	rec, err := dearpost.CancelRebindRecord(cur, c.Device.Identity)
+	if err != nil {
+		return rec, err
+	}
+	body, err := dearpost.Marshal(rec)
+	if err != nil {
+		return rec, err
+	}
+	_, data, err := c.requestAs(ctx, http.MethodPost, "/v0/rebind/cancel"+c.ktSince(rec.Address), body, nil, c.signAsIdentity(body))
+	if err != nil {
+		return rec, err
+	}
+	var out dearpost.LookupResponse
+	if err := dearpost.Unmarshal(data, &out); err != nil {
+		return out.Record, err
+	}
+	if err := sameRecord(data, rec); err != nil {
+		return out.Record, err
+	}
+	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+		return out.Record, err
+	}
+	c.verifier().RecordUpload(rec.Address, rec)
+	return out.Record, c.saveKT()
+}
+
 // CompleteRebind uploads the record of the client's address again without
 // the "rebind" field once the hold of a rebind to this device's identity
 // has ended (PROTOCOL.md, section 6.7). It does nothing if there is no
