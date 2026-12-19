@@ -127,7 +127,7 @@ A post office MUST reserve on every domain it serves the names required for mail
 
 On its own domains a post office SHOULD also reserve:
 
-- names it uses for its own service, such as `admin`, `support`, `noreply` and `mailer-daemon`;
+- names it uses for its own service, such as `admin`, `support`, `noreply` and `mailer-daemon`, and every service name if it states a `service_address` ([section 5.4](#54-service-addresses));
 - names people type in tests and examples, such as `test`, `demo`, `example` and `user`, with digits around them too (`test1`, `demo-2024`): letters sent to such an address would go to whoever held it;
 - its own name and the names of its project, together with names that contain them or are made to look like them (`dear-p0st`, `anna.dearpost`, `deaarpost`, `dearpots`, `clearpost`): after folding (below), one doubled letter, one swap of two adjacent letters, or `vv` and `cl` read as `w` and `d`, anywhere in the name. Other one-letter changes make ordinary words (`fruit`, `nearpost`, `wroteme`) and are not reserved;
 - addresses that already exist as ordinary mailboxes on a mail server in front of it ([section 12](#12-old-email));
@@ -173,6 +173,7 @@ office-descriptor = {
   ? "kt_generation": uint,        ; with "kt": the log's current generation, absent for 0 (16.12)
   ? "kt_start": uint,             ; with "kt": Unix time of the head of epoch 0 of that generation; required above generation 0
   ? "registration": "attested" / "open" / "closed", ; how the post office registers new addresses (section 9.1)
+  ? "service_address": tstr,      ; the address that answers for the post office's service addresses (5.4)
   "vrf_key": bstr .size 32,       ; with "kt": the log's VRF public key (16.2)
   "valid_until": uint,            ; Unix time
   "sig": hybrid-signature         ; by domain_key
@@ -194,6 +195,7 @@ After finding a post office, the client asks it about the specific address ([sec
 | Result | Meaning | User interface |
 |---|---|---|
 | Post office found, address exists | Send a sealed envelope. | Green closed lock, "Send" |
+| Post office found, address does not exist, but it is a service address of that post office ([section 5.4](#54-service-addresses)) | Send a sealed envelope to the address that answers for it. | Green closed lock, "Send", with a note that the letter goes to the operator of the post office |
 | Post office found, address does not exist | The address is ordinary email. | Red open lock, "Open in Mail" |
 | No post office, MX record exists | Ordinary email. | Red open lock, "Open in Mail" |
 | Post office found but not responding, or the SRV lookup failed ([section 5.1](#51-finding-a-post-office)) | Network error. MUST NOT be treated as ordinary email. | Wait and retry |
@@ -266,6 +268,21 @@ _dearpost._tcp.<domain>   SRV  0 0 <srv_port> <srv_target>
 - A sender's client that gets `address-closed` keeps the identity key it pinned for the contact, shows the contact as closed and offers "Open in Mail" only behind the downgrade warning of [section 5.2](#52-is-this-address-secure). It MUST NOT take the closure as final: the domain may pass back, so the client looks the address up again at the next letter to it, and if the address is served again with the identity key it pinned, the contact is shown as before.
 - Addresses on a hosted domain are created only with a **grant** from the owner: single-use, for one address, valid 7 days, at most 50 open per domain. The registration request carries it ([section 9.1](#91-registration)). The post office stores only `SHA-256(grant)`. The DearPost post office allows 1000 addresses per hosted domain.
 - Senders find a hosted domain like any other ([section 5.1](#51-finding-a-post-office)): the SRV record leads to the hosting post office, which serves the descriptor for that domain. The TXT record is only for the hosting post office.
+
+### 5.4. Service addresses
+
+People write to a post office itself: to report abuse, to ask about privacy, to get help. No person holds those addresses, so without more a sender's app would show them as ordinary email. Instead, a post office names one of the DearPost addresses of its operator, and apps seal such letters to it.
+
+The **service names** are `postmaster`, `abuse`, `hostmaster`, `webmaster`, `security`, `noc`, `privacy`, `support`, `help`, `info` and `contact`. A **service address** is one of them, exactly as written here, at a domain whose descriptor carries `service_address`, the address that answers for all of them.
+
+- A post office states `service_address` only in the descriptors of its own domains, not in those it hosts for their owners ([section 5.3](#53-domains-hosted-for-their-owners)), and MUST then reserve every service name there ([section 4.2](#42-reserved-names)). The address may be at any post office. Its own local part MUST NOT be a service name.
+- A client looks a service address up like any other ([section 9.3](#93-look-up-an-address)). Only if the answer is `no-such-address`, with the valid proof a post office with key transparency owes, does it read `service_address` from the descriptor of the domain: the one in the proof, or, without key transparency, the one it found by discovery, its signature verified with the domain key it remembers. It then looks that address up and seals the letter to it. It follows `service_address` once: if that address does not exist either, the service address is ordinary email, under the rules of [section 5.2](#52-is-this-address-secure).
+- A client MUST NOT use `service_address` for any other name. Otherwise a post office could lead a letter meant for a person to someone else.
+- In the letter, `to` is the address that receives it, and `written_to` the service address the writer chose ([section 7.1](#71-letter-plaintext)). Both are sealed, so the post offices on the way see a letter to a person, not which service address it was for.
+- The client shows that the letter goes to the operator of the post office, and to which address. A contact it remembers, with its key, is that address, not the service address: the operator may name another one at any time.
+- The recipient's client may show a letter's `written_to` if it is a service name at a domain, and otherwise ignores it. It is only a label that the writer chose: it changes neither where the letter is shown nor whom it is from. A first letter to a service address waits in Requests like any other ([section 13.2](#132-first-letters)).
+
+The operator's address is public, as anyone can read the descriptor.
 
 ## 6. Keys and devices
 
@@ -476,6 +493,7 @@ letter = {
   "body": tstr,                      ; UTF-8 plain text
   "photos": [* photo],
   "invite_token": bstr,              ; optional, see 7.5
+  ? "written_to": tstr,              ; the service address the writer chose (section 5.4)
   "move_to": tstr,                   ; type "move" only
   "recovery_root": bstr .size 32     ; type "device-setup" only (section 6.5)
 }

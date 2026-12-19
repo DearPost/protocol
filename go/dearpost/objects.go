@@ -275,8 +275,21 @@ type Letter struct {
 	Photos      []Photo `cbor:"photos"`
 	InviteToken []byte  `cbor:"invite_token,omitempty"`
 	MoveTo      string  `cbor:"move_to,omitempty"`
+	// WrittenTo is the service address the writer chose (section 5.4); To
+	// is the address that answers for it. Show it with ServiceAddress.
+	WrittenTo string `cbor:"written_to,omitempty"`
 	// RecoveryRoot is set in a letter of type device-setup only.
 	RecoveryRoot []byte `cbor:"recovery_root,omitempty"`
+}
+
+// ServiceAddress returns the service address the letter was written to, or
+// "" if it names none. It is a label the writer chose and proves nothing.
+func (l Letter) ServiceAddress() string {
+	a, err := NormalizeAddress(l.WrittenTo)
+	if err != nil || a != l.WrittenTo || !IsServiceName(a) {
+		return ""
+	}
+	return a
 }
 
 // SignedLetter is the letter with the sender's certificate and signature.
@@ -410,11 +423,14 @@ type OfficeDescriptor struct {
 	KTLog       string          `cbor:"kt_log,omitempty"` // section 16.2
 	// KTGeneration and KTStart name the log's current generation and the
 	// Unix time it started (section 16.12).
-	KTGeneration uint64          `cbor:"kt_generation,omitempty"`
-	KTStart      uint64          `cbor:"kt_start,omitempty"`
-	Registration string          `cbor:"registration,omitempty"` // section 9.1; empty from a post office that predates the field
-	ValidUntil   uint64          `cbor:"valid_until"`
-	Sig          HybridSignature `cbor:"sig"`
+	KTGeneration uint64 `cbor:"kt_generation,omitempty"`
+	KTStart      uint64 `cbor:"kt_start,omitempty"`
+	Registration string `cbor:"registration,omitempty"` // section 9.1; empty from a post office that predates the field
+	// ServiceAddress answers for the service addresses of the domain
+	// (section 5.4). Read it with ServiceAddressOf.
+	ServiceAddress string          `cbor:"service_address,omitempty"`
+	ValidUntil     uint64          `cbor:"valid_until"`
+	Sig            HybridSignature `cbor:"sig"`
 
 	// unknown holds the fields of a received descriptor that this
 	// version does not know, as received: the signature covers them
@@ -518,8 +534,24 @@ func (d OfficeDescriptor) unsigned() (any, error) {
 		KTGen       uint64          `cbor:"kt_generation,omitempty"`
 		KTStart     uint64          `cbor:"kt_start,omitempty"`
 		Reg         string          `cbor:"registration,omitempty"`
+		Service     string          `cbor:"service_address,omitempty"`
 		ValidUntil  uint64          `cbor:"valid_until"`
-	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.Registration, d.ValidUntil})
+	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.Registration, d.ServiceAddress, d.ValidUntil})
+}
+
+// ServiceAddressOf returns the address that answers for a service address
+// of the descriptor's domain (section 5.4), and false if the address is not
+// one or the descriptor names none. The caller has verified the descriptor
+// and knows that the address itself does not exist.
+func (d OfficeDescriptor) ServiceAddressOf(address string) (string, bool) {
+	if _, domain := SplitAddress(address); domain != d.Domain || !IsServiceName(address) {
+		return "", false
+	}
+	to, err := NormalizeAddress(d.ServiceAddress)
+	if err != nil || to != d.ServiceAddress || IsServiceName(to) {
+		return "", false
+	}
+	return to, true
 }
 
 // Sign signs the descriptor with the domain key.

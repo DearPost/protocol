@@ -580,6 +580,12 @@ func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
 // found now, and the domain's own host, which may be a web site, is not
 // asked in its place.
 func (c *Client) discover(ctx context.Context, domain string, key *dearpost.HybridPublicKey) (string, error) {
+	d, err := c.descriptor(ctx, domain, key)
+	return d.API, err
+}
+
+// descriptor finds and verifies the descriptor of a domain as discover does.
+func (c *Client) descriptor(ctx context.Context, domain string, key *dearpost.HybridPublicKey) (d dearpost.OfficeDescriptor, err error) {
 	host := domain
 	resolver := c.Resolver
 	if resolver == nil {
@@ -587,29 +593,29 @@ func (c *Client) discover(ctx context.Context, domain string, key *dearpost.Hybr
 	}
 	// The name is rooted, so that no search domain of the device is
 	// tried: an answer for another name would hide the domain's own.
-	_, srvs, err := resolver.LookupSRV(ctx, "dearpost", "tcp", domain+".")
+	var srvs []*net.SRV
+	_, srvs, err = resolver.LookupSRV(ctx, "dearpost", "tcp", domain+".")
 	var dnsErr *net.DNSError
 	switch {
 	case len(srvs) > 0 && srvs[0].Target == ".":
 		// "The service is decidedly not available at this domain" (RFC 2782).
-		return "", &answerError{fmt.Errorf("dearpost: %s has no post office", domain)}
+		return d, &answerError{fmt.Errorf("dearpost: %s has no post office", domain)}
 	case len(srvs) > 0:
 		host = net.JoinHostPort(strings.TrimSuffix(srvs[0].Target, "."), strconv.Itoa(int(srvs[0].Port)))
 	case err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound):
-		return "", fmt.Errorf("dearpost: the post office of %s cannot be found now: %w", domain, err)
+		return d, fmt.Errorf("dearpost: the post office of %s cannot be found now: %w", domain, err)
 	}
 	data, err := c.get(ctx, "https://"+host+"/.well-known/dearpost?domain="+url.QueryEscape(domain))
 	if err != nil {
-		return "", err
+		return d, err
 	}
-	var d dearpost.OfficeDescriptor
 	if err := dearpost.Unmarshal(data, &d); err != nil {
-		return "", &answerError{err}
+		return dearpost.OfficeDescriptor{}, &answerError{err}
 	}
 	if d.Domain != domain || d.Verify(c.Now()) != nil || key != nil && !d.DomainKey.Equal(*key) {
-		return "", &answerError{fmt.Errorf("dearpost: no valid descriptor for %s", domain)}
+		return dearpost.OfficeDescriptor{}, &answerError{fmt.Errorf("dearpost: no valid descriptor for %s", domain)}
 	}
-	return d.API, nil
+	return d, nil
 }
 
 // RestoreRecord uploads the device's newest verified record again after a

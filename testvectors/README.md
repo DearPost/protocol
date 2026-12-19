@@ -41,6 +41,16 @@ ML-DSA and CryptoKit's Ed25519 signatures are randomized, so signatures are chec
 4. Post offices: refuse each body in `refused` with its `status` and `error` when the device's `next_prekey_id` is 24.
 5. Devices: for each `inference` case, with `accepted` one-time prekeys and a last-resort prekey with id `highest` accepted since the last replace, apply `status` and find exactly the `claimed` ids, or that the device lost track.
 
+## Service addresses
+
+`service-v0.1.json` is written by `go run ./go/cmd/dearpost-vectors gen-service`. It covers the service addresses of a post office (PROTOCOL.md, section 5.4) and uses Alice, Bob and Bob's prekey from `v0.1.json`. Every client must:
+
+1. Know exactly the service `names`.
+2. Decode `descriptor`, encode it again to the same bytes, produce `descriptor_signed` and verify the signature with the key derived from `domain_key_seed`.
+3. For each of `redirects`, a descriptor of `b.test` with that `service_address` and an `address` that does not exist: send to `to`, or, if `to` is empty, treat the address as ordinary email.
+4. Decode `letter` and encode it again to the same bytes, and open `envelope` with Bob's prekey seed: its letter is `letter`.
+5. For each of `labels`, show `shown` for a letter with that `written_to`, and nothing if it is empty.
+
 ## Key transparency
 
 `kt-v0.1.json` covers PROTOCOL.md section 16. It is written by `go run ./cmd/dearpost-vectors gen-kt ../testvectors/kt-v0.1.json` in `go/`, and `go test ./cmd/dearpost-vectors` there checks the file against the reference implementation. Byte strings are hex and objects are deterministic CBOR; decode every object and encode it again to the same bytes. Hashes, VRF outputs, roots and paths must match exactly. Signatures contain ML-DSA, so check them by verifying.

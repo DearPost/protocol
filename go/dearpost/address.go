@@ -3,6 +3,7 @@ package dearpost
 import (
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -14,6 +15,18 @@ var (
 
 // RequiredReservedNames must be reserved on every domain (RFC 2142, RFC 5321).
 var RequiredReservedNames = []string{"postmaster", "abuse", "hostmaster", "webmaster", "security", "noc"}
+
+// ServiceNames are the local parts of a post office's service addresses
+// (section 5.4), where people write to the post office itself.
+var ServiceNames = []string{"postmaster", "abuse", "hostmaster", "webmaster", "security", "noc", "privacy", "support", "help", "info", "contact"}
+
+// IsServiceName reports whether a normalized address has a service name.
+// Only for such an address may a client follow the service_address of the
+// domain's descriptor.
+func IsServiceName(normalized string) bool {
+	local, domain := SplitAddress(normalized)
+	return domain != "" && slices.Contains(ServiceNames, local)
+}
 
 // NormalizeAddress lowercases an address and checks its syntax:
 // local part of 3 to 32 characters from [a-z0-9._-], starting and ending

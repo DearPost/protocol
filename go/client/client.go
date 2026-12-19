@@ -403,7 +403,33 @@ func (e *KeyChangedError) Error() string {
 // post office refused a letter sealed again for its current devices.
 const staleRetry = 15 * time.Minute
 
-// Send seals a letter for an address and hands it to the post office.
+// ServiceAddress returns the address that answers for a service address
+// (section 5.4), such as abuse@ at a post office's own domain, and false if
+// there is none: the address is ordinary email. lookupErr is the
+// no-such-address error with which Lookup or Claim of the address answered;
+// with any other error there is nothing to follow.
+func (c *Client) ServiceAddress(ctx context.Context, address string, lookupErr error) (string, bool, error) {
+	var ae *APIError
+	if !dearpost.IsServiceName(address) || !errors.As(lookupErr, &ae) || ae.Code != dearpost.ErrCodeNoSuchAddress {
+		return "", false, nil
+	}
+	if ae.KTProof != nil {
+		// Lookup and Claim have checked the proof and the descriptor in it.
+		to, ok := ae.KTProof.Descriptor.ServiceAddressOf(address)
+		return to, ok, nil
+	}
+	_, domain := dearpost.SplitAddress(address)
+	d, err := c.descriptor(ctx, domain, nil)
+	if err != nil {
+		return "", false, err
+	}
+	to, ok := d.ServiceAddressOf(address)
+	return to, ok, nil
+}
+
+// Send seals a letter for an address and hands it to the post office. A
+// letter to a service address goes to the address that answers for it
+// (section 5.4).
 // It returns the envelope so the caller can keep its hidden "in transit" copy.
 //
 // If the recipient's post office answers stale-record (the letter is
@@ -435,6 +461,16 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 		InviteToken: opt.InviteToken,
 	}
 	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
+	if IsCode(err, dearpost.ErrCodeNoSuchAddress) && dearpost.IsServiceName(to) {
+		service, ok, serr := c.ServiceAddress(ctx, to, err)
+		if serr != nil {
+			return env, serr
+		}
+		if ok {
+			letter.To, letter.WrittenTo = service, to
+			env, identity, err = c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
+		}
+	}
 	if err != nil {
 		return env, err
 	}
