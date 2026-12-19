@@ -86,3 +86,9 @@ go run ./cmd/dearpost-directory verify -keys <keys file> directory.cbor
 ```
 
 The three keys are kept offline, each apart from the others, and every directory carries the signatures of at least two. `keygen` writes the 64-byte seed to a new file readable by its owner only and prints only the public key line and its fingerprint. The apps ship the three public keys.
+
+The signed directory is `v0.1.cbor` in this folder, the file `https://dearpost.org/directory/v0.1.cbor` serves. The three public keys are in `keys.txt`, so anyone can check it:
+
+```bash
+go run ./cmd/dearpost-directory verify -keys ../directory/keys.txt ../directory/v0.1.cbor
+```
