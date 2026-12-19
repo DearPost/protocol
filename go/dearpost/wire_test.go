@@ -40,10 +40,10 @@ func TestParseEnvelopeMatchesEncoding(t *testing.T) {
 	}
 }
 
-// ParseEnvelope reads old email as a post office seals it, with its kind,
-// so it can hand stored old email to devices; ReadEnvelope, which takes
-// envelopes from devices and other post offices, refuses it: only the
-// recipient's post office seals old email (section 12.5).
+// ParseEnvelope and ReadEnvelope read old email as a post office seals it,
+// with its kind: a post office hands stored old email to devices, and
+// takes forwarded role mail from another post office (section 12.10).
+// Whether an envelope of that kind is taken is up to the post office.
 func TestParseEnvelopeOldEmail(t *testing.T) {
 	e := testEnvelope(2, 300)
 	e.Kind = EnvelopeKindOldEmail
@@ -55,8 +55,26 @@ func TestParseEnvelopeOldEmail(t *testing.T) {
 	if e.EncodedSize() != len(data) {
 		t.Fatalf("EncodedSize %d, encoding %d", e.EncodedSize(), len(data))
 	}
-	if _, err := ReadEnvelope(bytes.NewReader(data), int64(len(data)), io.Discard, nil); err == nil {
-		t.Fatal("old email taken from a stream")
+	info, err := ReadEnvelope(bytes.NewReader(data), int64(len(data)), io.Discard, nil)
+	if err != nil || info.Kind != EnvelopeKindOldEmail || info.CheckShape() != nil || info.Size != int64(len(data)) {
+		t.Fatalf("%+v %v", info, err)
+	}
+	// Any other kind is read as ParseEnvelope reads it, and fails the
+	// shape check; an empty kind is not the deterministic encoding.
+	e.Kind = "letter"
+	data = MustMarshal(e)
+	if info, err := ReadEnvelope(bytes.NewReader(data), int64(len(data)), io.Discard, nil); err != nil || info.CheckShape() == nil {
+		t.Fatalf("kind letter: %+v %v", info, err)
+	}
+	if _, err := ParseEnvelope(data); err != nil {
+		t.Fatal(err)
+	}
+	empty := bytes.Replace(data, appendText(appendText(nil, "kind"), "letter"), appendText(appendText(nil, "kind"), ""), 1)
+	if _, err := ReadEnvelope(bytes.NewReader(empty), int64(len(empty)), io.Discard, nil); err == nil {
+		t.Fatal("an empty kind read")
+	}
+	if _, err := ParseEnvelope(empty); err == nil {
+		t.Fatal("an empty kind parsed")
 	}
 }
 

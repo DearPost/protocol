@@ -312,6 +312,13 @@ func TestKTVectors(t *testing.T) {
 			}
 			for _, s := range c.Steps {
 				if s.Expect != "accept" {
+					if s.Proof == nil {
+						// Refused before any check.
+						if s.Error != "no-proof" || s.Check != 0 {
+							t.Errorf("%s: an answer without proof fails with %s at check %d", c.Name, s.Error, s.Check)
+						}
+						continue
+					}
 					if s.Check < 1 || s.Check > 8 {
 						t.Errorf("%s: a failing step names no check", c.Name)
 					}

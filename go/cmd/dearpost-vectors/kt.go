@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -194,10 +195,19 @@ type ktStep struct {
 	Address string  `json:"address"`
 	Since   uint64  `json:"kt_since"`
 	Record  *string `json:"record"`   // CBOR address record; null for no-such-address
-	Proof   string  `json:"kt_proof"` // CBOR kt-proof
+	Proof   *string `json:"kt_proof"` // CBOR kt-proof; null for an answer without one
 	Expect  string  `json:"expect"`   // accept, reject or alarm
 	Check   int     `json:"check,omitempty"`
-	Error   string  `json:"error,omitempty"` // for reject: invalid, pin-mismatch, stale-head, witnesses; for alarm: the evidence kind
+	Error   string  `json:"error,omitempty"` // for reject: no-proof, invalid, pin-mismatch, key-waits, stale-head, witnesses; for alarm: the evidence kind
+	// ChangedDevices are the device ids that stand for another device than
+	// in the version the client verified before, or that the record lost
+	// (section 6.4): the client accepts the answer, but asks the person
+	// before it uses the record.
+	ChangedDevices []string `json:"changed_devices,omitempty"`
+	// Relinked: the log started a new generation, or a domain key that
+	// nothing vouched for was taken, and the app asks the person to
+	// confirm the address before it uses the record (section 16.12).
+	Relinked bool `json:"relinked,omitempty"`
 }
 
 type ktSplitView struct {
@@ -224,8 +234,9 @@ type ktHistoryCheck struct {
 	Since    uint64 `json:"since"`            // what the device asks since
 	Response string `json:"response"`         // CBOR kt-history-response
 	// Expect is "accept", "skipped" (the answer leaves out versions the
-	// post office keeps) or "restart" (ask again from the start of a new
-	// generation); the events come in order either way.
+	// post office keeps), "restart" (ask again from the start of a new
+	// generation) or "key-waits" (a new domain key that nothing vouches
+	// for yet); the events come in order either way.
 	Expect string       `json:"expect"`
 	Events []ktEventVec `json:"events"`
 }
@@ -261,6 +272,8 @@ func ktOutcome(err error) (expect, kind string) {
 		return "alarm", alarm.Evidence.Kind
 	case errors.Is(err, kt.ErrPinMismatch):
 		return "reject", "pin-mismatch"
+	case errors.Is(err, kt.ErrKeyWaits):
+		return "reject", "key-waits"
 	case errors.Is(err, kt.ErrStaleHead):
 		return "reject", "stale-head"
 	case errors.Is(err, kt.ErrWitnesses):
@@ -307,7 +320,10 @@ func ktDecodeStep(s ktStep) (*dearpost.AddressRecord, *dearpost.KTProof, error) 
 			return nil, nil, err
 		}
 	}
-	b, err := hex.DecodeString(s.Proof)
+	if s.Proof == nil {
+		return rec, nil, nil
+	}
+	b, err := hex.DecodeString(*s.Proof)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -337,10 +353,22 @@ func ktRunCase(c ktCase) error {
 		if got := v.Since(s.Address); got != s.Since {
 			return fmt.Errorf("%s step %d: client would send kt_since=%d, case says %d", c.Name, i, got, s.Since)
 		}
-		_, verr := v.VerifyLookup(s.Address, rec, p)
+		res, verr := v.VerifyLookup(s.Address, rec, p)
 		expect, kind := ktOutcome(verr)
 		if expect != s.Expect || kind != s.Error {
 			return fmt.Errorf("%s step %d: got %s %s (%v), want %s %s", c.Name, i, expect, kind, verr, s.Expect, s.Error)
+		}
+		var changed []string
+		if res != nil {
+			for _, id := range res.ChangedDevices {
+				changed = append(changed, hx(id))
+			}
+		}
+		if !slices.Equal(changed, s.ChangedDevices) {
+			return fmt.Errorf("%s step %d: changed devices %v, want %v", c.Name, i, changed, s.ChangedDevices)
+		}
+		if relinked := res != nil && res.Relinked; relinked != s.Relinked {
+			return fmt.Errorf("%s step %d: relinked %v, want %v", c.Name, i, relinked, s.Relinked)
 		}
 	}
 	return nil
@@ -464,6 +492,18 @@ func (l *refLog) close() {
 	l.heads = append(l.heads, h)
 }
 
+// changeKey gives the log a new domain key that the old one signed: the log
+// goes on, with its heads signed again.
+func (l *refLog) changeKey(next *dearpost.SigningKey) {
+	kc, err := dearpost.NewKeyChange(l.key, next.Public())
+	must(err)
+	l.key, l.desc.KeyChange = next, &kc
+	must(l.desc.Sign(next))
+	for i := range l.heads {
+		must(l.heads[i].Sign(next))
+	}
+}
+
 // lookup answers like a post office: the current record and its proof.
 func (l *refLog) lookup(address string, since uint64) (*dearpost.AddressRecord, dearpost.KTProof) {
 	head := l.head()
@@ -537,7 +577,7 @@ func hb(h kt.Hash) []byte { return append([]byte(nil), h[:]...) }
 
 // step makes a lookup step from an answer.
 func step(now uint64, address string, since uint64, rec *dearpost.AddressRecord, p dearpost.KTProof, expect string, check int, kind string) ktStep {
-	s := ktStep{Now: now, Address: address, Since: since, Proof: cborHex(p), Expect: expect, Check: check, Error: kind}
+	s := ktStep{Now: now, Address: address, Since: since, Proof: strp(cborHex(p)), Expect: expect, Check: check, Error: kind}
 	if rec != nil {
 		s.Record = strp(cborHex(*rec))
 	}
@@ -562,6 +602,14 @@ func ktSeedKey(label string) *dearpost.SigningKey {
 func ktDevice(address, label string, identity *dearpost.SigningKey, at uint64) dearpost.DeviceCertificate {
 	dev := ktSeedKey(label + " device")
 	c := dearpost.DeviceCertificate{V: dearpost.Version, Address: address, DeviceID: seed(label+" device id", 16), DeviceKey: dev.Public(), Created: at, ActiveFrom: at}
+	must(c.Sign(identity))
+	return c
+}
+
+// ktReplaced gives the device id of a certificate to another device key, as
+// whoever holds the identity key can.
+func ktReplaced(c dearpost.DeviceCertificate, identity *dearpost.SigningKey) dearpost.DeviceCertificate {
+	c.DeviceKey = ktSeedKey("another device key").Public()
 	must(c.Sign(identity))
 	return c
 }
@@ -831,8 +879,29 @@ func genKT(w io.Writer) {
 		add("check1-descriptor-signature", "The descriptor does not verify under its domain key.", nil, bad(at(1), alice, 0, r, p, 1, "invalid"))
 		r, p = get("a1")
 		p.Descriptor = twin
-		add("check1-pin-mismatch", "After trusting a.test's domain key, the client is shown a descriptor of a.test with another key.", nil,
-			ok(at(1), alice, 0, "a1"), bad(at(1), alice, 1, r, p, 1, "pin-mismatch"))
+		add("check1-other-domain-key", "After trusting a.test's domain key, the client is shown a descriptor of a.test with another key, which nothing vouches for.", nil,
+			ok(at(1), alice, 0, "a1"), bad(at(1), alice, 1, r, p, 1, "key-waits"))
+		r, p = get("a1")
+		p.Descriptor.KT = false
+		must(p.Descriptor.Sign(domainKey))
+		add("check1-descriptor-without-kt", "The descriptor, signed by the domain key, has \"kt\": false: a post office the client does not support, not ordinary email.", nil, bad(at(1), alice, 0, r, p, 1, "invalid"))
+	}
+
+	// Answers without a proof: refused before any check, from the first
+	// contact on.
+	{
+		noProof := func(now uint64, address string, since uint64, r *dearpost.AddressRecord) ktStep {
+			s := ktStep{Now: now, Address: address, Since: since, Expect: "reject", Error: "no-proof"}
+			if r != nil {
+				s.Record = strp(cborHex(*r))
+			}
+			return s
+		}
+		r, _ := get("a1")
+		add("no-proof-at-first-contact", "A client that knows nothing of a.test gets alice's record without kt_proof, then no-such-address for nobody@a.test without kt_proof: both are rejected and nothing is kept, since every post office keeps a log. The same answers with their proofs are accepted.", nil,
+			noProof(at(1), alice, 0, r), noProof(at(1), "nobody@a.test", 0, nil), ok(at(1), alice, 0, "a1"), ok(at(1), "nobody@a.test", 0, "absent"))
+		add("no-proof-known-domain", "After verifying alice's record, the client gets it again without kt_proof.", nil,
+			ok(at(1), alice, 0, "a1"), noProof(at(1), alice, 1, r))
 	}
 	// Check 2: head.
 	{
@@ -959,15 +1028,19 @@ func genKT(w io.Writer) {
 		add("witness-majority", "Three witnesses are listed for the office; the head has the cosignatures of two.", pol, step(at(1), alice, 0, r, p, "accept", 0, ""))
 	}
 	// Generations (section 16.12).
-	add("generation-new", "The log starts generation 1 after the head of epoch 1 that the client verified, with alice's version 1 in its first tree.", nil,
-		ok(at(1), alice, 0, "a1"), ok(gen1.t0+3600+60, alice, 1, "gen1 a1"))
+	relinked := func(s ktStep) ktStep {
+		s.Relinked = true
+		return s
+	}
+	add("generation-new", "The log starts generation 1 after the head of epoch 1 that the client verified, with alice's version 1 in its first tree. The client first verified alice less than 7 days before, so the app asks the person.", nil,
+		ok(at(1), alice, 0, "a1"), relinked(ok(gen1.t0+3600+60, alice, 1, "gen1 a1")))
 	{
 		r, p := get("early gen1 a1")
 		add("generation-before-seen-head", "The log starts generation 1 at a time before the head of epoch 1 that the client verified.", nil,
 			ok(at(1), alice, 0, "a1"), bad(early.t0+3600+60, alice, 1, r, p, 1, dearpost.EvidenceBadGeneration))
 	}
 	// The owner's history checks.
-	out.History = genHistory(historyWorld{logName: logName, domainKey: domainKey, vrfKey: vrfKey, desc: desc, alice: alice, aliceID: aliceID,
+	out.History = genHistory(historyWorld{logName: logName, domainKey: domainKey, nextKey: twinKey, vrfKey: vrfKey, desc: desc, alice: alice, aliceID: aliceID,
 		phone: phone, laptop: laptop, tablet: tablet, phone2: phone2, a1: a1, a2: a2, a3: a3, a4: a4, a5: a5})
 	// The furthest promise allowed falls due, and the tree does not keep it.
 	for honest.open() <= 1+kt.MaxPromiseAhead {
@@ -980,6 +1053,101 @@ func genKT(w io.Writer) {
 		add("check6-broken-far-promise", fmt.Sprintf("Version 2 is promised for epoch %d, the furthest allowed; the tree of that epoch continues another version 2.", 1+kt.MaxPromiseAhead), nil,
 			ok(at(1), alice, 0, "a1"), step(at(1), alice, 1, &fa, promise(1+kt.MaxPromiseAhead), "accept", 0, ""),
 			bad(at(1+kt.MaxPromiseAhead), alice, 2, r, p, 6, dearpost.EvidenceBrokenPromise))
+	}
+
+	// A device id keeps its device (section 6.4): version 3 gives the
+	// laptop's id to another key, or drops it without revoking it; a
+	// confirmed or revoked device is no such change.
+	{
+		seen := func(name, description string, last dearpost.AddressRecord, changed ...[]byte) {
+			l := newRefLog(logName, domainKey, vrfKey, desc)
+			l.put(a1)
+			l.close()
+			l.put(a2)
+			l.close()
+			r2, p2 := l.lookup(alice, 0)
+			l.put(last)
+			l.close()
+			r3, p3 := l.lookup(alice, 2)
+			s := step(at(3), alice, 2, r3, p3, "accept", 0, "")
+			for _, id := range changed {
+				s.ChangedDevices = append(s.ChangedDevices, hx(id))
+			}
+			add(name, description, nil, step(at(2), alice, 0, r2, p2, "accept", 0, ""), s)
+		}
+		seen("device-replaced", "The client verified version 2. Version 3, signed by the same identity key, gives the laptop's device id to another device key: the client accepts the answer and asks the person before it uses the record.",
+			ktRecord(aliceID, alice, 3, []dearpost.DeviceCertificate{phone, ktReplaced(laptop, aliceID)}, nil), laptop.DeviceID)
+		seen("device-lost", "Version 3 drops the laptop without revoking it, so its id could come back as another device.",
+			ktRecord(aliceID, alice, 3, []dearpost.DeviceCertificate{phone}, nil), laptop.DeviceID)
+		seen("device-revoked", "Version 3 revokes the laptop and leaves its certificate out: an ordinary change.",
+			ktRecord(aliceID, alice, 3, []dearpost.DeviceCertificate{phone}, [][]byte{laptop.DeviceID}))
+	}
+
+	// The post office replaces its domain key (section 5.1).
+	{
+		l := newRefLog(logName, domainKey, vrfKey, desc)
+		l.put(a1)
+		l.close()
+		l.put(a2)
+		l.close()
+		r2, p2 := l.lookup(alice, 0)
+		first := step(at(2), alice, 0, r2, p2, "accept", 0, "")
+		l.changeKey(twinKey)
+		again, pAgain := l.lookup(alice, 2)
+		l.put(a3)
+		l.close()
+		r3, p3 := l.lookup(alice, 2)
+		add("key-change-signed", "The old domain key signed the new one (key_change): the client takes it at once and the log goes on. The second answer carries the head the client knows, signed again with the new key.", nil,
+			first, step(at(2), alice, 2, again, pAgain, "accept", 0, ""), step(at(3), alice, 2, r3, p3, "accept", 0, ""))
+		back := newRefLog(logName, domainKey, vrfKey, desc)
+		back.put(a1)
+		for back.open() <= 3 {
+			back.close()
+		}
+		back.changeKey(twinKey)
+		r1, p1 := back.lookup(alice, 2)
+		add("key-change-signed-went-back", "The old key signed the new one, but the log goes back to version 1: rejected as without a change of key. No evidence: the old key signed what the new log contradicts, and evidence is checked with one key.", nil,
+			first, bad(at(3), alice, 2, r1, p1, 8, "invalid"))
+
+		// A key nothing vouches for, with a log that starts anew.
+		d := desc
+		d.KTStart = ktTime(3) + 60
+		must(d.Sign(twinKey))
+		lost := newRefLogGen(logName, twinKey, vrfKey, d, d.KTStart, []dearpost.AddressRecord{a1})
+		shown := func(hours uint64, kind string) ktStep {
+			for lost.open() <= hours {
+				lost.close()
+			}
+			r, p := lost.lookup(alice, 2)
+			now := lost.t0 + hours*3600 + 60
+			if kind == "" {
+				return relinked(step(now, alice, 2, r, p, "accept", 0, ""))
+			}
+			return bad(now, alice, 2, r, p, 1, kind)
+		}
+		add("key-change-waits", "The post office lost its domain key and its log and starts both anew. Nothing vouches for the new key: the client rejects it, and takes it once every look for 72 hours, none more than 48 hours apart, has found it. The log then counts as of a newer generation, whatever its number: version 1, older than the version the client knew, is accepted and the app asks the person, as after a new generation.", nil,
+			first, shown(1, "key-waits"), shown(40, "key-waits"), shown(72, "key-waits"), shown(73, ""))
+		lost = newRefLogGen(logName, twinKey, vrfKey, d, d.KTStart, []dearpost.AddressRecord{a1})
+		steps := []ktStep{first, shown(1, "key-waits"), shown(50, "key-waits"), shown(99, "key-waits"), shown(147, "key-waits"), shown(171, "")}
+		add("key-change-waits-again", "As above, but 49 hours pass without a look: the 72 hours start again with the next one.", nil, steps...)
+	}
+	// Another post office names its log after a.test's (section 16.2).
+	{
+		eveID := ktSeedKey("eve identity")
+		e1 := ktRecord(eveID, "eve@evil.test", 1, []dearpost.DeviceCertificate{ktDevice("eve@evil.test", "eve phone", eveID, created)}, nil)
+		d := twin
+		d.Domain, d.KTGeneration, d.KTStart = "evil.test", 7, created
+		must(d.Sign(twinKey))
+		evil := newRefLogGen(logName, twinKey, vrfKey, d, d.KTStart, []dearpost.AddressRecord{e1})
+		for evil.open() <= 2 {
+			evil.close()
+		}
+		r, p := evil.lookup("eve@evil.test", 0)
+		eve := step(at(2), "eve@evil.test", 0, r, p, "accept", 0, "")
+		add("log-name-claimed", "evil.test names its log a.test, signed with its own key and in generation 7. The client keeps what it knows of a log by name and domain key, so nothing about a.test changes.", nil,
+			ok(at(1), alice, 0, "a1"), eve, ok(at(2), alice, 1, "a2"))
+		add("log-name-claimed-first", "The same, when the client meets evil.test first.", nil,
+			eve, ok(at(2), alice, 0, "a2"))
 	}
 
 	for _, c := range cases {
@@ -1028,7 +1196,7 @@ func aliceIdxOf(k *vrf.PrivateKey, address string) []byte {
 // historyWorld is what the history cases need from the vector world.
 type historyWorld struct {
 	logName                       string
-	domainKey                     *dearpost.SigningKey
+	domainKey, nextKey            *dearpost.SigningKey
 	vrfKey                        *vrf.PrivateKey
 	desc                          dearpost.OfficeDescriptor
 	alice                         string
@@ -1109,6 +1277,103 @@ func genHistory(w historyWorld) []ktHistoryCase {
 	g.close()
 	now := g.t0 + 3600 + 60
 	c.Checks = append(c.Checks, check(now, 3, g.history(w.alice, 3), nil), check(now, 0, g.history(w.alice, 0), nil))
+	out = append(out, c)
+
+	// A device id that becomes another device.
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("replaced-device", "The laptop is added. Version 3 gives its device id to another device key, and version 4 drops it without revoking it. Both are reported at once as a device the owner does not know, although the owner's devices know the id.")
+	l.put(w.a1)
+	l.close()
+	c.Checks = append(c.Checks, check(at(1), 0, l.history(w.alice, 0), &w.a1))
+	l.put(w.a2)
+	l.close()
+	c.Checks = append(c.Checks, check(at(2), 1, l.history(w.alice, 1), nil))
+	l.put(ktRecord(w.aliceID, w.alice, 3, []dearpost.DeviceCertificate{w.phone, ktReplaced(w.laptop, w.aliceID)}, nil))
+	l.close()
+	l.put(ktRecord(w.aliceID, w.alice, 4, []dearpost.DeviceCertificate{w.phone}, nil))
+	l.close()
+	c.Checks = append(c.Checks, check(at(4), 2, l.history(w.alice, 2), nil))
+	out = append(out, c)
+
+	// A device confirmed early, and one revoked whose certificate is left
+	// out: nothing but an addition and a revocation to report.
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("confirmed-device", "The laptop is added and waits 24 hours; the phone confirms it, which moves its active_from, and later revokes it and leaves its certificate out. Only the addition and the revocation are reported.")
+	l.put(w.a1)
+	l.close()
+	c.Checks = append(c.Checks, check(at(1), 0, l.history(w.alice, 0), &w.a1))
+	waiting := w.laptop
+	waiting.ActiveFrom += 86400
+	must(waiting.Sign(w.aliceID))
+	l.put(ktRecord(w.aliceID, w.alice, 2, []dearpost.DeviceCertificate{w.phone, waiting}, nil))
+	l.close()
+	l.put(ktRecord(w.aliceID, w.alice, 3, []dearpost.DeviceCertificate{w.phone, w.laptop}, nil))
+	l.close()
+	l.put(ktRecord(w.aliceID, w.alice, 4, []dearpost.DeviceCertificate{w.phone}, [][]byte{w.laptop.DeviceID}))
+	l.close()
+	c.Checks = append(c.Checks, check(at(4), 1, l.history(w.alice, 1), nil))
+	out = append(out, c)
+
+	// Versions that wait for the tree, one of them checked before.
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("waiting-versions", "The device checks version 2 while it waits for the tree. Then version 3, which gives the laptop's id to another device, waits too: the answer holds version 3 alone, and the evidence needs the step of version 2 from the proof to lead from the leaf to the promise.")
+	l.put(w.a1)
+	l.close()
+	c.Checks = append(c.Checks, check(at(1), 0, l.history(w.alice, 0), &w.a1))
+	l.put(w.a2)
+	c.Checks = append(c.Checks, check(at(1)+60, 1, l.history(w.alice, 1), nil))
+	l.put(ktRecord(w.aliceID, w.alice, 3, []dearpost.DeviceCertificate{w.phone, ktReplaced(w.laptop, w.aliceID)}, nil))
+	c.Checks = append(c.Checks, check(at(1)+120, 2, l.history(w.alice, 2), nil))
+	out = append(out, c)
+
+	// A device that was away for longer than versions are kept, with a new
+	// generation and an unchanged address.
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("unchanged-in-new-generation", "The device checked version 1 and was away for 40 days. Meanwhile the log started generation 1 and the address did not change: asked since 1, the answer holds no version at all. The device asks again from the start of the generation and learns of the gap.")
+	l.put(w.a1)
+	l.close()
+	c.Checks = append(c.Checks, check(at(1), 0, l.history(w.alice, 0), &w.a1))
+	d = w.desc
+	d.KTGeneration, d.KTStart = 1, ktTime(1)+40*86400
+	must(d.Sign(w.domainKey))
+	g = newRefLogGen(w.logName, w.domainKey, w.vrfKey, d, d.KTStart, []dearpost.AddressRecord{w.a1})
+	g.close()
+	now = g.t0 + 3600 + 60
+	c.Checks = append(c.Checks, check(now, 1, g.history(w.alice, 1), nil), check(now, 0, g.history(w.alice, 0), nil))
+	out = append(out, c)
+
+	// The post office replaces its domain key (section 5.1).
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("key-change-signed", "The old domain key signed the new one: the history goes on from the last check, with nothing to report about the key.")
+	l.put(w.a1)
+	l.close()
+	c.Checks = append(c.Checks, check(at(1), 0, l.history(w.alice, 0), &w.a1))
+	l.changeKey(w.nextKey)
+	l.put(w.a2)
+	l.close()
+	c.Checks = append(c.Checks, check(at(2), 1, l.history(w.alice, 1), nil))
+	out = append(out, c)
+
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("key-change-waits", "Nothing vouches for the new domain key: the checks fail until every look for 72 hours has found it. The log under the new key then counts as a newer generation, whatever its number: the device asks again since 0 and tells its owner of the gap.")
+	l.put(w.a1)
+	l.close()
+	c.Checks = append(c.Checks, check(at(1), 0, l.history(w.alice, 0), &w.a1))
+	d = w.desc
+	d.KTStart = ktTime(2)
+	must(d.Sign(w.nextKey))
+	g = newRefLogGen(w.logName, w.nextKey, w.vrfKey, d, d.KTStart, []dearpost.AddressRecord{w.a1})
+	for _, hours := range []uint64{1, 25, 49} {
+		for g.open() <= hours {
+			g.close()
+		}
+		c.Checks = append(c.Checks, check(g.t0+hours*3600+60, 1, g.history(w.alice, 1), nil))
+	}
+	for g.open() <= 73 {
+		g.close()
+	}
+	now = g.t0 + 73*3600 + 60
+	c.Checks = append(c.Checks, check(now, 1, g.history(w.alice, 1), nil), check(now, 0, g.history(w.alice, 0), nil))
 	out = append(out, c)
 
 	// Run the cases to record what each check finds.
@@ -1274,6 +1539,8 @@ func ktRunHistory(hc *ktHistoryCase, domainKey dearpost.HybridPublicKey) ([][]kt
 			expect = "skipped"
 		case errors.Is(err, kt.ErrHistoryRestart):
 			expect = "restart"
+		case errors.Is(err, kt.ErrKeyWaits):
+			expect = "key-waits"
 		default:
 			return nil, fmt.Errorf("%s check %d: %w", hc.Name, i, err)
 		}

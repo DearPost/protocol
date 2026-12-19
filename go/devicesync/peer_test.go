@@ -46,7 +46,11 @@ func (g rawGen) keyEntry() map[string]any {
 		m["mail"] = []any{g.st(), g.env()}
 	}
 	if g.coin() {
-		m["look"] = g.st()
+		look := g.st()
+		m["look"] = look
+		if g.n(3) == 0 {
+			m["found"] = look + uint64(g.n(2))
+		}
 	}
 	decided := g.coin()
 	if g.n(3) == 0 {
@@ -72,7 +76,7 @@ func (g rawGen) keyEntry() map[string]any {
 }
 
 func (g rawGen) item() map[string]any {
-	switch g.n(7) {
+	switch g.n(8) {
 	case 0, 1:
 		v := map[string]any{}
 		if g.coin() {
@@ -153,10 +157,17 @@ func (g rawGen) item() map[string]any {
 		}
 		s := map[string]any{}
 		if g.coin() {
-			s["schedule"] = []any{g.st(), map[string]any{"every": []uint64{1, 6, 24}[g.n(3)], "at": uint64(g.n(3))}}
+			s["schedule"] = []any{g.st(), randSchedule(g.r).tree()}
 		}
 		g.ext(s)
 		return map[string]any{"kind": KindSettings, "id": "", "value": s}
+	case 6:
+		v := map[string]any{}
+		if g.coin() {
+			v["taken"] = g.st()
+		}
+		g.ext(v)
+		return map[string]any{"kind": KindAddress, "id": []string{"own@x.test", "new@y.test"}[g.n(2)], "value": v}
 	default:
 		v := map[string]any{}
 		g.ext(v)

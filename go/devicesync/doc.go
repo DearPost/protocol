@@ -1,7 +1,7 @@
 // Package devicesync is the reference implementation of the state that a
 // person's own devices synchronise with each other (SYNC.md in the
-// repository root): letters, contacts, invitations, device names and
-// settings, and the merge that every device applies to two versions of it.
+// repository root): letters, contacts, invitations, device names, the
+// owner's addresses and settings, and the merge that every device applies to two versions of it.
 //
 // The merge is a join-semilattice: it is commutative, associative and
 // idempotent, so every device reaches the same state whatever the order in

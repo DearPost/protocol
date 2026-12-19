@@ -40,8 +40,13 @@ type OldEmail struct {
 	// and From are empty then, and MailFrom is the domain of the
 	// reverse-path if SPF authenticated it, or empty for an unknown
 	// sender; never an address.
-	Undelivered bool            `cbor:"undelivered,omitempty"`
-	Sig         HybridSignature `cbor:"sig"` // by the domain key of that post office
+	Undelivered bool `cbor:"undelivered,omitempty"`
+	// WrittenTo marks role mail that the post office of another domain
+	// received and forwarded to To, the service address of that domain
+	// (section 12.10): it is the role address the message was sent to, a
+	// service name at Office.
+	WrittenTo string          `cbor:"written_to,omitempty"`
+	Sig       HybridSignature `cbor:"sig"` // by the domain key of that post office
 }
 
 // oldEmailUnsigned is an old email without its signature.
@@ -55,10 +60,11 @@ type oldEmailUnsigned struct {
 	Message     []byte `cbor:"message"`
 	Office      string `cbor:"office"`
 	Undelivered bool   `cbor:"undelivered,omitempty"`
+	WrittenTo   string `cbor:"written_to,omitempty"`
 }
 
 func (m OldEmail) unsigned() any {
-	return oldEmailUnsigned{m.V, m.To, m.EnvelopeID, m.Received, m.MailFrom, m.From, m.Message, m.Office, m.Undelivered}
+	return oldEmailUnsigned{m.V, m.To, m.EnvelopeID, m.Received, m.MailFrom, m.From, m.Message, m.Office, m.Undelivered, m.WrittenTo}
 }
 
 // encodedBound bounds the encoding of an old email without its signature:
@@ -86,8 +92,15 @@ func (m OldEmail) CheckShape() error {
 	if err != nil || to != m.To {
 		return ErrAddressSyntax
 	}
-	if _, domain := SplitAddress(to); m.Office != domain {
+	if _, domain := SplitAddress(to); m.WrittenTo == "" && m.Office != domain {
 		return errors.New("dearpost: old email signed for another domain")
+	}
+	if m.WrittenTo != "" {
+		// Role mail forwarded by the post office of the role address.
+		w, err := NormalizeAddress(m.WrittenTo)
+		if _, domain := SplitAddress(w); err != nil || w != m.WrittenTo || !IsServiceName(w) || m.Office != domain || m.Undelivered {
+			return errors.New("dearpost: bad forwarded role mail")
+		}
 	}
 	if len(m.EnvelopeID) != EnvelopeIDSize {
 		return errors.New("dearpost: bad envelope id")
@@ -185,6 +198,9 @@ func SealOldEmail(o SealOldEmailOptions) (Envelope, error) {
 	m.V = Version
 	m.EnvelopeID = append([]byte(nil), o.EnvelopeID...)
 	_, m.Office = SplitAddress(m.To)
+	if m.WrittenTo != "" {
+		_, m.Office = SplitAddress(m.WrittenTo)
+	}
 	if m.To != o.Recipient.Address {
 		return Envelope{}, errors.New("dearpost: old email recipient does not match the record")
 	}
@@ -212,8 +228,30 @@ type OpenedOldEmail struct {
 
 // OpenOldEmail decrypts an old email envelope addressed to this device and
 // verifies that the post office of myAddress signed it. officeKey is the
-// domain key from the verified office descriptor of that domain.
+// domain key from the verified office descriptor of that domain. Role mail
+// that another post office forwarded (section 12.10) is opened with
+// OpenOldEmailWith.
 func OpenOldEmail(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup, officeKey HybridPublicKey) (OpenedOldEmail, error) {
+	return OpenOldEmailWith(env, myAddress, myDeviceID, lookup, func(m OldEmail) ([]HybridPublicKey, error) {
+		if m.WrittenTo != "" {
+			return nil, errors.New("dearpost: forwarded role mail")
+		}
+		return []HybridPublicKey{officeKey}, nil
+	})
+}
+
+// OldEmailKeys returns the domain keys that may have signed an old email:
+// those of the verified descriptor of m.Office. It gets the decrypted
+// object after its shape and envelope were checked, before its signature
+// is: for old email of the device's own post office (m.WrittenTo empty)
+// the keys of that post office; for forwarded role mail the keys of the
+// post office of m.WrittenTo, whose descriptor must name m.To as its
+// service address (section 12.10).
+type OldEmailKeys func(m OldEmail) ([]HybridPublicKey, error)
+
+// OpenOldEmailWith decrypts an old email envelope addressed to this device
+// and verifies its signature with one of the keys that keys returns.
+func OpenOldEmailWith(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup, keys OldEmailKeys) (OpenedOldEmail, error) {
 	if env.Kind != EnvelopeKindOldEmail {
 		return OpenedOldEmail{}, errors.New("dearpost: not an old email envelope")
 	}
@@ -222,6 +260,12 @@ func OpenOldEmail(env Envelope, myAddress string, myDeviceID []byte, lookup Prek
 		return OpenedOldEmail{}, err
 	}
 	defer clear(plaintext)
+	// The signature covers the old email as the post office encoded it,
+	// fields this version does not know included: it is verified over
+	// plaintext, never over an encoding of what was decoded.
+	if err := CheckDeterministic(plaintext); err != nil {
+		return OpenedOldEmail{}, err
+	}
 	var m OldEmail
 	if err := Unmarshal(plaintext, &m); err != nil {
 		return OpenedOldEmail{}, err
@@ -232,8 +276,15 @@ func OpenOldEmail(env Envelope, myAddress string, myDeviceID []byte, lookup Prek
 	if m.To != myAddress || !bytes.Equal(m.EnvelopeID, env.EnvelopeID) {
 		return OpenedOldEmail{}, errors.New("dearpost: old email does not match its envelope")
 	}
-	if err := verifyObject(officeKey, TypeOldEmail, m.unsigned(), m.Sig); err != nil {
+	ks, err := keys(m)
+	if err != nil {
 		return OpenedOldEmail{}, err
 	}
-	return OpenedOldEmail{Mail: m, PrekeyID: prekeyID}, nil
+	err = errors.New("dearpost: no key to verify the old email")
+	for _, k := range ks {
+		if err = verifySigned(k, TypeOldEmail, plaintext, "sig", nil, m.Sig); err == nil {
+			return OpenedOldEmail{Mail: m, PrekeyID: prekeyID}, nil
+		}
+	}
+	return OpenedOldEmail{}, err
 }

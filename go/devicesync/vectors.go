@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/fxamacker/cbor/v2"
 )
@@ -22,12 +23,19 @@ type Must struct {
 	Letters  []MustLetter  `json:"letters,omitempty"`
 	Devices  []DeviceView  `json:"devices,omitempty"`
 	Schedule *Schedule     `json:"schedule,omitempty"`
+	// OwnAddresses are all the owner's addresses, the present one first.
+	OwnAddresses []string `json:"own_addresses,omitempty"`
 }
 
 // MustContact is an expectation about one contact. Absent fields are not
 // checked.
 type MustContact struct {
-	Address           string            `json:"address"`
+	// Address is the present or a former address of the contact.
+	Address string `json:"address"`
+	// Now is the present address, Former are all the others.
+	Now    string    `json:"now,omitempty"`
+	Former *[]string `json:"former,omitempty"`
+
 	Absent            bool              `json:"absent,omitempty"`
 	Relation          string            `json:"relation,omitempty"`
 	Name              *string           `json:"name,omitempty"`
@@ -71,6 +79,15 @@ func (m *Must) Check(v View) []string {
 		if !ok {
 			f("%s: absent", mc.Address)
 			continue
+		}
+		if mc.Now != "" && cv.Address != mc.Now {
+			f("%s: letters go to %s, want %s", mc.Address, cv.Address, mc.Now)
+		}
+		if mc.Former != nil {
+			want := slices.Sorted(slices.Values(*mc.Former))
+			if !slices.Equal(want, cv.FormerAddresses) {
+				f("%s: former addresses %v, want %v", mc.Address, cv.FormerAddresses, want)
+			}
 		}
 		if mc.Relation != "" && cv.Relation != mc.Relation {
 			f("%s: relation %s, want %s", mc.Address, cv.Relation, mc.Relation)
@@ -136,8 +153,11 @@ func (m *Must) Check(v View) []string {
 			f("device %.8s: absent", md.ID)
 		}
 	}
-	if m.Schedule != nil && (v.Schedule == nil || *v.Schedule != *m.Schedule) {
-		f("schedule %+v, want %+v", v.Schedule, *m.Schedule)
+	if m.Schedule != nil && (v.Schedule == nil || !v.Schedule.Equal(*m.Schedule)) {
+		f("schedule %v, want %v", v.Schedule, *m.Schedule)
+	}
+	if m.OwnAddresses != nil && !slices.Equal(m.OwnAddresses, v.OwnAddresses) {
+		f("own addresses %v, want %v", v.OwnAddresses, m.OwnAddresses)
 	}
 	return bad
 }
@@ -169,6 +189,7 @@ type Step struct {
 	From     *int         `json:"from,omitempty"`
 	Now      Stamp        `json:"now,omitempty"`
 	Address  string       `json:"address,omitempty"`
+	Left     string       `json:"left,omitempty"`
 	Key      *Fingerprint `json:"key,omitempty"`
 	Token    HexBytes     `json:"token,omitempty"`
 	Relation string       `json:"relation,omitempty"`
@@ -179,8 +200,7 @@ type Step struct {
 	Hidden   bool         `json:"hidden,omitempty"`
 	OldEmail string       `json:"old_email,omitempty"`
 	DeviceID *DeviceID    `json:"device_id,omitempty"`
-	Every    uint64       `json:"every,omitempty"`
-	At       uint64       `json:"at,omitempty"`
+	Schedule *Schedule    `json:"schedule,omitempty"`
 	Field    string       `json:"field,omitempty"`
 	Value    HexBytes     `json:"value,omitempty"`
 	Must     *Must        `json:"must,omitempty"`
@@ -222,6 +242,7 @@ type Vectors struct {
 	Merge     []MergeCase            `json:"merge"`
 	Scenarios []ScenarioCase         `json:"scenarios"`
 	Decoding  []DecodeCase           `json:"decoding"`
+	Schedule  ScheduleVectors        `json:"schedule"`
 	Transport *TransportVector       `json:"transport"`
 }
 
@@ -236,6 +257,10 @@ type Results struct {
 	Merge     map[string]Checkpoint   `json:"merge"`
 	Scenarios map[string][]Checkpoint `json:"scenarios"`
 	Decoding  map[string]bool         `json:"decoding"`
+	// Schedule has the delivery hours of every step of every clock case.
+	Schedule map[string][]DeliveryHours `json:"schedule"`
+	// Newest has the schedule of every case of several addresses.
+	Newest map[string]*Schedule `json:"newest"`
 }
 
 func diag(b []byte) string {
@@ -311,6 +336,12 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 			}
 		case "lookup":
 			d.LookUp(s.Now, s.Address, key)
+		case "found":
+			d.FindPerson(s.Now, s.Address, key)
+		case "separate":
+			d.SeparateAddress(s.Now, s.Address)
+		case "take_address":
+			d.TakeAddress(s.Now, s.Left, s.Address)
 		case "trust":
 			d.TrustKey(s.Now, s.Address, key)
 		case "keep":
@@ -354,7 +385,10 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 			}
 			d.RenameDevice(s.Now, *s.DeviceID, s.Name)
 		case "schedule":
-			d.SetSchedule(s.Now, s.Every, s.At)
+			if s.Schedule == nil {
+				return nil, fmt.Errorf("step %d: schedule", i)
+			}
+			d.SetSchedule(s.Now, *s.Schedule)
 		case "ext":
 			var v any
 			if err := decMode.Unmarshal(s.Value, &v); err != nil {
@@ -416,7 +450,9 @@ func Run(v *Vectors) (*Results, error) {
 	for _, c := range v.Decoding {
 		r.Decoding[c.Name] = RunDecode(c)
 	}
-	return r, nil
+	var err error
+	r.Schedule, r.Newest, err = v.Schedule.run()
+	return r, err
 }
 
 func sameView(a, b View) bool {
@@ -481,7 +517,7 @@ func Compare(v *Vectors, r *Results) []string {
 			bad = append(bad, fmt.Sprintf("decoding %s: valid %v, want %v", c.Name, got, c.Valid))
 		}
 	}
-	return bad
+	return append(bad, v.Schedule.compare(r)...)
 }
 
 // Fill computes and records the outputs of every vector and checks each
@@ -546,7 +582,7 @@ func Fill(v *Vectors) error {
 			errs = append(errs, fmt.Errorf("decoding %s: valid %v, want %v", c.Name, got, c.Valid))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, v.Schedule.fill()...)...)
 }
 
 func mustDecode(b []byte) *State {
@@ -565,6 +601,7 @@ const (
 	FileMerge     = "merge.json"
 	FileScenarios = "scenarios.json"
 	FileDecoding  = "decoding.json"
+	FileSchedule  = "schedule.json"
 	FileTransport = "transport.json"
 )
 
@@ -602,6 +639,7 @@ func VectorFiles(v *Vectors) map[string][]byte {
 			Keys: v.Keys, Cases: v.Scenarios}),
 		FileDecoding: marshalFile(decodingFile{Description: "SYNC.md 8: data must decode as a whole state or as one item (what) when valid is true, and be rejected otherwise.",
 			Cases: v.Decoding}),
+		FileSchedule:  marshalFile(v.Schedule),
 		FileTransport: marshalFile(v.Transport),
 	}
 }
@@ -613,7 +651,7 @@ func ReadVectorFiles(read func(name string) ([]byte, error)) (*Vectors, error) {
 	var sf scenarioFile
 	var df decodingFile
 	tv := &TransportVector{}
-	for name, dst := range map[string]any{FileMerge: &mf, FileScenarios: &sf, FileDecoding: &df, FileTransport: tv} {
+	for name, dst := range map[string]any{FileMerge: &mf, FileScenarios: &sf, FileDecoding: &df, FileSchedule: &v.Schedule, FileTransport: tv} {
 		b, err := read(name)
 		if err != nil {
 			return nil, err
@@ -706,6 +744,8 @@ func onlyKinds(s *State, kinds []string) *State {
 			out.Devices = s.Devices
 		case KindSettings:
 			out.Settings = s.Settings
+		case KindAddress:
+			out.Addresses = s.Addresses
 		}
 	}
 	return out

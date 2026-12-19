@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -24,8 +25,9 @@ type recipientOffice struct {
 	bundles []*dearpost.Device
 	accept  *dearpost.Device // nil: refuse every envelope
 	mu      sync.Mutex
-	claims  int
-	posted  [][]byte // device id each posted envelope is sealed for
+	log     *testLog
+	recs    []dearpost.AddressRecord // the versions served so far
+	posted  [][]byte                 // device id each posted envelope is sealed for
 }
 
 func (o *recipientOffice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -34,14 +36,21 @@ func (o *recipientOffice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", dearpost.ContentType)
 	switch r.URL.Path {
 	case "/v0/address/boris@b.test/prekeys":
-		d := o.bundles[min(o.claims, len(o.bundles)-1)]
-		o.claims++
-		rec, err := dearpost.NewRecord(d.Identity, d.Address, uint64(o.claims), []dearpost.DeviceCertificate{d.Cert}, nil)
+		d := o.bundles[min(len(o.recs), len(o.bundles)-1)]
+		// A device of the same identity before this one was revoked.
+		var revoked [][]byte
+		for _, b := range o.bundles[:min(len(o.recs), len(o.bundles))] {
+			if b != d && b.Identity == d.Identity && !slices.ContainsFunc(revoked, func(id []byte) bool { return bytes.Equal(id, b.ID) }) {
+				revoked = append(revoked, b.ID)
+			}
+		}
+		rec, err := dearpost.NewRecord(d.Identity, d.Address, uint64(len(o.recs)+1), []dearpost.DeviceCertificate{d.Cert}, revoked)
 		if err != nil {
 			o.t.Error(err)
 		}
+		o.recs = append(o.recs, rec)
 		keys, _ := d.MakePrekeys(1, false, o.now)
-		w.Write(dearpost.MustMarshal(dearpost.PrekeyBundle{Record: rec, Prekeys: keys}))
+		w.Write(dearpost.MustMarshal(dearpost.PrekeyBundle{Record: rec, Prekeys: keys, KTProof: o.log.proof(o.t, d.Address, o.recs)}))
 	case "/v0/envelopes":
 		body, _ := io.ReadAll(r.Body)
 		var env dearpost.Envelope
@@ -75,7 +84,7 @@ func TestSendAfterStaleRecord(t *testing.T) {
 	stranger, _ := dearpost.NewDevice("boris@b.test", nil, now)         // another identity (a rebind)
 
 	run := func(o *recipientOffice, opt SendOptions) error {
-		o.t, o.now = t, now
+		o.t, o.now, o.log = t, now, newTestLog(t, "b.test", now)
 		srv := httptest.NewServer(o)
 		defer srv.Close()
 		_, err := New(srv.URL, sender).Send(context.Background(), "boris@b.test", "hello", opt)
@@ -87,8 +96,8 @@ func TestSendAfterStaleRecord(t *testing.T) {
 	if err := run(o, SendOptions{}); err != nil {
 		t.Fatalf("same identity: %v", err)
 	}
-	if o.claims != 2 || len(o.posted) != 2 || !bytes.Equal(o.posted[0], old.ID) || !bytes.Equal(o.posted[1], sibling.ID) {
-		t.Fatalf("same identity: %d claims, posted %x", o.claims, o.posted)
+	if len(o.recs) != 2 || len(o.posted) != 2 || !bytes.Equal(o.posted[0], old.ID) || !bytes.Equal(o.posted[1], sibling.ID) {
+		t.Fatalf("same identity: %d claims, posted %x", len(o.recs), o.posted)
 	}
 
 	// Another identity key: nothing is sealed to it without the user.

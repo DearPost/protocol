@@ -33,9 +33,10 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be int
 Synchronised between the owner's devices:
 
 - **Letters** the owner received, letters of the owner that came back (Returned), old email, and the owner's marks on them: opened, deleted.
-- **Contacts**: the owner's relation to each address (contact, declined, blocked), the name the owner gave, every identity key seen for the address and the owner's decision about it, and the token for the owner's first letter to a person who invited them.
+- **Contacts**: the owner's relation to each address (contact, declined, blocked), the name the owner gave, every identity key seen for the address and the owner's decision about it, when the person was last found there, and the token for the owner's first letter to a person who invited them.
 - **The owner's invitations** and the first answer to each.
 - **Device names** and the **delivery hour**.
+- **The owner's own addresses**, once the owner changed the address.
 
 Not synchronised: drafts, letters in transit (the sender's copy "in transit" stays on the device that sent it), prekeys and their private parts, device keys, the identity key and the recovery root (they travel through the platform keychain, [PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)), push tokens, and anything a device can fetch again from a post office (address records, the owner's own included, and lookup results).
 
@@ -49,11 +50,12 @@ A post office takes no part in anything this document specifies and never stores
 |---|---|
 | Own device | A device in the owner's address record that is active (`active_from` has passed) and not revoked. |
 | State | Everything one device synchronises: a set of items. |
-| Item | One letter, contact, invitation, device, or the settings: `kind`, `id` and `value`. |
+| Item | One letter, contact, invitation, device, address of the owner, or the settings: `kind`, `id` and `value`. |
 | Stamp | A time on the devices' hybrid logical clock, in milliseconds since 1970-01-01T00:00:00Z (section 5.1). |
 | Join | The merge of two states. It is commutative, associative and idempotent. |
+| Contact | One person: all addresses that belong together by section 6.8. A contact item holds the facts of one address. |
 | View | What a device shows and acts on, derived from its state (section 7). Never stored, never synchronised. |
-| Delivery hour | When letters show: every hour, every 6 hours, or once a day at a time the owner chose. Letters are fetched at once and quietly, and shown only then. |
+| Delivery hour | When letters show: on the hour through the day, twice a day, or once a day, at times the owner chose (section 6.7). Letters are fetched at once and quietly, and shown only then. |
 | Held | A letter a device stores but may not show yet, because its delivery hour has not come on that device. |
 | Store | A device's local database of items, with a random 16-byte store id and local versions (section 4.6). |
 | Cursor | The highest local version of a peer's store that a device has received and stored. |
@@ -131,11 +133,11 @@ k_r2i = HKDF(ikm = ss || L, salt = th3, info = "DearPost-sync-v3 r2i")
 - `cert` is the sender's device certificate ([PROTOCOL.md section 6.2](PROTOCOL.md#62-device-certificate)); `store` the sender's store id.
 - `transport.json` (section 11) fixes the keys, the names and one handshake, so two clients can check they derive the same bytes.
 - A box that does not open means the other side does not have `L` and is not one of the person's devices.
-- **Certificate acceptance.** A device accepts the other side's certificate only if the very same certificate (byte-equal encoding) is listed in its own address record, that device is not revoked there, the certificate verifies under the record's identity key and is active, and it is not the receiving device's own. If the certificate is unknown, the device MAY first fetch its own address record from its post office, at most once every 5 minutes.
+- **Certificate acceptance.** A device accepts the other side's certificate only if the very same certificate (byte-equal encoding) is listed in its own address record, that device is not revoked there, the certificate verifies under the record's identity key and is active, and it is not the receiving device's own. If the certificate is unknown, the device MAY first fetch its own address record from its post office, at most once every 5 minutes. After the owner changed the address, two devices can hold records of different addresses: section 6.9 says which certificate is accepted then.
 - **What this proves.** The keys derive from `ss` and `L`, so both sides hold `L`. The signatures cover the transcript, which binds the fresh key exchange, so both hold a device key of the same address record. A stolen certificate without `L` does not connect, nor does `L` without a device key. Nothing that identifies the person or the device travels in clear.
 - **Replay.** The initiator's ephemeral key and the responder's encapsulation are fresh in every session and both are in the signed transcript, so a recorded `m2` or `m3` fails against a new `m1`, and a recorded `m1` yields keys the attacker cannot use. After the handshake, the frame counters of section 4.5 reject a replayed, reordered, changed or dropped frame.
 - Both sides wipe `ss` and `k_hs` after the handshake.
-- **Versions.** Versions 1 and 2 were development formats of the two clients (Apple `lan-v1`, Android `lan-v2`), which never shipped. A device rejects any `v` other than 3 and never falls back to an older version. A later version that changes the handshake raises `v`.
+- **Versions.** The handshake has version 3; there is no version 1 or 2 to support. A device rejects any other `v` and never falls back to an older version. A later version that changes the handshake raises `v`.
 
 **Strangers on the network.** A connection is unauthenticated until it completes the handshake. A responder holds at most 8 unauthenticated connections at once (2 per remote address), each must complete the handshake within 10 seconds, and it takes at most 20 connections a minute (5 per remote address). Authenticated sessions are counted apart (3 at once), so strangers never take their place.
 - The per-address limits count each remote address on its own. A device with several addresses (IPv4 and IPv6, or IPv6 privacy addresses) therefore gets a budget for each, and a stranger who cycles addresses can use up the 20 a minute. That only delays the owner's devices, which try again (section 4.2).
@@ -201,7 +203,7 @@ h(label, data) = first 16 bytes of HMAC-SHA256(N, label || 0x00 || data), in low
 
 | File | Name | Holds |
 |---|---|---|
-| Pointer | `<space>.p` | `{"v": 1, "address": tstr}`: the owner's address, so a device that has only the recovery code finds it. |
+| Pointer | `<space>.p` | `{"v": 1, "address": tstr, "changed": uint}`: the owner's address, so a device that has only the recovery code finds it, and when the owner took it (section 6.9). |
 | Segment | `<space>.s.<tag>.<seq>` | Items one device wrote, after its previous segment. |
 | Snapshot part | `<space>.n.<tag>.<seq>.<part>.<count>` | Part `part` of `count` of every item one device held when it had written segment `seq`. |
 | Content | `<space>.c.<h("content", envelope id)>` | `{"v": 1, "content": letter-content}` of one letter. |
@@ -265,7 +267,7 @@ The owner's decision about a relation or a key is `decision = [stamp, tstr]`. Of
 | Kind of field | Join |
 |---|---|
 | First time (`look`, `created`, `received`) | minimum |
-| Latest time (`person`, `overruled`, `invite`, `blocked`, `unblocked`) | maximum |
+| Latest time (`found`, `person`, `overruled`, `invite`, `blocked`, `unblocked`, `taken`) | maximum |
 | First letter (`mail`) | minimum by stamp, then by envelope id |
 | Mark (`opened`, `revoked_device`, `earlier_copy`, `may_have_arrived`) | or |
 | Deletion of a letter | absorbing: a deleted letter is a tombstone with nothing else, for good |
@@ -328,7 +330,7 @@ contact = {
 }
 ```
 
-- `id` is the address in normalised form ([PROTOCOL.md section 4.1](PROTOCOL.md#41-syntax)).
+- `id` is the address in normalised form ([PROTOCOL.md section 4.1](PROTOCOL.md#41-syntax)). The item holds the facts of this address alone, also when the person has others: the view puts the addresses of one person together (section 6.8).
 - `relation` is the owner's decision: `contact` (accepted) or `declined`.
 - **Blocks.** Blocking writes `blocked = t`. An address is **blocked** while it has `blocked` and either no `unblocked` or `blocked` later than `unblocked`. Accepting or declining a blocked address, which is how the owner unblocks it, also writes `unblocked` = the `blocked` the device holds: the block the owner saw. A block therefore holds against every decision that did not see it, whatever the clocks say, and a later block is a new block. Unblocking writes `declined`, so letters go to Requests until the owner accepts the person again.
 - When an address becomes blocked or stops being blocked on a device, that device brings the post office's block list in line ([PROTOCOL.md section 9.8](PROTOCOL.md#98-block-and-report)); the calls are idempotent.
@@ -342,6 +344,7 @@ Each identity key seen for an address has an entry, by its fingerprint. No key b
 key-entry = {
   ? "mail": [stamp, envelope-id],  ; the first letter signed with this key: when it was stored, and which
   ? "look": stamp,                 ; the first lookup of the address that the owner started and that returned it
+  ? "found": stamp,                ; the latest time a check found the person at this address under it (section 6.8)
   ? "person": stamp,               ; the latest in-person comparison of it (QR code, safety code)
   ? "overruled": stamp,            ; the latest in-person comparison the owner overruled after seeing it
   ? "invite": stamp,               ; the latest invitation link the owner opened that names it
@@ -350,13 +353,13 @@ key-entry = {
 }
 ```
 
-Every entry has `mail`, `look` or `verdict`. `person` and `invite` come only with a verdict. `overruled` comes only with `person` and is never later than it. The joins of section 5.4 keep these properties.
+Every entry has `mail`, `look` or `verdict`. `found` comes only with `look` and is never earlier than it. `person` and `invite` come only with a verdict. `overruled` comes only with `person` and is never later than it. The joins of section 5.4 keep these properties.
 
-Only a lookup the owner started (writing to the address, adding it as a contact) writes `look`. A fetch of the sender's record to open or check a letter writes nothing: it would show the letter's key on the other devices before their delivery hour (section 7.1).
+Only a lookup the owner started (writing to the address, adding it as a contact) writes `look`. A fetch of the sender's record to open or check a letter writes nothing: it would show the letter's key on the other devices before their delivery hour (section 7.1). The check that finds where a contact is now writes `look` and `found`, at the time section 6.8 says.
 
 ### 6.4. Recording keys
 
-A device records a key that has no entry yet from a letter or a lookup only while the contact has fewer than 8 entries without a verdict, `person` or `invite`. A stranger who signs letters with ever new keys therefore cannot grow a contact; decisions of the owner add entries only one at a time.
+A device records a key that has no entry yet from a letter or a lookup only while the contact has fewer than 8 entries without a verdict, `person` or `invite`. A stranger who signs letters with ever new keys therefore cannot grow a contact; decisions of the owner add entries only one at a time. Nor does a device record one key from letters and lookups at more than 32 addresses: someone who writes from ever new addresses does not grow a contact either. A letter from one address more goes to Requests with a warning, or is hidden if the person is blocked.
 
 ### 6.5. Invitations
 
@@ -375,38 +378,119 @@ invitation = {
 
 ### 6.6. Operations
 
-Every operation takes one stamp `t` (section 5.1) and joins the facts below into the device's state. "Visible" means in the device's view (section 7).
+Every operation takes one stamp `t` (section 5.1) and joins the facts below into the device's state. "Visible" means in the device's view (section 7). A contact can have several addresses (section 6.8); the second column says at which of them the facts are written. "Own" is the address the letter, lookup, code or link names. "Every" is every address the contact has in the device's view. "Home" is the first one of section 6.8; with one address all of these are the same.
 
-| Operation | Writes |
-|---|---|
-| Letter fetched from the post office | the letter's `head` and `received = t`; for type `letter` with a sender: the key's `mail = [t, id]` (section 6.4), and a claim if it answers an invitation (section 6.5) |
-| A lookup the owner started returns a key | `look = t` (sections 6.3, 6.4) |
-| Owner trusts key K | K: `verdict = accept@t`; every other visible key: if current, `retire@t`, if pending, `refuse@t`, each with *against* (below) |
-| Owner keeps the current key | the same, for the current key |
-| Owner refuses key K | K: `refuse@t` with *against* |
-| Owner compares key K in person | as trusting K, and K: `person = t` |
-| Owner opens an invitation link naming key K | K: `invite = t`, and `accept@t` if K has no verdict or its verdict is `accept`; `answer_token = [t, token]` |
-| Owner's first letter to the person leaves | `answer_token = [t, empty]` |
-| Owner accepts, declines or unblocks | `relation`: `contact@t`, `declined@t`, `declined@t`; if the device shows the address blocked, also `unblocked` = its `blocked` |
-| Owner blocks | `blocked = t` |
-| Owner renames a contact or a device | `name = [t, text]` |
-| Owner makes an invitation | `created = t`, `old_email` if sent to an old email address |
-| Owner opens or deletes a letter | `opened`, or the deletion |
-| Owner chooses the delivery hour | `schedule = [t, {"every": 1 / 6 / 24, "at": minute of the day}]` |
+| Operation | Address | Writes |
+|---|---|---|
+| Letter fetched from the post office | own | the letter's `head` and `received = t`; for type `letter` with a sender: the key's `mail = [t, id]` (section 6.4), and a claim if it answers an invitation (section 6.5) |
+| A lookup the owner started returns a key | own | `look = t` (sections 6.3, 6.4) |
+| A check finds a contact at an address | own | the current key: `look = t`, `found = t` (section 6.8) |
+| Owner trusts key K | every | K: `verdict = accept@t`; every other visible key: if current, `retire@t`, if pending, `refuse@t`, each with *against* (below) |
+| Owner keeps the current key | every | the same, for the current key |
+| Owner refuses key K | every | K: `refuse@t` with *against* |
+| Owner compares key K in person (below) | every | as trusting K; and only at the own address K: `person = t` |
+| Owner opens an invitation link naming key K (below) | own | K: `invite = t`, and `accept@t` if K has no verdict at any address of the contact or the verdict is `accept`; `answer_token = [t, token]` |
+| Owner's first letter to the person leaves | home | `answer_token = [t, empty]` |
+| Owner accepts, declines or unblocks | home | `relation`: `contact@t`, `declined@t`, `declined@t`; and at every address the device holds as blocked, also one that only a held letter connects with the contact, and every address of a contact whose block blocks this one by its keys (section 6.8): `unblocked` = its `blocked` |
+| Owner blocks | every | `blocked = t` |
+| Owner says an address is not the contact's | own, every | at that address: every key seen there or with a status at the contact, `refuse@t` with *against*; if it has a name or a relation, `name = [t, ""]` and `declined@t`. At every other address of the contact: the current key's `accept` as the contact has it, or `accept@t` if it has none, so they stay one contact; at the first of them, the name and the relation the contact shows, at `t` (section 6.8) |
+| Owner renames a contact or a device | home | `name = [t, text]` |
+| Owner makes an invitation | | `created = t`, `old_email` if sent to an old email address |
+| Owner opens or deletes a letter | | `opened`, or the deletion |
+| Owner chooses the delivery hour | | `schedule = [t, schedule]` (section 6.7) |
+| The owner's address changed from A to B, on this device or as its post office says | | the address items of A, empty, and of B, `taken = t` (section 6.9) |
 
 *Against* a key: a decision against key K (retire or refuse) also writes `person = p` and `overruled = p`, where `p` is the latest in-person comparison of K the device holds, if any. The owner saw that comparison when deciding against K, so the decision overrules it; a comparison the device had not seen stays in force (section 7.2).
+
+*A code or a link.* A code compared in person and an invitation link name an address and a key, and anyone can make one that names their own address with another person's key. So the device first looks the address up. Only if the lookup returns the key named does it write the comparison or the link, after the lookup's `look`. If it returns another key, the device writes that lookup like any other, writes nothing of the code or link, and tells the owner that they do not match. Offline, it keeps the code or link on the device until it can look the address up.
 
 ### 6.7. Devices and settings
 
 ```
 device-item   = { "kind": "device", "id": device-id, "value": { ? "name": lww<tstr>, * ext } }
 settings-item = { "kind": "settings", "id": "", "value": { ? "schedule": lww<schedule>, * ext } }
-schedule      = { "every": 1 / 6 / 24, "at": 0..1439 }    ; hours between deliveries; minute of the day of the first
+schedule      = ["hourly", hour, hour]        ; from the first hour to the last, on the hour; first < last
+              / ["twice", minute, minute]     ; the second at least 60 after the first
+              / ["daily", minute]
+hour          = 6..22                         ; hour of the local day
+minute        = 360..1320                     ; minute of the local day: 6:00 to 22:00
 ```
 
-The delivery hour is the person's choice, so every device follows it; it never reaches a post office.
+The delivery hour is the person's choice, so every device follows it; it never reaches a post office. The format says exactly what the owner can choose, and nothing else: letters come in the daytime, at most once an hour.
 
-Each address of a person synchronises on its own, with keys from its own recovery root. An app that holds several addresses has one schedule for all of them: the one with the newest stamp among their settings. When the owner changes it, or an address brings a newer one, the app writes it, with its stamp, to the settings of every address it holds.
+**Invalid schedules.** A schedule of another kind, with a time out of range, with equal, reversed or too close times, or with more or fewer times is malformed (section 8.1): the settings item is skipped like any item that does not decode (section 4.5), and the device keeps the schedule it has. Nothing is corrected, so all devices keep the same one. A device never writes such a schedule; the app does not let the owner confirm one. A device puts two times the owner picked in the wrong order into order itself.
+
+**No schedule.** While the settings have none, a device uses `["twice", 480, 1140]`, 8:00 and 19:00, and does not write it: only a choice of the owner is written.
+
+**Merge.** A schedule is one register: of two, the one with the later stamp holds as a whole, of the same stamp the larger encoding. Two schedules are never mixed, and a schedule chosen after seeing another one always wins over it.
+
+**Several addresses.** Each address of a person synchronises on its own, with keys from its own recovery root. An app that holds several addresses has one schedule for all of them: of the schedules in their settings the one that wins by the rule of any register. Whenever this changes, or an address is added, the app writes the winner, with its stamp, to the settings of every address it holds. When the owner chooses a schedule, its stamp is later than the clock (section 5.1) of every address the app holds, and each address's clock moves past it. So the app's addresses always agree, and a choice made on another device that holds only one of them reaches the others.
+
+**When a delivery hour comes.** Each device computes its delivery hours itself, from the schedule and its own clock and time zone, and keeps three local values: the schedule it follows, the moment it took that schedule (`since`), and the moment it last carried out a delivery hour (`last`). An app that holds several addresses keeps them once for all. A new device sets `since` when it is set up.
+
+1. The times are local times where the device is now. A local time that a change of the clocks skips does not come that day, and one that comes twice comes the first time; clocks change at night, so this hardly ever matters.
+2. A time of the schedule is a delivery hour if it is later than `since` and later than `last`. It comes at that time, or 60 minutes after `last` if that is later. So two delivery hours are never less than an hour apart, whether the owner travels, changes the schedule or the app runs late, and a time that comes too soon waits instead of being skipped.
+3. Whenever the app runs (it starts, wakes, or the clock or the time zone changes), the device looks for the latest delivery hour that has come and that it has not carried out. If there is one, it first fetches from its post office and synchronises with its other devices, for at most about 30 seconds and not at all while offline, then carries it out (section 7.1) and sets `last` to the moment it found it due, to the minute. So a phone that slept through 8:00 and runs at 8:05 shows the letters of the night at 8:05, and no delivery hour comes before 9:05. An app that did not run for days carries out one delivery hour, not one for each it missed.
+4. After a trip the same rules apply with the new local times. A time that has already passed today in the new place came as usual: what the device has held since before it shows at once, or an hour after the last delivery hour if that is later.
+5. When the device takes a new schedule, chosen on it or received, it first carries out what was due by the old one, and then sets `since` to now. Letters it still holds wait for the first time of the new schedule that comes after that. A new schedule never shows letters at once because one of its times had already passed today, or every change of the schedule would be a "fetch now" button. A schedule equal to the one it follows changes nothing.
+6. A `since` or `last` up to 60 minutes later than now comes from a clock that was set back a little after writing it, and holds, so a delivery hour does not come twice. One later still was written by a clock that ran ahead: it counts as not set.
+
+Devices in different time zones therefore deliver at different moments, each at the local time the owner chose. The reference is `devicesync.Clock`; `schedule.json` (section 11) has cases with time zones, changes of the clocks, trips and new schedules.
+
+### 6.8. A contact who changes the address
+
+A person is their identity key, and the address only says where letters go ([PROTOCOL.md section 6.8](PROTOCOL.md#68-changing-the-address)). Facts are stored for the address they were learned at, and nothing is ever moved from one address to another. The view puts the addresses of one person together, from the facts alone.
+
+**One contact.** A key was **trusted at an address** if one of these holds:
+- The owner decided about it there: its verdict there, joined with `accept@created` of every valid claim (section 7.2) that names it there, is `accept` or `retire`. A key that an invitation link or an in-person comparison names at an address, and that was never seen there (`mail`, `look` or a valid claim), was not trusted there, whatever the owner decided about it: anyone can make a link or show a code that names their own address together with the key of another person (section 6.6).
+- The owner did not decide about it there, and it was the first key seen there (ties: the smaller fingerprint). Keys the owner refused or retired there do not count as earlier ones. A key is **barred** at an address if the owner had refused or retired it at another address where it was seen, before it was first seen here; a barred key is never trusted by this rule and does not count as an earlier one either.
+
+Two addresses belong to one contact if the same key was trusted at both, and it was not first seen at either of them after the owner's `refuse` or `retire` at the other. This is transitive: A and C belong together if both belong with B.
+
+So the same person is one contact wherever the key was seen. A key that only waits at an address, behind another that came first, joins nothing: a post office that shows a false key at one address cannot attach a contact of the owner to it, nor attach itself to a contact, and a key of a lost phone that the owner has replaced brings no new address with it. When the owner settles the waiting key, the addresses join or stay apart by that decision, on every device.
+
+**Its facts.** The contact's facts are the joins of the facts of its addresses, and its claims are those of all of them, so section 7.2 derives the contact as if everything had happened at one address. Two things are not joined:
+- the contact is blocked if any of its addresses is blocked (section 6.2) by that address's own facts;
+- if a key was first seen at this contact later than the owner refused or retired it at an address of another contact where it was seen, that verdict joins the key's verdict here.
+
+**Home** is the address of the contact where any key was first seen earliest (ties: the smaller encoding). The name and the relation are written there, so they stay with the person the owner gave them to if the addresses ever come apart.
+
+**Present address.** Letters go to the address that is first by these, in this order: the latest `found` of the current key; the earliest first sight of the current key; the latest `person` or `invite` of it; the latest `found` of any key not refused; the earliest first sight of any such key. Ties: the larger encoding. Without any of these, it is the home. So the contact moves only when a check finds the person elsewhere: a letter from another address, whatever it says, moves nothing by itself. The contact's other addresses are its **former addresses**. Drafts, letters in transit and letters the owner writes again name the contact, so the address is chosen when the letter is sealed.
+
+**Finding the person.** A device checks where a contact is now
+- when a lookup the owner started, a prekey claim or an upload for the present address is answered `410`;
+- when a letter or a move notice signed by the contact's current key comes from an address where the device had not seen that key before. The device checks only once the letter may show on it (section 7.1), so the contact does not move before the letter arrives; a letter that does not show (section 7.3) causes no check. A move notice is held until the delivery hour like a letter; it is not synchronised.
+
+The check:
+1. If it began with a letter or a notice, look up the present address. Only if it answers `410` (`address-moved` or `address-closed`) go on: someone who holds the person's key but not their address cannot move the contact, and a person who really moves leaves an address that answers `410`. Otherwise the contact stays, and the letter shows as written from another address of the contact; if the present address is live with the current key, write `look` and `found` for the key there, unless a check found it there before.
+2. Look up the address that the pointer, the letter or the notice names, and follow pointers as PROTOCOL.md says, at most 4, to an address `L` that is live and whose verified record carries the current key.
+3. Write `look` and `found` for the key at `L`, unless `L` is the present address and a check found the key there before.
+
+If the present address gives neither a record nor a pointer (`address-closed`, `not-found`), or leads to another key, the device tries the contact's former addresses in the same way, the latest first sight first, and takes the first that leads to the current key. A post office that cannot be reached is not an answer: the letter waits in transit, and a check waits until the post office answers.
+
+A check that came too late, or met a post office that does not know better, can name an address the person has left. That costs a detour, never a letter: the next lookup there is answered with a pointer, and the check it causes has a later stamp.
+
+**A stolen key.** Whoever holds the person's identity key is the person for every contact, until the person replaces it. If a thief writes from another address with it while the owner still trusts it, that address joins the contact, but letters still go to the person: their own address still serves the key. When the person tells the owner, the owner says that the address is not theirs (section 6.6): every key seen or decided there is refused there, so nothing links it to the contact any more, and the current key is accepted at each other address, so they stay together even if the thief's address was their only link. The app then blocks it, and the owner trusts the person's new key. A key the owner refused or retired brings no address it is seen at later: it is barred there. Refusing replaces what was decided at the thief's address: if only that decision barred the key at another address the thief wrote from while the owner still trusted the key, that address joins the contact in its turn, and the owner separates it the same way.
+
+**Another key at the end.** If no address of the contact leads to the current key, but one leads to a live address `L` with another identity key, no letter is sealed for it. The device writes `look` for that key both at the present address and at `L`, so it waits at the contact like any key the owner has not decided about, with the warning. Trusting it makes `L` an address of the contact; refusing it leaves the contact as it was. In the same way the owner can say that two contacts are one person, for example after comparing the code of someone who lost everything and came back under another address: the app writes the owner's trust in the key of one at the other.
+
+**Blocks.** The **blocked keys** are the keys of blocked contacts: each key that signed a letter from one of their addresses, whatever the owner decided about it later, and each current or retired key that a lookup or an answer showed. A key that only a lookup showed and that the contact does not trust is not one. A letter signed by a blocked key does not show, whatever address it comes from, unless the contact it comes from trusts it (section 7.3). A contact that has no current key, and whose letters were all signed by blocked keys, is blocked too: refusing the key of a blocked person splits the addresses, but does not unblock any of them. Unblocking such a contact lifts the blocks that block it (section 6.6). A device puts every address of a blocked contact on the block list of the owner's post office, and takes them off when the contact is no longer blocked.
+
+**Why the devices agree.** The only new fact, `found`, joins by the maximum, so states converge as before. The grouping, the home and the present address are a function of the joined state that does not depend on any order, so devices that hold the same facts show the same contact with the same addresses, however late each learned of the change and through which path. Two devices that found the person at different addresses agree on the later check, and a check made after seeing another always has the later stamp (section 5.1).
+
+### 6.9. The owner changes the address
+
+```
+address-item = { "kind": "address", "id": address, "value": { ? "taken": stamp, * ext } }
+```
+
+Changing the owner's address ([PROTOCOL.md section 6.8](PROTOCOL.md#68-changing-the-address)) changes nothing that holds the devices together. The identity key, the recovery root and everything derived from it (`L`, `C`, `D`, `S`, `N`, `space`, the tags), the device ids and the device keys stay. The state, every store and cursor, and every file of the cloud copy stay valid and are not written again, except the pointer.
+
+- **How a device learns of it.** From its post office (the inbox item of kind `address`, or a pointer instead of its own record), and after that from the address items. It looks the new address up and takes it only if the verified record there carries the owner's identity key and lists the device. An own device never takes an address from a handshake, a cloud file or an address item alone.
+- **Address items.** Every device that learns of a change, because it made it or from its post office, writes an empty item for the address left and `taken` for the new one. An owner who never changed the address has none. The post office's answer says which address is the present one; the items say which addresses are the owner's, also at post offices the owner left, which nobody else remembers. A device needs them to accept letters sealed for an earlier address ([PROTOCOL.md section 7.3](PROTOCOL.md#73-opening)), to send new pointers for the addresses left, and to check their key history ([PROTOCOL.md section 16.8](PROTOCOL.md#168-monitoring-by-the-owner)). The view lists them with the latest `taken` first (ties: the larger encoding); the first address, never taken, comes last.
+- **Handshake.** Until every device has heard of the change, two of them can hold records of different addresses. A device therefore also accepts a certificate (section 4.4) for another address if it verifies under the identity key of the device's own record, and the record lists a certificate that is the same in every field except `address` and `sig`. Every other condition of section 4.4 stays: the listed device is active, not revoked, and not the receiving device. The address in such a certificate tells the device to ask its post office.
+- **Cloud copy.** The tag and the device key of each device stay, so the files stay readable by the record of either address. The device that changes the address writes the pointer again, with `changed` = `issued` of the move pointer it signed; before any change `changed` is 0. A device that knows of a later change than the pointer in the copy writes it again. A reader that finds several pointers takes the one with the largest `changed` (ties: the larger encoding of the address) and follows the post office from there, so an old pointer still leads to the owner.
+- **Another post office.** The block list does not move with the owner to another post office: the device uploads it there, from the contacts (section 6.8). Invitations and their answers stay valid: a token does not name an address.
 
 ## 7. View
 
@@ -416,7 +500,7 @@ A device derives everything it shows from its state, with what its held letters 
 
 Each device keeps a local set of **held** envelope ids. It is never synchronised.
 
-- A letter a device fetches from its post office is held until that device's next delivery hour.
+- A letter a device fetches from its post office is held until that device's next delivery hour (section 6.7).
 - When a device joins items from another own device, every envelope id in them that it does not show yet is held: the id of every letter item, the `mail` envelope of every key entry, and the envelope of every claim. A device shows a letter when it holds its head (or its deletion) and the letter is not held.
 - At the delivery hour the device stops holding everything and shows it, with one notification for the batch. A letter shown once is never shown or announced again.
 - While a letter is held, the view leaves out: the letter; a `mail` observation whose letter is held, unless a letter the device shows from the same address is signed by that key; and a claim whose letter is held.
@@ -426,15 +510,15 @@ The held ids are envelope ids that travel inside the end-to-end encrypted sync, 
 
 ### 7.2. Contact view
 
-For address `A`, after leaving out what held letters caused:
+For a contact, with the joined facts of its addresses (section 6.8), after leaving out what held letters caused:
 
-1. **Answers.** The valid claims for `A` are the claims naming `A` of invitations whose `created` is known, where the claim's stamp is at most `created` + 180 days. They are ordered as in section 6.5, then by token.
-2. **Relation.** `blocked` while the address is blocked (section 6.2). Otherwise each valid claim joins `contact@created` into the owner's relation: an answer makes the address a contact as of the invitation, so a later decision of the owner wins. The relation shown is the result, or `none`. An answer never lifts a block, which is not part of the relation.
+1. **Answers.** The valid claims are the claims naming an address of the contact of invitations whose `created` is known, where the claim's stamp is at most `created` + 180 days. They are ordered as in section 6.5, then by token.
+2. **Relation.** `blocked` while any address of the contact is blocked (section 6.2), or while blocked keys block the contact (section 6.8). Otherwise each valid claim joins `contact@created` into the owner's relation: an answer makes the address a contact as of the invitation, so a later decision of the owner wins. The relation shown is the result, or `none`. An answer never lifts a block, which is not part of the relation.
 3. **Facts per key** `K` (every key entry, and every key a valid claim names):
-   - the verdict is the entry's verdict joined with `accept@created` of each valid claim naming `K`;
+   - the verdict is the entry's verdict joined with `accept@created` of each valid claim naming `K`, and with the verdicts at other contacts that section 6.8 adds;
    - `K` is **vouched** if its in-person comparison counts (below), it has `invite`, or a valid claim names it; **invited** if it has `invite` or a valid claim;
    - its **first sight** is the earliest of `mail`, `look` and the stamps of valid claims naming it;
-   - its **activity** is the latest of `mail`, `look`, `person`, `invite`, its verdict's stamp, and the stamps and `created` of valid claims naming it.
+   - its **activity** is the latest of `mail`, `look`, `person`, `invite`, its verdict's stamp if the verdict is `accept`, and the stamps and `created` of valid claims naming it. A refusal or a retirement says nothing new about the key, so it does not lift a key out of an earlier comparison's reach.
    - Its in-person comparison **counts** when it has `person` and either no `overruled` or `person` > `overruled`.
 4. **The latest comparison.** `T_scan` is the largest `person` of any key, counted or overruled (0 if none).
 5. **Status of each key:**
@@ -448,7 +532,7 @@ For address `A`, after leaving out what held letters caused:
 9. **Pending** are the other positive keys and the unvetted keys other than the current one. A **warning** shows exactly while a key is pending.
 10. The view also shows: **awaiting** (the current key has no first sight yet: known only from a QR code or a link), **verified** (the current key's comparison counts), **invitation matched** (the current key is invited), and the old email address of the first valid claim (step 1) that has one.
 
-A contact shows when it has a key with a status, a relation, a name or an answer token.
+A contact shows when it has a key with a status, a relation, a name or an answer token. It shows once, at its present address, with its former addresses. While letters are held, a device may know a contact's name from another device but not yet the key that connects two addresses; what it shows then comes together at its delivery hour.
 
 ### 7.3. Letters
 
@@ -458,16 +542,16 @@ A letter is shown when the device holds its head and content, it is not deleted,
 |---|---|
 | `old-email` | Old Email |
 | `returned` | Returned, with photos and its `earlier_copy` and `may_have_arrived` marks |
-| `letter`, sender's address blocked | not shown |
+| `letter`, sender is a blocked contact, or not trusted and signed by a blocked key (section 6.8) | not shown |
 | `letter`, trusted, sender is a contact | Mailbox, with photos |
 | `letter`, otherwise | Requests, text only, with a warning unless trusted |
 | any other type | not shown |
 
-A letter is **trusted** when it has a sender, it is not `revoked_device`, and its sender key is the current key of its address, or a retired key and the letter's `received` is not later than the time the key was retired (step 5 and 6 of section 7.2). A letter that a key the owner moved away from signs afterwards therefore never reaches the Mailbox.
+A letter is **trusted** when it has a sender, it is not `revoked_device`, and its sender key is the current key of the contact that its address belongs to, or a retired key and the letter's `received` is not later than the time the key was retired (step 5 and 6 of section 7.2). A letter that a key the owner moved away from signs afterwards therefore never reaches the Mailbox.
 
 ### 7.4. Safety invariants
 
-Every state, merged or not, with any set of held letters, keeps these. `devicesync.CheckInvariants` checks them; the simulation in `sim_test.go` checks them after every step of random runs on three to six devices with skewed clocks.
+Every state, merged or not, with any set of held letters, keeps these. `devicesync.CheckInvariants` checks them; the simulations in `sim_test.go` and `move_test.go` check them after every step of random runs on two to six devices with skewed clocks.
 
 1. A positive key whose comparison counts never waits while a key whose comparison does not count is current, and a vouched positive key never waits while a key nobody vouched for is current.
 2. If nothing happened after the latest in-person comparison and it counts, its key is current and verified, and nothing waits.
@@ -475,6 +559,8 @@ Every state, merged or not, with any set of held letters, keeps these. `devicesy
 4. A block holds until a decision that saw it lifts it; an invitation answer never lifts it.
 5. A warning shows exactly while a key is pending; the current key is never pending.
 6. Only a letter of a contact, signed by a key the owner trusted when it arrived, from a device not revoked, reaches the Mailbox.
+7. Every address is in exactly one contact, and an address joins others only through a key trusted at both. A contact is shown at an address where its current key was seen, if there is one. A key the owner refused or retired at an address where it was seen is not current at another contact where it was first seen later, unless the owner decided for it there.
+8. A letter signed by a blocked key shows only if another contact had that key and wrote the letter while it was trusted.
 
 ## 8. Encoding
 
@@ -482,7 +568,7 @@ Every state, merged or not, with any set of held letters, keeps these. `devicesy
 
 ```
 state = { "v": 1, "items": [* item] }         ; items sorted by the encoding of [kind, id], each kind and id once
-item  = letter-item / contact-item / invitation-item / device-item / settings-item / other-item
+item  = letter-item / contact-item / invitation-item / device-item / address-item / settings-item / other-item
 other-item = { "kind": tstr, "id": scalar, "value": { * tstr => lww<any> } }   ; a kind this version does not know
 
 stamp  = 1..4102444800000
@@ -494,7 +580,7 @@ fingerprint = bstr .size 32
 address     = tstr                  ; normalised
 ```
 
-Everything is deterministic CBOR (RFC 8949, section 4.2.1): shortest integers, map keys sorted by their encoding (length first, so `"letter"` sorts before `"contact"`), definite lengths. A decoder MUST reject: any other encoding, duplicate map keys, tags, floating-point numbers, invalid UTF-8, nesting deeper than 32, a field of the wrong type or size, a map key that is not text (except fingerprints in `keys`), a stamp of 0, an address that is not normalised, a relation other than `contact` or `declined`, a verdict other than `accept`, `retire` or `refuse`, an `unblocked` without `blocked` or later than it, and a decision, key entry, claim or letter not in the form above. After decoding, encoding the result MUST give the input byte for byte; a state with the same item twice fails this.
+Everything is deterministic CBOR (RFC 8949, section 4.2.1): shortest integers, map keys sorted by their encoding (length first, so `"letter"` sorts before `"contact"`), definite lengths. A decoder MUST reject: any other encoding, duplicate map keys, tags, floating-point numbers, invalid UTF-8, nesting deeper than 32, a field of the wrong type or size, a map key that is not text (except fingerprints in `keys`), a stamp of 0, an address that is not normalised, a relation other than `contact` or `declined`, a verdict other than `accept`, `retire` or `refuse`, a schedule not in one of the three forms of section 6.7, an `unblocked` without `blocked` or later than it, a `found` without `look` or earlier than it, and a decision, key entry, claim or letter not in the form above. After decoding, encoding the result MUST give the input byte for byte; a state with the same item twice fails this.
 
 A decoder does not bound how many entries a map has: the join of two valid items must stay valid. A device bounds what it writes (section 10), and an item is at most 1 MiB.
 
@@ -519,10 +605,6 @@ Items travel one by one in sessions and cloud files; each MUST also decode alone
 
 New session messages and new fields do not need a new version. A device that receives a state version it does not know stops synchronising with that device and asks the owner to update.
 
-### 9.2. Earlier formats
-
-Before this document the two clients kept a contact as a row with the current key and marks, and synchronised it with `lan-v1` (Apple) and `lan-v2` (Android). Neither format shipped, so there is no migration: data and devices of the older formats are not carried over.
-
 ## 10. Bounds
 
 Counts of map entries are bounded where a device writes them, not when it decodes (section 8.1).
@@ -533,6 +615,7 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | A stamp ahead of the device's own clock | 24 hours (section 5.1) |
 | Items in a state | 1,048,576; one encoded item: 1 MiB |
 | Keys recorded without a decision, per contact and device | 8 (section 6.4) |
+| Addresses at which a device records one key from letters and lookups | 32 (section 6.4) |
 | Extension fields a device writes per map; value; nesting; name | 32; 4,096 bytes; 8; 64 bytes |
 | Address, old email address | 320 bytes |
 | Contact or device name | 1,024 bytes |
@@ -559,47 +642,48 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | File | An implementation must |
 |---|---|
 | `merge.json` | decode `a` and `b`, join them, encode the result to exactly `merged`, and derive `view` with the `hidden` letters held. |
-| `scenarios.json` | replay the steps on fresh devices (operations of section 6.6, `sync` = join another device's state and hold, only the items of `kinds` when given, `deliver` = the delivery hour; a step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours)); at every `expect` step the device's encoded state and view must equal the recorded ones. In cases marked `converge`, every device ends with the same state. |
+| `scenarios.json` | replay the steps on fresh devices (operations of section 6.6, `found` = a check finds a contact at `address`, `take_address` = the owner changes the address from `left` to `address`, `separate` = the owner says `address` is not the contact's, `sync` = join another device's state and hold, only the items of `kinds` when given, `deliver` = the delivery hour; a step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours)); at every `expect` step the device's encoded state and view must equal the recorded ones. In cases marked `converge`, every device ends with the same state. |
 | `decoding.json` | accept exactly the inputs marked valid, as a whole state or as one item. |
+| `schedule.json` | `clock`: give `due` and `next` at every step, for a device that starts with `schedule` taken at `since` and no `last`; a step with `take` takes that schedule. `newest`: choose `schedule` for an app whose addresses have the `states`. |
 | `transport.json` | derive every output from the inputs above it: the keys of section 4.1, the service name, the cloud copy's names, and one handshake with fixed randomness. `sig2` and `sig3` are given, because hybrid signatures are randomized: verify them, then use them. |
 
-The cases cover every join, every rule of section 7, every disagreement between the earlier Apple and Android designs, the failing scenarios their reviews found, and the failing seeds of Android's `ContactSyncFuzzTest` (`android-fuzz-*`). A view is compared as JSON: fingerprints and ids in lowercase hex, keys as `{fingerprint: status}`.
+The cases cover every join, every rule of section 7, the places where a design that merges whole contacts goes wrong, and runs a random search found to break such a design (`random-*`). A view is compared as JSON: fingerprints and ids in lowercase hex, keys as `{fingerprint: status}`.
 
 To check another implementation, write its outputs as `results.json` (format in `go/cmd/dearpost-sync-vectors/main.go`) and run, in `go/`, `go run ./cmd/dearpost-sync-vectors check results.json`. The file is read strictly: an unknown or missing field fails the check. A client checks `transport.json` in its own tests. `go run ./cmd/dearpost-sync-vectors self` checks the reference implementation against the files.
 
 ## 12. Rationale
 
-**Facts and a derived view.** Both earlier designs synchronised a contact as a row with the current key, a pending key, refusals and marks, and merged two rows with rules. Each rule was right for the cases it was written for; together they could keep a mark that nothing caused any more, or bring back a key one device had settled, depending on which device merged first. Here the devices exchange only facts that hold on their own (this key was seen at that time; the owner refused it then), every fact has a lattice join, and the current key and warnings are recomputed from all facts. Convergence then follows from the joins, and the safety invariants are properties of one function of the state.
+**Facts and a derived view.** The obvious design synchronises a contact as a row with the current key, a pending key, refusals and marks, and merges two rows with rules. Each such rule is right for the case it is written for; together they can keep a mark that nothing causes any more, or bring back a key one device has settled, depending on which device merges first. Here the devices exchange only facts that hold on their own (this key was seen at that time; the owner refused it then), every fact has a lattice join, and the current key and warnings are recomputed from all facts. Convergence then follows from the joins, and the safety invariants are properties of one function of the state.
 
-**Milliseconds and one clock.** Both clients used seconds and kept a decision time per field. One hybrid logical clock per device in milliseconds orders every decision, also names and device names, with fewer ties.
+**Milliseconds and one clock.** One hybrid logical clock per device in milliseconds orders every decision, also names and device names, with fewer ties than seconds would give. Every decision is one stamp and one value; there are no decisions without a time, which would need rules of their own.
 
-**Every decision has a stamp.** Both clients also carried decisions without a time, from rows made before decision times, and merged them with special rules. No client has shipped, so there are no such rows to carry: every decision is one stamp and one value.
-
-**In-person comparison.** The earlier Android merge let a scan win with exceptions about who decided later and what moved on; the earlier Apple merge kept "confirmed" keys and lists of keys moved away from. Randomised tests of the Android merge still found runs that lost the scanned key when another device, unaware of the scan, refused it, often with skewed clocks. Here a decision against a key records the comparison it overrules (`overruled`), so only a decision that saw the comparison can undo it. That is a fact, not a time comparison, so clock skew cannot change the outcome. A compared key is also current before any key vouched only by an invitation link or an answer: anyone who can send as the address can forge those, nobody can forge what the owner saw on the person's phone.
+**In-person comparison.** A merge that lets a scan win by its time, with exceptions about who decided later, loses the scanned key when another device, unaware of the scan, refuses it, above all with skewed clocks. Here a decision against a key records the comparison it overrules (`overruled`), so only a decision that saw the comparison can undo it. That is a fact, not a time comparison, so clock skew cannot change the outcome. A compared key is also current before any key vouched only by an invitation link or an answer: anyone who can send as the address can forge those, nobody can forge what the owner saw on the person's phone.
 
 **Rule S.** A comparison is the strongest evidence the owner can give, and it is given after looking at the person's phone, so everything before it is decided as the devices showed it at that moment: keys the owner trusted retire with their letters, other earlier keys are refused, and no warning about them returns from a device that synchronises later.
 
-**Refusals are never dropped.** Android kept the 8 latest refusals and Apple one refused key plus a list. A dropped refusal lets the refused key come back on the next merge. Here every refusal is a verdict in its key entry, and section 6.4 bounds how many keys a stranger can add.
+**Refusals are never dropped.** A dropped refusal lets the refused key come back on the next merge. Here every refusal is a verdict in its key entry, and section 6.4 bounds how many keys a stranger can add.
 
 **Blocks.** A block is kept apart from the relation, as the latest block and the latest block the owner lifted after seeing it. A block therefore holds against every decision that did not see it, also one stamped later by a device whose clock ran ahead, and an invitation answer, which never sees anything, cannot lift it.
 
 **Retired keys and new letters.** A retired key's letters from before stay trusted, but a letter it signs after the owner moved away from it goes to Requests with a warning: an earlier key may be a lost or stolen phone.
 
-**Sections are derived.** Both clients stored a letter's section. A stored section can disagree with the contact after a merge (a letter in the Mailbox from a key since refused). Here the section is recomputed.
+**Sections are derived.** A stored section can disagree with the contact after a merge (a letter in the Mailbox from a key since refused). Here the section is recomputed.
 
 **Delivery hour across devices.** A letter fetched by one device must not show on another before that device's own delivery hour, and neither may what it caused (a new key's warning, an invitation answer). The facts carry the envelope id that caused them, so the receiving device holds them without any extra field and without telling anything to a post office. The owner's own actions are not letters and show at once.
 
-**Store versions.** Android first stamped item versions with the device clock; a clock fixed after running ahead could hide later changes from a peer's cursor, or resend everything every session. A persisted high-water mark and new versions only for changed values fix both.
+**Store versions.** If items were versioned with the device clock, a clock fixed after running ahead could hide later changes from a peer's cursor, or resend everything every session. A persisted high-water mark and new versions only for changed values prevent both.
 
 **The owner's record is not synchronised.** Every device fetches the owner's address record from the post office, which it needs anyway to send letters, so revocations and new devices need no second path.
 
-**Cloud copy.** Apple wrote one CloudKit record per item and resolved concurrent saves with the provider's change tags; Android wrote per-device signed segments and snapshots in Google Drive. Per-device files need no locking on any provider, show the provider less (not which item changed when, so not when a given letter was opened), and the signatures keep a revoked device from changing anything although it still knows the key. Both platforms use the same format, so one implementation serves both.
+**Cloud copy.** One record per item would leave concurrent saves to the provider's change tags, which providers do differently. Per-device files need no locking on any provider, show the provider less (not which item changed when, so not when a given letter was opened), and the signatures keep a revoked device from changing anything although it still knows the key. Both platforms use the same format, so one implementation serves both.
 
-**Local network.** The handshake is Android's `lan-v2` with new labels, without nonces (the ephemeral key and the encapsulation are fresh in every session), and with `P2` and `P3` sent as the bytes that are signed: Apple's `lan-v1` hashed raw concatenations and used day-based service names. Only Wi-Fi: a wired Ethernet interface on a computer is also a local network and may be added later without a format change.
+**Local network.** The handshake has no nonces, since the ephemeral key and the encapsulation are fresh in every session, and sends `P2` and `P3` as the very bytes that are signed, so nothing is re-encoded to check a signature. Only Wi-Fi: a wired Ethernet interface on a computer is also a local network and may be added later without a format change.
 
 **Bad items are skipped.** A batch that ended the session at a malformed item would stop synchronisation with that device for good, because the next session sends the same item again. Skipping it loses only that item, and the local report makes the bug visible.
 
-**Schedule.** Android did not synchronise settings. The delivery hour is the person's choice, not a device's; with different hours on two devices a letter would show at different times on each.
+**Schedule.** The delivery hour is the person's choice, not a device's; with different hours on two devices a letter would show at different times on each. The format names the three forms the owner can choose from. An interval with a start would be as short, but it can say things the product does not allow (deliveries at night), and every implementation would have to correct them in the same way. With three closed forms a value is either a choice the owner could make or malformed.
+
+**People who move.** A contact could have been moved as a row: copy the facts to the new address and leave a forwarding note. Two devices that do this at different times, or for different addresses, then have to merge copies, and a fact written at the old address by a device that has not heard of the change stays behind. Here nothing moves. The same key at two addresses is what proves that they are one person's, and the devices already synchronise which keys they saw where, so the change needs one new fact: where the person was last found. A device that only ever saw a letter from each address comes to the same contact without any notice of the change.
 
 **A comparison and the key trusted on first use.** Comparing a key in person decides about every key the comparing device shows (section 6.6): the current key, also one trusted on first use, is retired, so its earlier letters stay in the Mailbox and only what it signs afterwards goes to Requests; a waiting key is refused. A key that only another device showed has no decision when the comparison reaches it, so Rule S refuses it, and its earlier letters move from the Mailbox to Requests with a warning. In the first case a forged key trusted on first use keeps its earlier letters in the Mailbox; key transparency ([PROTOCOL.md section 16](PROTOCOL.md#16-key-transparency)) closes the first-letter gap that makes this possible.
 
@@ -607,7 +691,6 @@ To check another implementation, write its outputs as `results.json` (format in 
 
 ## 13. Open items and future work
 
-- Moves ([PROTOCOL.md section 6.8](PROTOCOL.md#68-moving-to-another-post-office)): how a contact's facts follow the person to a new address on every device.
 - Wired Ethernet on computers (section 4.3).
 - Integer map keys to save space, together with PROTOCOL.md.
 - Future: pad cloud files to fixed sizes, so the storage provider does not see letter sizes.
@@ -618,7 +701,6 @@ To check another implementation, write its outputs as `results.json` (format in 
 - Future: a tag in `m1` keyed with `L`, so that a responder drops strangers before the key encapsulation and they cannot use up its connection slots.
 - Future: stamps reach `MaxStamp` in 2100; a later state version must widen them before then.
 - Future: a key's first sight counted from when its letter first showed, not from when it was fetched.
-- Future: the delivery hour's `at` is a minute of local time, so devices in different time zones deliver at different moments.
 - Future: a restored device announces at its first delivery hour only the letters the owner has not opened.
 - Future: Android before API 34 cannot tie a DNS-SD registration to the Wi-Fi network; there the system chooses where to advertise, and the filter of section 4.3 still applies.
 - Future: synchronise before an in-person comparison where possible, so that a key only another device showed is retired like on that device, not refused, and an honest person's earlier letters stay in the Mailbox.

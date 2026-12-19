@@ -25,7 +25,7 @@ const (
 	EventRestored          EventKind = "restored"           // a new generation holds an older version: upload the record again
 	EventGenerationGap     EventKind = "generation-gap"     // the log started a new generation: versions from Since to Until could not be checked
 	AlarmIdentityChanged   EventKind = "identity-changed"   // a version signed by another identity key
-	AlarmUnknownDevice     EventKind = "unknown-device"     // a device none of the owner's devices learnt within DeviceGrace
+	AlarmUnknownDevice     EventKind = "unknown-device"     // a device none of the owner's devices learnt within DeviceGrace, or a device_id that became another device
 	EventDeviceUnconfirmed EventKind = "device-unconfirmed" // an added device the owner's devices do not know yet
 )
 
@@ -114,7 +114,7 @@ func (v *Verifier) monitorSince(address string) uint64 {
 		return 0
 	}
 	_, domain := dearpost.SplitAddress(address)
-	if pin, ok := v.st.Pins[domain]; ok && pin.Log == c.Log && pin.Gen > c.Gen {
+	if pin, ok := v.st.Pins[domain]; ok && (pin.id() != logID(c.Log, c.Key) || pin.Gen > c.Gen) {
 		return 0
 	}
 	return c.Version
@@ -171,7 +171,10 @@ func (o OwnState) uploaded(version uint64, rh []byte) bool {
 // check. It returns what changed, with alarms. A device added by a version
 // that the owner's devices do not know is reported as
 // EventDeviceUnconfirmed and kept; it becomes AlarmUnknownDevice if they
-// still do not know it DeviceGrace after this device first saw it.
+// still do not know it DeviceGrace after this device first saw it. A
+// version that gives a device id of the address to another device, or
+// loses one without revoking it, raises AlarmUnknownDevice at once, for an
+// id the owner's devices know too.
 //
 // An answer that leaves out versions the post office must keep fails with
 // ErrHistorySkipped, and one that starts in a new generation of the log
@@ -197,8 +200,6 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 	if p == nil {
 		return nil, ErrNoProof
 	}
-	own := v.st.Own[o.Address]
-	c := own.Check
 	if want := v.monitorSince(o.Address); since != want {
 		return nil, invalid("history asked since %d, the last check calls for %d", since, want)
 	}
@@ -208,6 +209,10 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		return nil, err
 	}
 	now := v.now()
+	// Read after the lookup, which moves them to a new domain key that the
+	// old one signed (rekey).
+	own := v.st.Own[o.Address]
+	c := own.Check
 
 	// What the device knew: the record its last check ended at.
 	var known *dearpost.AddressRecord
@@ -216,8 +221,13 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		known = &r
 	}
 	var newUnknown []UnknownDevice
+	gen := res.Head.Head.Gen
 	// check reports what record r, at version and epoch, shows that prev
-	// does not: another identity key, and devices added and revoked.
+	// does not: another identity key, and devices added and revoked. A
+	// device id that stands for another device than before, or that came
+	// back, is reported as a device the owner does not know, at once:
+	// whether the owner's devices know the id says nothing about it, and no
+	// device of the owner makes such a record (section 6.4).
 	check := func(r dearpost.AddressRecord, prev *dearpost.AddressRecord, epoch uint64, evidence func() *dearpost.KTEvidence, devices bool) []Event {
 		var events []Event
 		ev := func(kind EventKind, dev []byte) Event {
@@ -231,11 +241,42 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		if !devices {
 			return events
 		}
+		// The record the devices of r are compared with: the one before it
+		// or, if r cancels a rebind, the one it restores.
+		var broken [][]byte
+		base := prev
+		if base != nil && base.Rebind != nil && !base.IdentityKey.Equal(r.IdentityKey) {
+			base = &base.Rebind.Previous
+		}
+		if base != nil && base.IdentityKey.Equal(r.IdentityKey) {
+			refs := base.DeviceRefs()
+			broken = r.ChangedDevices(refs)
+			// A new generation of the log may hold an older record than the
+			// last check ended at, which lacks what came after it.
+			if prev != known || c.Gen == gen {
+				for _, id := range r.LostDevices(refs) {
+					if !containsID(broken, id) {
+						broken = append(broken, id)
+					}
+				}
+			}
+		}
+		for _, id := range broken {
+			if _, listed := r.Device(id); listed {
+				events = append(events, ev(EventDeviceAdded, clone(id)))
+			}
+			e := ev(AlarmUnknownDevice, clone(id))
+			e.Evidence = evidence()
+			events = append(events, e)
+		}
 		for _, d := range r.Devices {
 			if prev != nil {
 				if _, had := prev.Device(d.DeviceID); had {
 					continue
 				}
+			}
+			if containsID(broken, d.DeviceID) {
+				continue
 			}
 			isKnown := o.KnownDevice != nil && o.KnownDevice(d.DeviceID)
 			if prev == nil && isKnown {
@@ -306,12 +347,16 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		return events, err
 	}
 
-	gen := res.Head.Head.Gen
-	if c != nil && (c.Log != res.Head.Head.Log || c.Gen > gen) {
-		return fail(invalid("history of another log, or of an older generation than the last check"))
+	// A log under another domain key, which the client took though the old
+	// one did not sign it, follows every generation of the old log,
+	// whatever its number.
+	key := p.Descriptor.DomainKey.Fingerprint()
+	sameLog := c != nil && logID(c.Log, c.Key) == logID(res.Head.Head.Log, key)
+	if sameLog && c.Gen > gen {
+		return fail(invalid("history of an older generation than the last check"))
 	}
-	sameGen := c != nil && c.Gen == gen
-	newGen := c != nil && c.Gen < gen
+	sameGen := sameLog && c.Gen == gen
+	newGen := c != nil && !sameGen
 	fresh := c != nil && now.Sub(time.Unix(int64(c.Seen), 0)) < checkpointKept
 	base, err := HashFrom(resp.Base)
 	if err != nil {
@@ -358,7 +403,10 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 			// Versions between the last check and the start of the
 			// generation are gone with the old one.
 			gap = from > c.Version
-		case fresh && since != 0:
+		case since != 0:
+			// The device asked since a version of the older generation,
+			// which says nothing in this one: the answer may hold no
+			// version at all, as when the address did not change.
 			return fail(ErrHistoryRestart)
 		case fresh:
 			return fail(ErrHistorySkipped)
@@ -367,8 +415,9 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		}
 	}
 	// The post office keeps the current version always: an answer for a
-	// device behind it holds at least that.
-	if since < rec.Version && len(resp.Versions) == 0 {
+	// device behind it holds at least that, and so does one that starts
+	// after what the device asked for.
+	if len(resp.Versions) == 0 && (since < rec.Version || late) {
 		return fail(ErrHistorySkipped)
 	}
 	// A device's first check starts at the version that added it: earlier
@@ -517,8 +566,8 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 	}
 	events = settle(events)
 	commit()
-	own = v.passed(o.Address, own, res.Head.Head.Log, res.Head.Head.Time, now)
-	next := &OwnCheckpoint{Log: res.Head.Head.Log, Gen: gen, Version: res.Version, History: clone(res.History[:]), Record: rec, Seen: uint64(now.Unix())}
+	own = v.passed(o.Address, own, logID(res.Head.Head.Log, key), res.Head.Head.Time, now)
+	next := &OwnCheckpoint{Log: res.Head.Head.Log, Key: key, Gen: gen, Version: res.Version, History: clone(res.History[:]), Record: rec, Seen: uint64(now.Unix())}
 	own.Check = next
 	var ups []OwnUpload
 	for _, u := range own.Uploads {
@@ -539,14 +588,18 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 	return events, nil
 }
 
+func containsID(ids [][]byte, id []byte) bool {
+	return slices.ContainsFunc(ids, func(x []byte) bool { return bytes.Equal(x, id) })
+}
+
 // passed records a passed check of an own address at now, whose answer
-// came with a head of log signed at headTime, and returns own with the
+// came with a head of log id signed at headTime, and returns own with the
 // runs of failed checks ended. The head shows the clock is not behind it
 // (sawHead); times kept never go below it. The caller holds v.mu.
-func (v *Verifier) passed(address string, own OwnState, log string, headTime uint64, now time.Time) OwnState {
+func (v *Verifier) passed(address string, own OwnState, id string, headTime uint64, now time.Time) OwnState {
 	v.st.Own[address] = own
-	v.sawHead(log, headTime, true)
-	own.OK = max(uint64(now.Unix()), v.st.HeadTimes[log])
+	v.sawHead(id, headTime, true)
+	own.OK = max(uint64(now.Unix()), v.st.HeadTimes[id])
 	own.Tried, own.FailSince, own.Run, own.Due, own.WitnessNext = own.OK, 0, 0, 0, nil
 	own.Reached, own.Unverified = 0, 0
 	return own
@@ -656,15 +709,13 @@ func publishedEvidence(address string, p *dearpost.KTProof, res *Verified, resp 
 		ev.Versions = resp.Versions[:l-resp.From]
 		return ev
 	}
-	// The version waits for the tree: the promise covers it, and the
-	// versions after the leaf bind it.
+	// The version waits for the tree: the promise covers the current one,
+	// and the versions after the leaf bind the others. They come from the
+	// proof: the device may have checked some of them before, while they
+	// waited, and then resp.Versions lacks them.
 	ev.Versions = resp.Versions
 	st.Promise = res.Pending
-	for _, kv := range resp.Versions {
-		if kv.Record.Version > l {
-			st.Ahead = append(st.Ahead, dearpost.KTStep{Epoch: kv.Epoch, RecordHash: recordHashOf(&kv.Record)})
-		}
-	}
+	st.Ahead = append(append([]dearpost.KTStep(nil), p.Ahead...), dearpost.KTStep{Epoch: res.Pending.Epoch, RecordHash: recordHashOf(&resp.Lookup.Record)})
 	return ev
 }
 
@@ -717,15 +768,15 @@ func (v *Verifier) watchedAt(address string) uint64 {
 // head far ahead, while the device clock ran ahead, would make the device
 // take its right clock for one behind, and hold off the alarm for as long.
 // The caller holds v.mu.
-func (v *Verifier) sawHead(log string, t uint64, vouched bool) {
-	if t > uint64(v.now().Add(MaxHeadFuture).Unix()) || v.st.HeadTimes[log] >= t {
+func (v *Verifier) sawHead(id string, t uint64, vouched bool) {
+	if t > uint64(v.now().Add(MaxHeadFuture).Unix()) || v.st.HeadTimes[id] >= t {
 		return
 	}
 	for address := range v.st.Own {
 		_, domain := dearpost.SplitAddress(address)
-		if pin, ok := v.st.Pins[domain]; ok && pin.Log == log {
+		if pin, ok := v.st.Pins[domain]; ok && pin.id() == id {
 			if vouched || v.policy(domain).Witnesses.Quorum <= 0 {
-				v.st.HeadTimes[log] = t
+				v.st.HeadTimes[id] = t
 			}
 			return
 		}
@@ -736,7 +787,7 @@ func (v *Verifier) sawHead(log string, t uint64, vouched bool) {
 // log of a domain, 0 if none. The caller holds v.mu.
 func (v *Verifier) headTime(domain string) uint64 {
 	if pin, ok := v.st.Pins[domain]; ok {
-		return v.st.HeadTimes[pin.Log]
+		return v.st.HeadTimes[pin.id()]
 	}
 	return 0
 }
@@ -919,14 +970,14 @@ func (v *Verifier) NoteAnswer(domain string) {
 // proof that the log was publishing at t, for every own address it
 // serves. Heads from more than MaxHeadFuture ahead are not counted. The
 // caller holds v.mu.
-func (v *Verifier) heardFrom(log string, t uint64) {
+func (v *Verifier) heardFrom(id string, t uint64) {
 	now := uint64(v.now().Unix())
 	if t > now+uint64(MaxHeadFuture/time.Second) {
 		return
 	}
 	for address := range v.st.Own {
 		_, domain := dearpost.SplitAddress(address)
-		if pin, ok := v.st.Pins[domain]; ok && pin.Log == log && v.answered(domain, now) < t {
+		if pin, ok := v.st.Pins[domain]; ok && pin.id() == id && v.answered(domain, now) < t {
 			v.st.Answered[domain] = t
 		}
 	}
@@ -1073,10 +1124,10 @@ func (v *Verifier) checkWitnessReport(address, witness string, rep dearpost.KTWi
 		return 0, invalid("witness report without a head of the log")
 	}
 	newest := rep.Head.Head.Time
-	v.heardFrom(pin.Log, newest)
-	v.sawHead(pin.Log, newest, true)
+	v.heardFrom(pin.id(), newest)
+	v.sawHead(pin.id(), newest, true)
 	if s := rep.Stalled; s != nil && s.Ahead != nil && s.Ahead.Head.Log == pin.Log && s.Ahead.Verify(pin.DomainKey) == nil {
-		v.heardFrom(pin.Log, s.Ahead.Head.Time)
+		v.heardFrom(pin.id(), s.Ahead.Head.Time)
 		newest = max(newest, s.Ahead.Head.Time)
 	}
 	return newest, nil
@@ -1138,10 +1189,10 @@ func (v *Verifier) askNext(address, witness string, at uint64) {
 // post office of every own address the log serves. Only those domains are
 // kept, so the map stays as small as the device's own addresses. The
 // caller holds v.mu.
-func (v *Verifier) answeredBy(log string, now time.Time) {
+func (v *Verifier) answeredBy(id string, now time.Time) {
 	for address := range v.st.Own {
 		_, domain := dearpost.SplitAddress(address)
-		if pin, ok := v.st.Pins[domain]; ok && pin.Log == log {
+		if pin, ok := v.st.Pins[domain]; ok && pin.id() == id {
 			v.st.Answered[domain] = uint64(now.Unix())
 		}
 	}

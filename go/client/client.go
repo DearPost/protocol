@@ -30,13 +30,21 @@ type APIError struct {
 	Code       string
 	Message    string
 	RetryAfter time.Duration
-	// Move is the pointer the owner of a closed address left (410
-	// address-closed), unverified: check it with the identity key pinned
-	// for the contact before using it.
+	// Move is where the person of an address went. With address-moved,
+	// Lookup and Claim have verified it with the identity key of Record.
+	// With address-closed it is the pointer the owner of a closed address
+	// left, unverified: check it with the identity key pinned for the
+	// contact before using it. Follow does both.
 	Move *dearpost.MovePointer
+	// Record is the last record of an address its person left, with
+	// address-moved.
+	Record *dearpost.AddressRecord
 	// Time is the post office's time with request-expired (section 9.1).
 	Time    time.Time
-	KTProof *dearpost.KTProof // with no-such-address from a post office with key transparency
+	KTProof *dearpost.KTProof // with no-such-address and address-moved (section 16.7)
+	// ActiveFrom comes with device-waiting: when the device becomes active
+	// by the post office's record (section 6.5).
+	ActiveFrom time.Time
 }
 
 func (e *APIError) Error() string {
@@ -75,9 +83,10 @@ type Client struct {
 	// KT.Export() yourself after every change and KT.Import() it at start.
 	KT *kt.Verifier
 	// Directory, if set, is the post office directory: listed offices need
-	// a proof from the first lookup, the listed domain key and cosignatures
-	// of a majority of their listed witnesses (section 16.9). It is used
-	// when KT.Policy is nil.
+	// the listed domain key and cosignatures of a strict majority of their
+	// listed witnesses (sections 15 and 16.9). A DirectoryKeeper keeps it
+	// up to date; kt.DirectoryOf makes one of a verified directory. It is
+	// used when KT.Policy is nil.
 	Directory kt.Directory
 	// Discover, if set, returns the API base URL of the post office of a
 	// domain; it is used to ask witnesses directly (section 16.8). By
@@ -101,6 +110,21 @@ type Client struct {
 	// are, until the post office answers (section 9.1). A caller that keeps
 	// the device across restarts keeps these bytes with it.
 	PendingRegistration []byte
+
+	// PendingChange holds the exact bytes of a change of address sent
+	// without an answer yet, in the same way (section 6.8): ChangeAddress
+	// sends them again, as they are.
+	PendingChange []byte
+
+	// Waiting holds the letters written on this device before it became
+	// active (section 6.5), oldest first, and WaitingUntil the device's
+	// active_from as the post office last told it. SendWaiting sends them
+	// once the device is active (waiting.go). A caller that keeps the
+	// device across restarts keeps them with it.
+	Waiting      []WaitingLetter
+	WaitingUntil time.Time
+	waitMu       sync.Mutex // guards Waiting and WaitingUntil
+	waitSend     sync.Mutex // one SendWaiting at a time
 }
 
 // New creates a client for a device.
@@ -224,9 +248,12 @@ func apiError(resp *http.Response, data []byte) *APIError {
 	e := &APIError{Status: resp.StatusCode}
 	var er dearpost.ErrorResponse
 	if dearpost.Unmarshal(data, &er) == nil {
-		e.Code, e.Message, e.Move, e.KTProof = er.Error, er.Message, er.Move, er.KTProof
+		e.Code, e.Message, e.Move, e.Record, e.KTProof = er.Error, er.Message, er.Move, er.Record, er.KTProof
 		if er.Time != 0 {
 			e.Time = time.Unix(int64(er.Time), 0)
+		}
+		if er.ActiveFrom != 0 {
+			e.ActiveFrom = time.Unix(int64(er.ActiveFrom), 0)
 		}
 	}
 	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
@@ -271,7 +298,15 @@ func (c *Client) Register(ctx context.Context, prekeys int) (dearpost.AddressRec
 // Acceptances the client holds from that address (section 13.2) go with
 // the request, so a lookup of a correspondent is answered while lookups of
 // strangers wait.
+//
+// If the person left the address and shows where they went, the error is
+// an *APIError with the code address-moved, whose Record and Move are
+// verified: Follow goes on from there.
 func (c *Client) Lookup(ctx context.Context, address string, acceptances ...dearpost.Acceptance) (dearpost.AddressRecord, error) {
+	return askAgainIfOutdated(c, address, func() (dearpost.AddressRecord, error) { return c.lookup(ctx, address, acceptances) })
+}
+
+func (c *Client) lookup(ctx context.Context, address string, acceptances []dearpost.Acceptance) (dearpost.AddressRecord, error) {
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
 	path := "/v0/address/" + url.PathEscape(address) + c.ktSince(address)
@@ -282,7 +317,7 @@ func (c *Client) Lookup(ctx context.Context, address string, acceptances ...dear
 		err = c.do(ctx, http.MethodPost, path, dearpost.LookupRequest{Acceptances: acceptances}, raw, true)
 	}
 	if err != nil {
-		return out.Record, c.checkAbsent(address, err)
+		return out.Record, c.checkGone(address, raw.data, err)
 	}
 	if err := c.checkRecord(address, raw.data, &out.Record, out.KTProof); err != nil {
 		return out.Record, err
@@ -305,6 +340,10 @@ func (c *Client) Lookup(ctx context.Context, address string, acceptances ...dear
 // the one of the address, and also when the address does not exist
 // there, so that the answer tells nobody else whether it does.
 func (c *Client) LookupOwn(ctx context.Context) (dearpost.AddressRecord, error) {
+	return askAgainIfOutdated(c, c.Device.Address, func() (dearpost.AddressRecord, error) { return c.lookupOwn(ctx) })
+}
+
+func (c *Client) lookupOwn(ctx context.Context) (dearpost.AddressRecord, error) {
 	var out dearpost.LookupResponse
 	identity := c.Device.Identity
 	if identity == nil {
@@ -314,7 +353,7 @@ func (c *Client) LookupOwn(ctx context.Context) (dearpost.AddressRecord, error) 
 	path := "/v0/address/" + url.PathEscape(address) + c.ktSince(address)
 	_, data, err := c.requestAs(ctx, http.MethodGet, path, nil, nil, c.signAsIdentity(nil))
 	if err != nil {
-		return out.Record, err
+		return out.Record, c.checkMoved(address, data, err)
 	}
 	if err := dearpost.Unmarshal(data, &out); err != nil {
 		return out.Record, err
@@ -341,6 +380,10 @@ func (c *Client) signAsIdentity(body []byte) func(*http.Request) error {
 // record checked like Lookup does. Acceptances the client holds from that
 // address go with the claim (section 13.5).
 func (c *Client) Claim(ctx context.Context, address string, acceptances ...dearpost.Acceptance) (dearpost.PrekeyBundle, error) {
+	return askAgainIfOutdated(c, address, func() (dearpost.PrekeyBundle, error) { return c.claim(ctx, address, acceptances) })
+}
+
+func (c *Client) claim(ctx context.Context, address string, acceptances []dearpost.Acceptance) (dearpost.PrekeyBundle, error) {
 	var out dearpost.PrekeyBundle
 	raw := &rawAnswer{out: &out}
 	var body any
@@ -348,7 +391,7 @@ func (c *Client) Claim(ctx context.Context, address string, acceptances ...dearp
 		body = dearpost.ClaimRequest{Acceptances: acceptances}
 	}
 	if err := c.do(ctx, http.MethodPost, "/v0/address/"+url.PathEscape(address)+"/prekeys"+c.ktSince(address), body, raw, true); err != nil {
-		return out, c.checkAbsent(address, err)
+		return out, c.checkGone(address, raw.data, err)
 	}
 	return out, c.checkRecord(address, raw.data, &out.Record, out.KTProof)
 }
@@ -368,12 +411,18 @@ type SendOptions struct {
 }
 
 // OpenLetter opens a letter from the inbox and merges its acceptances into
-// held, those the client keeps for the letter's signer (section 13.2). If
+// held, those the client keeps for the letter's signer (section 13.2). A
+// letter that reached the recipient's post office before its sender device
+// was active gives dearpost.ErrSentBeforeActive: the app discards it
+// silently (section 7.3).
+// known are other addresses the client knows for the signer, as after a
+// change (section 6.8): what is held from them is kept too. If
 // the post offices name another sender or recipient than the signed
 // letter, it returns the letter with held unchanged and
-// dearpost.ErrForgedSender: the client shows the letter as forged and
+// dearpost.ErrForgedSender: unless MovedSender finds that the person
+// changed the address meanwhile, the client shows the letter as forged and
 // never answers it with those acceptances.
-func (c *Client) OpenLetter(item dearpost.InboxItem, held []dearpost.Acceptance) (dearpost.SignedLetter, []dearpost.Acceptance, error) {
+func (c *Client) OpenLetter(item dearpost.InboxItem, held []dearpost.Acceptance, known ...string) (dearpost.SignedLetter, []dearpost.Acceptance, error) {
 	if item.Envelope == nil {
 		return dearpost.SignedLetter{}, held, errors.New("client: not a letter")
 	}
@@ -381,7 +430,18 @@ func (c *Client) OpenLetter(item dearpost.InboxItem, held []dearpost.Acceptance)
 	if err != nil {
 		return dearpost.SignedLetter{}, held, err
 	}
-	kept, err := dearpost.KeepAcceptances(held, item.Acceptances, sl.Letter.From, c.Device.Address, c.Now())
+	// A letter that left a device of its sender before the device was
+	// active is discarded like any letter that fails a check (section 7.3).
+	if err := dearpost.CheckSentWhileActive(sl.SenderCert, item.Accepted, c.Now()); err != nil {
+		return dearpost.SignedLetter{}, held, err
+	}
+	signers := []string{sl.Letter.From}
+	for _, a := range known {
+		if a != sl.Letter.From {
+			signers = append(signers, a)
+		}
+	}
+	kept, err := dearpost.KeepAcceptancesOf(held, item.Acceptances, signers, c.Device.Addresses(), c.Now())
 	return sl, kept, err
 }
 
@@ -406,24 +466,18 @@ const staleRetry = 15 * time.Minute
 // ServiceAddress returns the address that answers for a service address
 // (section 5.4), such as abuse@ at a post office's own domain, and false if
 // there is none: the address is ordinary email. lookupErr is the
-// no-such-address error with which Lookup or Claim of the address answered;
-// with any other error there is nothing to follow.
+// no-such-address error with which Lookup or Claim of the address answered,
+// after they checked its proof; with any other error there is nothing to
+// follow. The descriptor read is the one in that proof.
 func (c *Client) ServiceAddress(ctx context.Context, address string, lookupErr error) (string, bool, error) {
 	var ae *APIError
 	if !dearpost.IsServiceName(address) || !errors.As(lookupErr, &ae) || ae.Code != dearpost.ErrCodeNoSuchAddress {
 		return "", false, nil
 	}
-	if ae.KTProof != nil {
-		// Lookup and Claim have checked the proof and the descriptor in it.
-		to, ok := ae.KTProof.Descriptor.ServiceAddressOf(address)
-		return to, ok, nil
+	if ae.KTProof == nil {
+		return "", false, errors.Join(ErrKTDown, kt.ErrNoProof)
 	}
-	_, domain := dearpost.SplitAddress(address)
-	d, err := c.descriptor(ctx, domain, nil)
-	if err != nil {
-		return "", false, err
-	}
-	to, ok := d.ServiceAddressOf(address)
+	to, ok := ae.KTProof.Descriptor.ServiceAddressOf(address)
 	return to, ok, nil
 }
 
@@ -440,6 +494,11 @@ func (c *Client) ServiceAddress(ctx context.Context, address string, lookupErr e
 // stale-record error with RetryAfter set: the app treats it like 503,
 // keeps the letter in transit, sends it again later and moves it to
 // Returned 7 days after it was written.
+//
+// If the recipient left the address and shows where they went, Send
+// follows (Follow), to the same identity key only, and seals the letter
+// for the new address: the envelope's To tells the caller that the
+// contact has another address now (section 6.8).
 //
 // 410 address-closed means the address is closed: the app moves the
 // letter to Returned with reason closed and never offers to send it as
@@ -460,6 +519,12 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 		Photos:      opt.Photos,
 		InviteToken: opt.InviteToken,
 	}
+	return c.sendOrWait(ctx, letter, opt)
+}
+
+// sendLetter is Send for a letter written already.
+func (c *Client) sendLetter(ctx context.Context, letter dearpost.Letter, opt SendOptions) (dearpost.Envelope, error) {
+	to := letter.To
 	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
 	if IsCode(err, dearpost.ErrCodeNoSuchAddress) && dearpost.IsServiceName(to) {
 		service, ok, serr := c.ServiceAddress(ctx, to, err)
@@ -471,16 +536,23 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 			env, identity, err = c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
 		}
 	}
+	if hasMoved(err) {
+		env, identity, err = c.sealMoved(ctx, &letter, opt.ExpectedIdentity, opt.Acceptances, err)
+	}
 	if err != nil {
 		return env, err
 	}
 	err = c.Post(ctx, env, opt.Acceptances...)
-	if !IsCode(err, dearpost.ErrCodeStaleRecord) {
+	if !IsCode(err, dearpost.ErrCodeStaleRecord) && !hasMoved(err) {
 		return env, err
 	}
-	// The recipient's devices changed since the record was fetched. The
-	// letter is sealed again only for the identity it was meant for.
+	// The recipient's devices or address changed since the record was
+	// fetched. The letter is sealed again only for the identity it was
+	// meant for.
 	again, _, serr := c.seal(ctx, letter, &identity, opt.Acceptances)
+	if hasMoved(serr) {
+		again, _, serr = c.sealMoved(ctx, &letter, &identity, opt.Acceptances, serr)
+	}
 	if serr != nil {
 		return env, serr
 	}
@@ -535,7 +607,7 @@ func (c *Client) Post(ctx context.Context, env dearpost.Envelope, acceptances ..
 	if meta != "" {
 		h = http.Header{dearpost.HeaderMeta: {meta}}
 	}
-	return c.doWith(ctx, http.MethodPost, "/v0/envelopes", env, nil, true, h)
+	return c.checkNoOffice(env.To, c.doWith(ctx, http.MethodPost, "/v0/envelopes", env, nil, true, h))
 }
 
 // Inbox returns the first page of items waiting for this device.
@@ -675,6 +747,7 @@ type UploadOptions struct {
 // it may be called again and continues the same upload.
 type Upload struct {
 	c      *Client
+	to     string
 	data   []byte
 	chunk  int
 	status dearpost.UploadStatus
@@ -699,12 +772,12 @@ func (c *Client) StartUpload(ctx context.Context, env dearpost.Envelope, opt Upl
 	if meta != "" {
 		h = http.Header{dearpost.HeaderMeta: {meta}}
 	}
-	u := &Upload{c: c, data: data, chunk: chunk}
+	u := &Upload{c: c, to: env.To, data: data, chunk: chunk}
 	err = c.doWith(ctx, http.MethodPost, "/v0/uploads", dearpost.UploadRequest{
 		Size: uint64(len(data)), SHA256: sum[:], EnvelopeID: env.EnvelopeID, To: env.To,
 	}, &u.status, true, h)
 	if err != nil {
-		return nil, err
+		return nil, c.checkNoOffice(env.To, err)
 	}
 	return u, nil
 }
@@ -718,6 +791,10 @@ func (u *Upload) Status() dearpost.UploadStatus { return u.status }
 // part the post office found too slow (408 slow-upload); any other answer
 // of the post office ends Run with an *APIError.
 func (u *Upload) Run(ctx context.Context) error {
+	return u.c.checkNoOffice(u.to, u.run(ctx))
+}
+
+func (u *Upload) run(ctx context.Context) error {
 	if u.status.Done {
 		return nil
 	}
@@ -834,7 +911,7 @@ func (c *Client) UpdateRecord(ctx context.Context, rec dearpost.AddressRecord) e
 	if err := sameRecord(raw.data, rec); err != nil {
 		return err
 	}
-	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		return err
 	}
 	// The device's own change: its history check verifies it without
@@ -843,21 +920,27 @@ func (c *Client) UpdateRecord(ctx context.Context, rec dearpost.AddressRecord) e
 	return c.saveKT()
 }
 
-// OfficeKey fetches and verifies the descriptor of the device's own domain
-// and returns its domain key, which signs old email (section 12.5).
-func (c *Client) OfficeKey(ctx context.Context) (dearpost.HybridPublicKey, error) {
+// OfficeKeys fetches and verifies the descriptor of the device's own domain
+// and returns the keys that may have signed its old email (section 12.5):
+// its domain key and, after a change that the key before it signed, that
+// key.
+func (c *Client) OfficeKeys(ctx context.Context) ([]dearpost.HybridPublicKey, error) {
 	_, domain := dearpost.SplitAddress(c.Device.Address)
 	var d dearpost.OfficeDescriptor
 	if err := c.do(ctx, http.MethodGet, "/.well-known/dearpost?domain="+url.QueryEscape(domain), nil, &d, false); err != nil {
-		return dearpost.HybridPublicKey{}, err
+		return nil, err
 	}
 	if d.Domain != domain {
-		return dearpost.HybridPublicKey{}, errors.New("dearpost: descriptor for another domain")
+		return nil, errors.New("dearpost: descriptor for another domain")
 	}
 	if err := d.Verify(c.Now()); err != nil {
-		return dearpost.HybridPublicKey{}, err
+		return nil, err
 	}
-	return d.DomainKey, nil
+	keys := []dearpost.HybridPublicKey{d.DomainKey}
+	if kc := d.KeyChange; kc != nil && kc.Verify(d.DomainKey) == nil {
+		keys = append(keys, kc.Previous)
+	}
+	return keys, nil
 }
 
 // Settings returns the address settings in force and whether this post
@@ -923,7 +1006,7 @@ func (c *Client) PublishMove(ctx context.Context, to string) error {
 	if err != nil {
 		return err
 	}
-	return c.do(ctx, http.MethodPost, "/v0/move", m, nil, true)
+	return c.do(ctx, http.MethodPost, dearpost.PathMove, dearpost.MoveRequest{Move: m, Show: true}, nil, true)
 }
 
 // Stream is an open WebSocket to the post office.
@@ -944,7 +1027,7 @@ func (c *Client) OpenStream(ctx context.Context) (*Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn.SetReadLimit(dearpost.MaxInlineItem + 64<<10)
+	conn.SetReadLimit(max(dearpost.MaxInlineItem, 1<<20) + 64<<10) // section 9.6
 	return &Stream{conn: conn, c: c}, nil
 }
 

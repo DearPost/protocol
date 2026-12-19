@@ -26,6 +26,10 @@ const (
 	// MaxUnvettedRecorded is how many keys without a decision a device
 	// records for one contact; it does not record more (SYNC.md 6.4).
 	MaxUnvettedRecorded = 8
+	// MaxAddressesRecorded is at how many addresses a device records one
+	// key: nobody grows a contact by writing from ever new addresses
+	// (SYNC.md 6.4).
+	MaxAddressesRecorded = 32
 	// MaxExtFields is how many extension fields a device writes in one map.
 	MaxExtFields = 32
 	// MaxExtValue bounds the encoding of one extension value.
@@ -55,6 +59,7 @@ const (
 	KindInvitation = "invitation"
 	KindDevice     = "device"
 	KindSettings   = "settings"
+	KindAddress    = "address"
 )
 
 // Relation values. A state holds only contact and declined; blocked is

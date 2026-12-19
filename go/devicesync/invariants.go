@@ -13,20 +13,13 @@ func CheckInvariants(state *State, vis Visible) []string {
 	fail := func(addr, format string, args ...any) {
 		bad = append(bad, addr+": "+fmt.Sprintf(format, args...))
 	}
-	addrs := map[string]bool{}
-	for a := range s.Contacts {
-		addrs[a] = true
-	}
-	for _, inv := range s.Invitations {
-		if inv.Claim != nil {
-			addrs[inv.Claim.Address] = true
+	p := peopleOf(s)
+	analyses := p.analyze(s)
+	for addr, a := range analyses {
+		if addr != a.who.home() {
+			continue
 		}
-	}
-	analyses := map[string]*analysis{}
-	for addr := range addrs {
-		a := analyze(s, addr, s.Contacts[addr])
 		v := a.view
-		analyses[addr] = a
 
 		// 1. A key compared in person is current over every key that was
 		// not, and a vouched key over every key nobody vouched for.
@@ -68,8 +61,12 @@ func CheckInvariants(state *State, vis Visible) []string {
 		}
 		// 4. A block holds until a decision that saw it lifts it, and an
 		// invitation answer never lifts it.
-		if c := s.Contacts[addr]; c != nil && c.isBlocked() != (v.Relation == RelationBlocked) {
-			fail(addr, "blocked %v, relation shown %s", c.isBlocked(), v.Relation)
+		blocked := false
+		for _, x := range a.who.addrs {
+			blocked = blocked || s.Contacts[x] != nil && s.Contacts[x].isBlocked()
+		}
+		if (blocked || a.byKeys) != (v.Relation == RelationBlocked) {
+			fail(addr, "blocked %v, relation shown %s", blocked, v.Relation)
 		}
 		// 5. A warning shows exactly while a key waits; the current key
 		// never waits.
@@ -88,6 +85,37 @@ func CheckInvariants(state *State, vis Visible) []string {
 			fail(addr, "current key has status %s", v.Keys[v.Current])
 		}
 	}
+	// 7. An address joins others only through a key that was trusted at it
+	// and at one of them. The contact is shown at an address where its
+	// current key was seen, if there is one. A key the owner refused or
+	// retired at one address is not current where it was seen only later,
+	// unless the owner decided for it there.
+	for addr, a := range analyses {
+		pl := p.places[addr]
+		if len(a.who.addrs) > 1 {
+			joined := false
+			for _, other := range a.who.addrs {
+				for fp := range pl.sights {
+					joined = joined || other != addr && p.trusted(pl, fp) && p.trusted(p.places[other], fp)
+				}
+			}
+			if !joined {
+				fail(addr, "belongs to %s without a key trusted at both", a.view.Address)
+			}
+		}
+		if a.current == nil {
+			continue
+		}
+		fp := a.current.fp
+		if a.current.observed && p.places[a.view.Address].sights[fp].first == 0 {
+			fail(addr, "shown at %s, where the current key was never seen", a.view.Address)
+		}
+		for _, other := range p.places {
+			if x, ok := other.sights[fp]; ok && x.first > 0 && a.current.observed && x.until() < a.current.first && a.current.verdict != VerdictAccept && !a.current.entry.scanCounts() && p.contacts[other.address] != a.who {
+				fail(addr, "current key %x was refused or retired at %s before", fp[:4], other.address)
+			}
+		}
+	}
 	// 6. Only a letter of a contact, signed by a key the owner trusted
 	// when it arrived, reaches the Mailbox.
 	view := ViewOf(s, nil)
@@ -96,6 +124,16 @@ func CheckInvariants(state *State, vis Visible) []string {
 			continue
 		}
 		lv, ok := view.Letter(id)
+		// 8. Nothing a blocked person signs shows, from any address, but
+		// for letters of another contact who had that key then.
+		if ok && lv.Section != SectionHidden && l.Head.Sender != nil {
+			if from := analyses[l.Head.From]; from != nil && from.blocked {
+				fail(hex.EncodeToString(id[:]), "letter of a blocked contact in %s", lv.Section)
+			}
+			if lv.Warning && p.blockedKeys[*l.Head.Sender] {
+				fail(hex.EncodeToString(id[:]), "letter of a blocked person in %s", lv.Section)
+			}
+		}
 		if !ok || lv.Section != SectionMailbox {
 			continue
 		}

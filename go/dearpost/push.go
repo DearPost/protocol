@@ -60,6 +60,33 @@ type PushGatewayDescriptor struct {
 	KEMKeyID   uint64          `cbor:"kem_key_id"`
 	ValidUntil uint64          `cbor:"valid_until"`
 	Sig        HybridSignature `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
+}
+
+type pushGatewayDescriptorFields PushGatewayDescriptor
+
+// UnmarshalCBOR decodes a push gateway descriptor and keeps it as received.
+func (d *PushGatewayDescriptor) UnmarshalCBOR(data []byte) error {
+	var f pushGatewayDescriptorFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*d = PushGatewayDescriptor(f)
+	d.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received push gateway descriptor as it was received.
+func (d PushGatewayDescriptor) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(d.rcv, pushGatewayDescriptorFields(d))
+}
+
+// asReceived returns the bytes d was decoded from, or nil if it was
+// built here or changed since.
+func (d PushGatewayDescriptor) asReceived() []byte {
+	return receivedBytes(d.rcv, pushGatewayDescriptorFields(d))
 }
 
 func (d PushGatewayDescriptor) unsigned() any {
@@ -75,11 +102,12 @@ func (d PushGatewayDescriptor) unsigned() any {
 
 // SignedBytes returns the bytes the descriptor signature covers.
 func (d PushGatewayDescriptor) SignedBytes() ([]byte, error) {
-	return SignedBytes(TypePushGatewayDescriptor, d.unsigned())
+	return signedBytesFor(TypePushGatewayDescriptor, d.asReceived(), "sig", d.unsigned)
 }
 
 // Sign signs the descriptor with the gateway key.
 func (d *PushGatewayDescriptor) Sign(key *SigningKey) error {
+	d.rcv = received{}
 	d.SignKey = key.Public()
 	sig, err := signObject(key, TypePushGatewayDescriptor, d.unsigned())
 	d.Sig = sig
@@ -102,7 +130,7 @@ func (d PushGatewayDescriptor) Verify(now time.Time) error {
 	if d.ValidUntil < uint64(now.Unix()) {
 		return errors.New("dearpost: push gateway descriptor expired")
 	}
-	return verifyObject(d.SignKey, TypePushGatewayDescriptor, d.unsigned(), d.Sig)
+	return verifySigned(d.SignKey, TypePushGatewayDescriptor, d.asReceived(), "sig", d.unsigned, d.Sig)
 }
 
 // VerifyPinned checks the descriptor and that it is signed by the pinned

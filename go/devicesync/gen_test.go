@@ -78,6 +78,9 @@ func randKey(r *rand.Rand) *KeyEntry {
 	if r.IntN(2) == 0 {
 		k.Mail = &MailSeen{T: randStamp(r), Via: pick(r, poolEnv)}
 	}
+	if k.Look != nil && r.IntN(4) == 0 {
+		k.Found = stampPtr(*k.Look + Stamp(r.IntN(5)))
+	}
 	if r.IntN(4) == 0 {
 		k.Person = randStampPtr(r)
 	}
@@ -130,6 +133,19 @@ func sha256Of(parts ...[]byte) []byte {
 		h.Write(p)
 	}
 	return h.Sum(nil)
+}
+
+func randSchedule(r *rand.Rand) Schedule {
+	switch r.IntN(3) {
+	case 0:
+		first := FirstHour + uint64(r.IntN(LastHour-FirstHour))
+		return Hourly(first, first+1+uint64(r.IntN(LastHour-int(first))))
+	case 1:
+		first := FirstMinute + uint64(r.IntN(LastMinute-DeliveryGap-FirstMinute+1))
+		return Twice(first, first+DeliveryGap+uint64(r.IntN(LastMinute-DeliveryGap-int(first)+1)))
+	default:
+		return Daily(FirstMinute + uint64(r.IntN(LastMinute-FirstMinute+1)))
+	}
 }
 
 func randState(r *rand.Rand) *State {
@@ -198,7 +214,12 @@ func randState(r *rand.Rand) *State {
 	}
 	if r.IntN(3) == 0 {
 		x := NewState()
-		x.Settings = &Settings{Schedule: &LWW{T: randStamp(r), V: enc(Schedule{Every: pick(r, []uint64{1, 6, 24}), At: uint64(r.IntN(1440))})}}
+		x.Settings = &Settings{Schedule: &LWW{T: randStamp(r), V: randSchedule(r).Encode()}}
+		s = Join(s, x)
+	}
+	if r.IntN(4) == 0 {
+		x := NewState()
+		x.Addresses[pick(r, []string{"owner@mail.example", "owner.new@mail.example"})] = &OwnAddress{Taken: randStampPtr(r), Ext: randExt(r)}
 		s = Join(s, x)
 	}
 	if r.IntN(5) == 0 {

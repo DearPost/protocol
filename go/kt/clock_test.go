@@ -422,7 +422,7 @@ func TestClockFloorNeedsWitnesses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if ht := v.st.HeadTimes[f.log.name]; ht >= ahead.Head.Time {
+	if ht := v.st.HeadTimes[f.log.id()]; ht >= ahead.Head.Time {
 		t.Fatalf("a head without cosignatures from %v ahead set the floor", skew)
 	}
 	skew = 0
@@ -455,7 +455,7 @@ func signedAt(t *testing.T, f *fixture, at time.Time) dearpost.SignedHead {
 // never below it (section 16.8).
 func TestClockJustBehindHead(t *testing.T) {
 	f, anna, v, _ := monitored(t)
-	floor := v.st.HeadTimes[f.log.name]
+	floor := v.st.HeadTimes[f.log.id()]
 	if floor == 0 {
 		t.Fatal("the passed check recorded no head time")
 	}

@@ -196,6 +196,9 @@ type KeyEntry struct {
 	// Look is the first lookup of the address, started by the owner, that
 	// returned the key.
 	Look *Stamp
+	// Found is the latest time a check found the person at the address
+	// with this key, after a change of address (SYNC.md 6.8).
+	Found *Stamp
 	// Person is the latest time the owner compared this key in person.
 	Person *Stamp
 	// Overruled is the latest in-person comparison of this key that the
@@ -222,6 +225,7 @@ func joinKey(a, b *KeyEntry) *KeyEntry {
 	return &KeyEntry{
 		Mail:      joinMail(a.Mail, b.Mail),
 		Look:      minStamp(a.Look, b.Look),
+		Found:     maxStampPtr(a.Found, b.Found),
 		Person:    maxStampPtr(a.Person, b.Person),
 		Overruled: maxStampPtr(a.Overruled, b.Overruled),
 		Invite:    maxStampPtr(a.Invite, b.Invite),
@@ -237,7 +241,7 @@ func (k *KeyEntry) scanCounts() bool {
 }
 
 func (k *KeyEntry) maxStamp() Stamp {
-	m := max(ptrStamp(k.Look), ptrStamp(k.Person), ptrStamp(k.Overruled), ptrStamp(k.Invite), k.Verdict.stamp(), k.Ext.maxStamp())
+	m := max(ptrStamp(k.Look), ptrStamp(k.Found), ptrStamp(k.Person), ptrStamp(k.Overruled), ptrStamp(k.Invite), k.Verdict.stamp(), k.Ext.maxStamp())
 	if k.Mail != nil {
 		m = max(m, k.Mail.T)
 	}
@@ -387,6 +391,12 @@ func joinInvitation(a, b *Invitation) *Invitation {
 	return out
 }
 
+// answered tells whether the invitation has an answer that counts: the
+// first one, at most InvitationWindow after the invitation was made.
+func (i *Invitation) answered() bool {
+	return i.Claim != nil && i.Created != nil && i.Claim.T <= *i.Created+InvitationWindow
+}
+
 func (i *Invitation) maxStamp() Stamp {
 	m := max(ptrStamp(i.Created), i.Ext.maxStamp())
 	if i.Claim != nil {
@@ -482,7 +492,7 @@ func (d *Device) maxStamp() Stamp {
 
 // Settings are the owner's settings that every device shares.
 type Settings struct {
-	// Schedule is the delivery hour: {"every": 1/6/24, "at": minute of the day}.
+	// Schedule is the delivery hour (Schedule).
 	Schedule *LWW
 	Ext      Ext
 }
@@ -513,6 +523,8 @@ type State struct {
 	Invitations map[Token]*Invitation
 	Devices     map[DeviceID]*Device
 	Settings    *Settings
+	// Addresses are the owner's addresses, once they changed it.
+	Addresses map[string]*OwnAddress
 	// Others are items of kinds this version does not know: each field is
 	// a last-writer-wins register, merged and carried on untouched.
 	Others map[OtherKey]Ext
@@ -525,6 +537,7 @@ func NewState() *State {
 		Letters:     map[EnvelopeID]*Letter{},
 		Invitations: map[Token]*Invitation{},
 		Devices:     map[DeviceID]*Device{},
+		Addresses:   map[string]*OwnAddress{},
 		Others:      map[OtherKey]Ext{},
 	}
 }
@@ -581,6 +594,16 @@ func Join(a, b *State) *State {
 	case b.Settings != nil:
 		out.Settings = joinSettings(b.Settings, &Settings{})
 	}
+	for k, v := range a.Addresses {
+		out.Addresses[k] = joinOwnAddress(v, &OwnAddress{})
+	}
+	for k, v := range b.Addresses {
+		if cur, ok := out.Addresses[k]; ok {
+			out.Addresses[k] = joinOwnAddress(cur, v)
+		} else {
+			out.Addresses[k] = joinOwnAddress(v, &OwnAddress{})
+		}
+	}
 	for k, v := range a.Others {
 		out.Others[k] = joinExt(v, nil)
 	}
@@ -612,6 +635,9 @@ func (s *State) MaxStamp() Stamp {
 	}
 	if s.Settings != nil {
 		m = max(m, s.Settings.maxStamp())
+	}
+	for _, o := range s.Addresses {
+		m = max(m, o.maxStamp())
 	}
 	for _, o := range s.Others {
 		m = max(m, o.maxStamp())

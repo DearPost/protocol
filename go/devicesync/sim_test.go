@@ -2,9 +2,11 @@ package devicesync
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -127,6 +129,12 @@ func (s *sim) fpIn(view ContactView) (Fingerprint, bool) {
 	return fp, true
 }
 
+// simKey is one of the keys seen for an address. Two addresses never have
+// the same key here: people who change the address are in move_test.go.
+func simKey(addr string, i int) Fingerprint {
+	return sha256.Sum256([]byte(fmt.Sprintf("%s key %d", addr, i)))
+}
+
 func (s *sim) step() {
 	r := s.r
 	s.now += Stamp(1 + r.IntN(4_000_000))
@@ -134,7 +142,7 @@ func (s *sim) step() {
 	d := s.devs[di]
 	now := s.clock(d)
 	addr := pick(r, poolAddr)
-	fp := pick(r, poolFP[:4])
+	fp := simKey(addr, r.IntN(4))
 	switch op := r.IntN(23); op {
 	case 0, 1, 2:
 		var id EnvelopeID
@@ -255,9 +263,9 @@ func (s *sim) step() {
 		d.RenameDevice(now, dev, name)
 		s.decide(d, &event{kind: "devname", addr: hex.EncodeToString(dev[:]), value: name, owner: true})
 	case 17:
-		every, at := pick(r, []uint64{1, 6, 24}), uint64(r.IntN(1440))
-		d.SetSchedule(now, every, at)
-		s.decide(d, &event{kind: "sched", addr: "", value: fmt.Sprintf("%d/%d", every, at), owner: true})
+		sch := randSchedule(r)
+		d.SetSchedule(now, sch)
+		s.decide(d, &event{kind: "sched", addr: "", value: fmt.Sprint(sch), owner: true})
 	case 18:
 		d.SetExt(now, addr, pick(r, []string{"x_color", "x_pin"}), pick(r, []any{"blue", uint64(1), true}))
 		s.logf("d%d writes an extension field of %s", di, addr)
@@ -306,31 +314,32 @@ func (s *sim) checkHidden(i int, d *simDevice) {
 			s.fail("device %d shows hidden letter %x", i, id[:2])
 		}
 	}
+	// shown tells whether the device may know the key at the address.
+	shown := func(addr string, fp Fingerprint) bool {
+		if c := d.State.Contacts[addr]; c != nil {
+			if k := c.Keys[fp]; k != nil && (k.Look != nil || k.Verdict != nil || (k.Mail != nil && !d.Hidden[k.Mail.Via])) {
+				return true
+			}
+		}
+		for id, l := range d.State.Letters {
+			if !d.Hidden[id] && !l.Deleted && l.Head != nil && l.Head.Type == TypeLetter && l.Head.From == addr && l.Head.Sender != nil && *l.Head.Sender == fp {
+				return true
+			}
+		}
+		for _, inv := range d.State.Invitations {
+			if inv.Claim != nil && inv.Claim.Address == addr && inv.Claim.Key == fp && !d.Hidden[inv.Claim.Via] {
+				return true
+			}
+		}
+		return false
+	}
 	for _, cv := range v.Contacts {
-		c := d.State.Contacts[cv.Address]
+		addrs := append([]string{cv.Address}, cv.FormerAddresses...)
 		for h := range cv.Keys {
 			b, _ := hex.DecodeString(h)
 			var fp Fingerprint
 			copy(fp[:], b)
-			var k *KeyEntry
-			if c != nil {
-				k = c.Keys[fp]
-			}
-			if k != nil && (k.Look != nil || k.Verdict != nil || (k.Mail != nil && !d.Hidden[k.Mail.Via])) {
-				continue
-			}
-			seen := false
-			for id, l := range d.State.Letters {
-				if !d.Hidden[id] && !l.Deleted && l.Head != nil && l.Head.Type == TypeLetter && l.Head.From == cv.Address && l.Head.Sender != nil && *l.Head.Sender == fp {
-					seen = true
-				}
-			}
-			for _, inv := range d.State.Invitations {
-				if inv.Claim != nil && inv.Claim.Address == cv.Address && inv.Claim.Key == fp && !d.Hidden[inv.Claim.Via] {
-					seen = true
-				}
-			}
-			if !seen {
+			if !slices.ContainsFunc(addrs, func(a string) bool { return shown(a, fp) }) {
 				s.fail("device %d shows key %x of %s that only a hidden letter showed", i, fp[:2], cv.Address)
 			}
 		}
@@ -445,7 +454,10 @@ func (s *sim) checkLaterWins() {
 			h := hex.EncodeToString(e.fp[:])
 			switch e.value {
 			case "trust", "accept":
-				if cv.Current != h {
+				// A key compared in person stays current before one that
+				// only an invitation link names; the link's key waits.
+				waits := e.value == "accept" && cv.Verified && cv.Keys[h] == StatusPending
+				if cv.Current != h && !waits {
 					s.fail("%s: current key %.8s, the last decision trusted %.8s", addr, cv.Current, h)
 				}
 			case "refuse":
@@ -469,7 +481,7 @@ func (s *sim) checkLaterWins() {
 		}
 	}
 	if m := maximal("sched", ""); len(m) == 1 {
-		got := fmt.Sprintf("%d/%d", view.Schedule.Every, view.Schedule.At)
+		got := fmt.Sprint(*view.Schedule)
 		if got != m[0].value {
 			s.fail("schedule %s, the last choice was %s", got, m[0].value)
 		}
@@ -499,7 +511,7 @@ func (s *sim) finalDecisions() {
 			w.name = pick(r, poolNames[:4])
 			d.Rename(now, addr, w.name)
 		case 2:
-			fp := pick(r, poolFP[:4])
+			fp := simKey(addr, r.IntN(4))
 			d.ScanInPerson(now, addr, fp)
 			w.current = hex.EncodeToString(fp[:])
 		case 3:

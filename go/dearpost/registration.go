@@ -67,13 +67,38 @@ type RegisterRequest struct {
 	Challenge   []byte        `cbor:"challenge,omitempty"`
 	Grant       []byte        `cbor:"grant,omitempty"` // for a domain hosted for its owner (section 5.3)
 	Attestation Attestation   `cbor:"attestation"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type registerRequestFields RegisterRequest
+
+// UnmarshalCBOR decodes a registration request and keeps it as received.
+func (q *RegisterRequest) UnmarshalCBOR(data []byte) error {
+	var f registerRequestFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*q = RegisterRequest(f)
+	q.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received registration request as it was received.
+func (q RegisterRequest) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(q.rcv, registerRequestFields(q))
+}
+
+// asReceived returns the bytes q was decoded from, or nil if it was
+// built here or changed since.
+func (q RegisterRequest) asReceived() []byte { return receivedBytes(q.rcv, registerRequestFields(q)) }
 
 // Binding returns the hash that the attestation and the sign-in token of
 // the request are bound to: SHA-256 of the signed-bytes form (section 3.2)
 // of the request without its attestation.
 func (q RegisterRequest) Binding() []byte {
-	return bindingHash(TypeRegisterRequest, q.bindingInput())
+	return bindingHashOf(TypeRegisterRequest, q.asReceived(), q.bindingInput)
 }
 
 func (q RegisterRequest) bindingInput() any {
@@ -83,6 +108,21 @@ func (q RegisterRequest) bindingInput() any {
 		Challenge []byte        `cbor:"challenge,omitempty"`
 		Grant     []byte        `cbor:"grant,omitempty"`
 	}{q.Record, q.Prekeys, q.Challenge, q.Grant}
+}
+
+// bindingHashOf is the binding of a request: over the request as received
+// without its attestation, fields this version does not know included,
+// or over input for a request built here (section 3.2).
+func bindingHashOf(objectType string, raw []byte, input func() any) []byte {
+	if raw == nil {
+		return bindingHash(objectType, input())
+	}
+	b, err := receivedSignedBytes(objectType, raw, "attestation")
+	if err != nil {
+		panic(err) // decoding checked the encoding
+	}
+	h := sha256.Sum256(b)
+	return h[:]
 }
 
 func bindingHash(objectType string, v any) []byte {

@@ -23,10 +23,35 @@ type AddressSettings struct {
 	Address  string          `cbor:"address"`
 	Version  uint64          `cbor:"version"`   // 1 for the first settings, +1 on every change
 	OldEmail bool            `cbor:"old_email"` // accept old email
-	Language string          `cbor:"language"`  // BCP 47 language tag of the refusal text
+	Language string          `cbor:"language"`  // BCP 47 language tag of the refusal page (section 12.3)
 	DeviceID []byte          `cbor:"device_id"` // the signing device
 	Sig      HybridSignature `cbor:"sig"`       // by the device key of DeviceID
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type addressSettingsFields AddressSettings
+
+// UnmarshalCBOR decodes address settings and keeps it as received.
+func (s *AddressSettings) UnmarshalCBOR(data []byte) error {
+	var f addressSettingsFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*s = AddressSettings(f)
+	s.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received settings as it was received.
+func (s AddressSettings) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(s.rcv, addressSettingsFields(s))
+}
+
+// asReceived returns the bytes s was decoded from, or nil if it was
+// built here or changed since.
+func (s AddressSettings) asReceived() []byte { return receivedBytes(s.rcv, addressSettingsFields(s)) }
 
 func (s AddressSettings) unsigned() any {
 	return struct {
@@ -47,6 +72,7 @@ func DefaultSettings(address string) AddressSettings {
 
 // Sign signs the settings with the key of the device d.
 func (s *AddressSettings) Sign(deviceID []byte, deviceKey *SigningKey) error {
+	s.rcv = received{}
 	s.V = Version
 	s.DeviceID = append([]byte(nil), deviceID...)
 	sig, err := signObject(deviceKey, TypeAddressSettings, s.unsigned())
@@ -73,7 +99,7 @@ func (s AddressSettings) Verify(rec AddressRecord) error {
 	}
 	for _, d := range rec.Devices {
 		if bytes.Equal(d.DeviceID, s.DeviceID) {
-			return verifyObject(d.DeviceKey, TypeAddressSettings, s.unsigned(), s.Sig)
+			return verifySigned(d.DeviceKey, TypeAddressSettings, s.asReceived(), "sig", s.unsigned, s.Sig)
 		}
 	}
 	return errors.New("dearpost: settings signed by an unknown device")
@@ -106,6 +132,13 @@ func ValidLanguageTag(tag string) bool {
 	return true
 }
 
+// LeftAddress is an address the person left, and whether the post office
+// tells whoever asks for it where the person went (section 6.8).
+type LeftAddress struct {
+	Address string `cbor:"address"`
+	Show    bool   `cbor:"show"`
+}
+
 // SettingsResponse answers GET /v0/settings (section 9.9).
 type SettingsResponse struct {
 	// Settings in force, absent while the owner has stored none (then
@@ -116,6 +149,14 @@ type SettingsResponse struct {
 	// another provider, and for an address whose ordinary mailbox stays on
 	// the mail server in front; the settings then have no effect.
 	OldEmailHere bool `cbor:"old_email_here"`
-	// Languages the post office can write refusals in.
-	Languages []string `cbor:"languages"`
+	// ChangesLeft is how often the address may still be changed to a new
+	// name (section 6.8); nil at a post office without a limit. Taking back
+	// an address the person left is not counted.
+	ChangesLeft *uint64 `cbor:"changes_left,omitempty"`
+	// Left are the addresses the person left, newest first; absent if
+	// there are none.
+	Left []LeftAddress `cbor:"left,omitempty"`
+	// DeletesAt is when the address will be deleted (section 6.9), absent
+	// if the owner did not ask for it.
+	DeletesAt uint64 `cbor:"deletes_at,omitempty"`
 }

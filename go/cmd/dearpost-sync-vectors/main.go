@@ -7,11 +7,13 @@
 //	dearpost-sync-vectors check [dir] results.json compare an implementation's results with the vectors
 //	dearpost-sync-vectors self [dir]               run and check the reference implementation
 //
-// results.json is an object with three maps keyed by vector name:
+// results.json is an object with five maps keyed by vector name:
 //
 //	{"merge":      {name: {"state": hex, "view": view}},
 //	 "scenarios":  {name: [{"state": hex, "view": view}, ...]},   one per expect step
-//	 "decoding":   {name: true|false}}
+//	 "decoding":   {name: true|false},
+//	 "schedule":   {name: [{"due": ms, "next": ms}, ...]},        one per step
+//	 "newest":     {name: schedule|null}}
 //
 // It is read strictly: an unknown or a missing field fails the check.
 // transport.json has no results: a client checks it in its own tests.
@@ -23,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	_ "time/tzdata" // the delivery hours must not depend on this machine's zones
 
 	"github.com/DearPost/protocol/go/devicesync"
 )

@@ -23,7 +23,32 @@ type MovePointer struct {
 	To      string          `cbor:"to"`
 	Issued  uint64          `cbor:"issued"`
 	Sig     HybridSignature `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type movePointerFields MovePointer
+
+// UnmarshalCBOR decodes a move pointer and keeps it as received.
+func (m *MovePointer) UnmarshalCBOR(data []byte) error {
+	var f movePointerFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*m = MovePointer(f)
+	m.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received move pointer as it was received.
+func (m MovePointer) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(m.rcv, movePointerFields(m))
+}
+
+// asReceived returns the bytes m was decoded from, or nil if it was
+// built here or changed since.
+func (m MovePointer) asReceived() []byte { return receivedBytes(m.rcv, movePointerFields(m)) }
 
 func (m MovePointer) unsigned() any {
 	return struct {
@@ -63,5 +88,5 @@ func (m MovePointer) Verify(identity HybridPublicKey) error {
 	if err := m.check(); err != nil {
 		return err
 	}
-	return verifyObject(identity, TypeMovePointer, m.unsigned(), m.Sig)
+	return verifySigned(identity, TypeMovePointer, m.asReceived(), "sig", m.unsigned, m.Sig)
 }

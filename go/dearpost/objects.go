@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/fxamacker/cbor/v2"
 )
 
 // Object type names used for domain separation of signatures.
@@ -21,6 +19,7 @@ const (
 	TypeRegisterRequest   = "register-request"
 	TypeRebindRequest     = "rebind-request"
 	TypeMovePointer       = "move-pointer"
+	TypeAddressDeletion   = "address-deletion"
 	TypeOldEmail          = "old-email"
 	TypeAddressSettings   = "address-settings"
 )
@@ -34,7 +33,9 @@ const (
 // Letter types.
 const (
 	LetterTypeLetter = "letter"
-	LetterTypeMove   = "move"
+	// LetterTypeMove tells a contact that the person writes from another
+	// address now (section 6.8). It has no body and is never shown as a letter.
+	LetterTypeMove = "move"
 	// LetterTypeDeviceSetup brings a new device the recovery root (section 6.5).
 	LetterTypeDeviceSetup = "device-setup"
 )
@@ -55,6 +56,27 @@ const (
 	EnvelopeTTL     = 7 * 24 * time.Hour
 )
 
+// Returns (section 8.4).
+const (
+	// ReturnTTL is how long the recipient's post office goes on trying to
+	// deliver a return, from the expiry of its envelope, and
+	// ReturnLeastTTL from when it made the return, if that is later: a
+	// post office that was down when the envelope expired still has time.
+	ReturnTTL      = 7 * 24 * time.Hour
+	ReturnLeastTTL = 2 * 24 * time.Hour
+	// SentCopyKeep is how long the sender's device keeps its hidden copy
+	// of a letter at least, from when the post office accepted it: no
+	// return arrives later, unless the recipient's post office was down
+	// for more than a week after the envelope expired. The device deletes
+	// the copy only once a fetch of its inbox that began after that has
+	// gone on to the last page and taken every return notice there;
+	// envelopes it leaves for later or to other devices do not hold it.
+	SentCopyKeep = EnvelopeTTL + ReturnTTL + ReturnLeastTTL
+	// ReturnNoticeTTL is how long a return waits for the sender's devices
+	// at their post office.
+	ReturnNoticeTTL = 30 * 24 * time.Hour
+)
+
 // DeviceCertificate binds a device key to an identity (section 6.2).
 type DeviceCertificate struct {
 	V           string          `cbor:"v"`
@@ -65,6 +87,33 @@ type DeviceCertificate struct {
 	ActiveFrom  uint64          `cbor:"active_from"`
 	IdentityKey HybridPublicKey `cbor:"identity_key"`
 	Sig         HybridSignature `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
+}
+
+type deviceCertificateFields DeviceCertificate
+
+// UnmarshalCBOR decodes a certificate and keeps it as received.
+func (c *DeviceCertificate) UnmarshalCBOR(data []byte) error {
+	var f deviceCertificateFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*c = DeviceCertificate(f)
+	c.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received certificate as it was received.
+func (c DeviceCertificate) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(c.rcv, deviceCertificateFields(c))
+}
+
+// asReceived returns the bytes c was decoded from, or nil if it was
+// built here or changed since.
+func (c DeviceCertificate) asReceived() []byte {
+	return receivedBytes(c.rcv, deviceCertificateFields(c))
 }
 
 func (c DeviceCertificate) unsigned() any {
@@ -81,6 +130,7 @@ func (c DeviceCertificate) unsigned() any {
 
 // Sign signs the certificate with the identity key.
 func (c *DeviceCertificate) Sign(identity *SigningKey) error {
+	c.rcv = received{}
 	c.IdentityKey = identity.Public()
 	sig, err := signObject(identity, TypeDeviceCertificate, c.unsigned())
 	c.Sig = sig
@@ -92,7 +142,7 @@ func (c DeviceCertificate) Verify() error {
 	if len(c.DeviceID) != DeviceIDSize {
 		return errors.New("dearpost: bad device_id")
 	}
-	return verifyObject(c.IdentityKey, TypeDeviceCertificate, c.unsigned(), c.Sig)
+	return verifySigned(c.IdentityKey, TypeDeviceCertificate, c.asReceived(), "sig", c.unsigned, c.Sig)
 }
 
 // AddressRecord lists the identity key and devices of an address (section 6.4).
@@ -104,7 +154,34 @@ type AddressRecord struct {
 	Revoked     [][]byte            `cbor:"revoked"`
 	Rebind      *Rebind             `cbor:"rebind,omitempty"` // section 6.7, only on the record that rebinds the address
 	Sig         HybridSignature     `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type addressRecordFields AddressRecord
+
+// UnmarshalCBOR decodes a record and keeps it as received: its signature
+// and its hash in the key transparency log (section 16.3) cover it as its
+// owner's device encoded it.
+func (r *AddressRecord) UnmarshalCBOR(data []byte) error {
+	var f addressRecordFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*r = AddressRecord(f)
+	r.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received record as it was received.
+func (r AddressRecord) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(r.rcv, addressRecordFields(r))
+}
+
+// asReceived returns the bytes r was decoded from, or nil if it was
+// built here or changed since.
+func (r AddressRecord) asReceived() []byte { return receivedBytes(r.rcv, addressRecordFields(r)) }
 
 func (r AddressRecord) unsigned() any {
 	return struct {
@@ -146,6 +223,7 @@ func (r AddressRecord) SameUnsigned(o AddressRecord) bool {
 
 // Sign signs the record with the identity key.
 func (r *AddressRecord) Sign(identity *SigningKey) error {
+	r.rcv = received{}
 	r.IdentityKey = identity.Public()
 	sig, err := signObject(identity, TypeAddressRecord, r.unsigned())
 	r.Sig = sig
@@ -161,7 +239,7 @@ func (r AddressRecord) Verify() error {
 	if r.Version == 0 {
 		return errors.New("dearpost: address record version must start at 1")
 	}
-	if err := verifyObject(r.IdentityKey, TypeAddressRecord, r.unsigned(), r.Sig); err != nil {
+	if err := verifySigned(r.IdentityKey, TypeAddressRecord, r.asReceived(), "sig", r.unsigned, r.Sig); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -228,7 +306,32 @@ type Prekey struct {
 	Public   []byte          `cbor:"public"`
 	Expires  uint64          `cbor:"expires,omitempty"`
 	Sig      HybridSignature `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type prekeyFields Prekey
+
+// UnmarshalCBOR decodes a prekey and keeps it as received.
+func (p *Prekey) UnmarshalCBOR(data []byte) error {
+	var f prekeyFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*p = Prekey(f)
+	p.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received prekey as it was received.
+func (p Prekey) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(p.rcv, prekeyFields(p))
+}
+
+// asReceived returns the bytes p was decoded from, or nil if it was
+// built here or changed since.
+func (p Prekey) asReceived() []byte { return receivedBytes(p.rcv, prekeyFields(p)) }
 
 func (p Prekey) unsigned() any {
 	return struct {
@@ -242,6 +345,7 @@ func (p Prekey) unsigned() any {
 
 // Sign signs the prekey with the device key.
 func (p *Prekey) Sign(device *SigningKey) error {
+	p.rcv = received{}
 	sig, err := signObject(device, TypePrekey, p.unsigned())
 	p.Sig = sig
 	return err
@@ -255,7 +359,7 @@ func (p Prekey) Verify(deviceKey HybridPublicKey) error {
 	if len(p.Public) != KEMPublicKeySize {
 		return errors.New("dearpost: bad prekey size")
 	}
-	return verifyObject(deviceKey, TypePrekey, p.unsigned(), p.Sig)
+	return verifySigned(deviceKey, TypePrekey, p.asReceived(), "sig", p.unsigned, p.Sig)
 }
 
 // Photo is an image inside a letter.
@@ -274,7 +378,9 @@ type Letter struct {
 	Body        string  `cbor:"body"`
 	Photos      []Photo `cbor:"photos"`
 	InviteToken []byte  `cbor:"invite_token,omitempty"`
-	MoveTo      string  `cbor:"move_to,omitempty"`
+	// MovedFrom is the address the person left, in a letter of type move
+	// only (section 6.8).
+	MovedFrom string `cbor:"moved_from,omitempty"`
 	// WrittenTo is the service address the writer chose (section 5.4); To
 	// is the address that answers for it. Show it with ServiceAddress.
 	WrittenTo string `cbor:"written_to,omitempty"`
@@ -300,7 +406,40 @@ type SignedLetter struct {
 	EnvelopeID []byte            `cbor:"envelope_id"`
 	SeenHeads  []SeenHead        `cbor:"seen_heads"`
 	Sig        HybridSignature   `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type signedLetterFields SignedLetter
+
+// UnmarshalCBOR decodes a signed letter and keeps it as received: a letter
+// from a newer version may carry fields this version does not know, which
+// its signature covers (section 7.1).
+func (s *SignedLetter) UnmarshalCBOR(data []byte) error {
+	var f signedLetterFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*s = SignedLetter(f)
+	s.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received letter as it was received.
+func (s SignedLetter) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(s.rcv, signedLetterFields(s))
+}
+
+// asReceived returns the bytes s was decoded from, or nil if it was
+// built here or changed since.
+func (s SignedLetter) asReceived() []byte { return receivedBytes(s.rcv, signedLetterFields(s)) }
+
+// Bytes returns the signed letter exactly as it was received, fields this
+// version does not know included, or nil for a letter built here. A client
+// that keeps a letter, or passes it to its other devices, keeps these
+// bytes: they are what the sender signed.
+func (s SignedLetter) Bytes() []byte { return bytes.Clone(s.asReceived()) }
 
 func (s SignedLetter) unsigned() any {
 	return struct {
@@ -419,8 +558,10 @@ type OfficeDescriptor struct {
 	DomainKey   HybridPublicKey `cbor:"domain_key"`
 	PushGateway string          `cbor:"push_gateway,omitempty"`
 	VRFKey      []byte          `cbor:"vrf_key,omitempty"`
-	KT          bool            `cbor:"kt"`
-	KTLog       string          `cbor:"kt_log,omitempty"` // section 16.2
+	// KT is true at every post office: one without key transparency is not
+	// supported (section 5.1).
+	KT    bool   `cbor:"kt"`
+	KTLog string `cbor:"kt_log,omitempty"` // section 16.2
 	// KTGeneration and KTStart name the log's current generation and the
 	// Unix time it started (section 16.12).
 	KTGeneration uint64 `cbor:"kt_generation,omitempty"`
@@ -428,86 +569,41 @@ type OfficeDescriptor struct {
 	Registration string `cbor:"registration,omitempty"` // section 9.1; empty from a post office that predates the field
 	// ServiceAddress answers for the service addresses of the domain
 	// (section 5.4). Read it with ServiceAddressOf.
-	ServiceAddress string          `cbor:"service_address,omitempty"`
-	ValidUntil     uint64          `cbor:"valid_until"`
-	Sig            HybridSignature `cbor:"sig"`
+	ServiceAddress string `cbor:"service_address,omitempty"`
+	// KeyChange is set by a post office that replaced its domain key: the
+	// old key's signature over the new one.
+	KeyChange  *KeyChange      `cbor:"key_change,omitempty"`
+	ValidUntil uint64          `cbor:"valid_until"`
+	Sig        HybridSignature `cbor:"sig"`
 
-	// unknown holds the fields of a received descriptor that this
-	// version does not know, as received: the signature covers them
-	// (section 5.1), and they are encoded again with the descriptor.
-	unknown map[string]cbor.RawMessage
+	rcv received // as received, while unchanged (received.go)
 }
 
 // descriptorFields is OfficeDescriptor without its CBOR methods.
 type descriptorFields OfficeDescriptor
 
-// UnmarshalCBOR decodes a descriptor and keeps the fields it does not
-// know, so that a descriptor from a newer post office verifies: its
-// signature covers every field as received (section 5.1). A field this
-// version knows but that its encoding leaves out (an empty value sent
-// all the same) is kept as received too.
+// UnmarshalCBOR decodes a descriptor and keeps it as received, so that a
+// descriptor from a newer post office verifies: its signature covers every
+// field as received (section 5.1).
 func (d *OfficeDescriptor) UnmarshalCBOR(data []byte) error {
 	var f descriptorFields
-	if err := decMode.Unmarshal(data, &f); err != nil {
-		return err
-	}
-	var all map[string]cbor.RawMessage
-	if err := decMode.Unmarshal(data, &all); err != nil {
-		return err
-	}
-	known, err := fieldMap(f)
+	rcv, err := decodeReceived(data, &f)
 	if err != nil {
 		return err
 	}
-	for k := range known {
-		delete(all, k)
-	}
 	*d = OfficeDescriptor(f)
-	d.unknown = nil
-	if len(all) > 0 {
-		d.unknown = all
-	}
+	d.rcv = rcv
 	return nil
 }
 
-// MarshalCBOR encodes the descriptor with the fields it was received
-// with that this version does not know.
+// MarshalCBOR encodes a received descriptor as it was received.
 func (d OfficeDescriptor) MarshalCBOR() ([]byte, error) {
-	v, err := d.withUnknown(descriptorFields(d))
-	if err != nil {
-		return nil, err
-	}
-	return Marshal(v)
+	return marshalReceived(d.rcv, descriptorFields(d))
 }
 
-// withUnknown returns v, the known fields of the descriptor, with the
-// fields this version does not know added. A field set in v wins.
-func (d OfficeDescriptor) withUnknown(v any) (any, error) {
-	if len(d.unknown) == 0 {
-		return v, nil
-	}
-	m, err := fieldMap(v)
-	if err != nil {
-		return nil, err
-	}
-	for k, raw := range d.unknown {
-		if _, ok := m[k]; !ok {
-			m[k] = raw
-		}
-	}
-	return m, nil
-}
-
-// fieldMap returns the fields of the encoding of v by name.
-func fieldMap(v any) (map[string]cbor.RawMessage, error) {
-	b, err := Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var m map[string]cbor.RawMessage
-	err = decMode.Unmarshal(b, &m)
-	return m, err
-}
+// asReceived returns the bytes d was decoded from, or nil if it was
+// built here or changed since.
+func (d OfficeDescriptor) asReceived() []byte { return receivedBytes(d.rcv, descriptorFields(d)) }
 
 // Registration modes of a post office (section 9.1), as its descriptor
 // states them.
@@ -517,12 +613,13 @@ const (
 	RegistrationAttested = "attested"
 	// RegistrationOpen registers anyone, without a sign-in.
 	RegistrationOpen = "open"
-	// RegistrationClosed registers no new addresses.
+	// RegistrationClosed registers a new address only with the operator's
+	// grant of it (section 9.1).
 	RegistrationClosed = "closed"
 )
 
-func (d OfficeDescriptor) unsigned() (any, error) {
-	return d.withUnknown(struct {
+func (d OfficeDescriptor) unsigned() any {
+	return struct {
 		V           string          `cbor:"v"`
 		Domain      string          `cbor:"domain"`
 		API         string          `cbor:"api"`
@@ -535,8 +632,9 @@ func (d OfficeDescriptor) unsigned() (any, error) {
 		KTStart     uint64          `cbor:"kt_start,omitempty"`
 		Reg         string          `cbor:"registration,omitempty"`
 		Service     string          `cbor:"service_address,omitempty"`
+		KeyChange   *KeyChange      `cbor:"key_change,omitempty"`
 		ValidUntil  uint64          `cbor:"valid_until"`
-	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.Registration, d.ServiceAddress, d.ValidUntil})
+	}{d.V, d.Domain, d.API, d.DomainKey, d.PushGateway, d.VRFKey, d.KT, d.KTLog, d.KTGeneration, d.KTStart, d.Registration, d.ServiceAddress, d.KeyChange, d.ValidUntil}
 }
 
 // ServiceAddressOf returns the address that answers for a service address
@@ -556,12 +654,9 @@ func (d OfficeDescriptor) ServiceAddressOf(address string) (string, bool) {
 
 // Sign signs the descriptor with the domain key.
 func (d *OfficeDescriptor) Sign(domainKey *SigningKey) error {
+	d.rcv = received{}
 	d.DomainKey = domainKey.Public()
-	u, err := d.unsigned()
-	if err != nil {
-		return err
-	}
-	sig, err := signObject(domainKey, TypeOfficeDescriptor, u)
+	sig, err := signObject(domainKey, TypeOfficeDescriptor, d.unsigned())
 	d.Sig = sig
 	return err
 }
@@ -572,11 +667,7 @@ func (d OfficeDescriptor) Verify(now time.Time) error {
 	if d.ValidUntil < uint64(now.Unix()) {
 		return errors.New("dearpost: office descriptor expired")
 	}
-	u, err := d.unsigned()
-	if err != nil {
-		return err
-	}
-	return verifyObject(d.DomainKey, TypeOfficeDescriptor, u, d.Sig)
+	return verifySigned(d.DomainKey, TypeOfficeDescriptor, d.asReceived(), "sig", d.unsigned, d.Sig)
 }
 
 // ReturnNotice tells a sender that an envelope was not picked up (section 8.4).
@@ -636,6 +727,29 @@ func (i Invitation) Link(base string) string {
 	return base + "#" + B64(MustMarshal(i))
 }
 
+// RefusalLink returns the link of a refusal of old email (section 12.3):
+// the invitation link with the language of the address's settings as the
+// query parameter "lang", so that the page it opens shows the invitation
+// in that language. Clients ignore the query. language must be a valid tag
+// (ValidLanguageTag), which needs no escaping.
+func (i Invitation) RefusalLink(base, language string) string {
+	return LanguageLink(base, language) + "#" + B64(MustMarshal(i))
+}
+
+// LanguageLink returns base with the query parameter "lang" set to
+// language: the refusal link of section 12.3 without the invitation, for
+// an address whose record cannot be read.
+func LanguageLink(base, language string) string {
+	if base == "" {
+		base = InviteLinkBase
+	}
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + "lang=" + language
+}
+
 // ParseInvitationLink decodes the invitation from a link made by Link.
 func ParseInvitationLink(link string) (Invitation, error) {
 	_, frag, ok := strings.Cut(link, "#")
@@ -671,31 +785,35 @@ type PrekeyBundle struct {
 func SignedBytesOf(objectType string, obj any) ([]byte, error) {
 	switch o := obj.(type) {
 	case DeviceCertificate:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case AddressRecord:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case Prekey:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case OfficeDescriptor:
-		u, err := o.unsigned()
-		if err != nil {
-			return nil, err
-		}
-		return SignedBytes(objectType, u)
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case SignedLetter:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case RequestToSign:
 		return SignedBytes(objectType, o)
 	case RegisterRequest:
+		if raw := o.asReceived(); raw != nil {
+			return receivedSignedBytes(objectType, raw, "attestation")
+		}
 		return SignedBytes(objectType, o.bindingInput())
 	case RebindRequest:
+		if raw := o.asReceived(); raw != nil {
+			return receivedSignedBytes(objectType, raw, "attestation")
+		}
 		return SignedBytes(objectType, o.bindingInput())
 	case MovePointer:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
+	case AddressDeletion:
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case OldEmail:
 		return SignedBytes(objectType, o.unsigned())
 	case AddressSettings:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	default:
 		return nil, errors.New("dearpost: unknown object type")
 	}

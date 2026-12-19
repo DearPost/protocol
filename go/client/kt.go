@@ -61,9 +61,10 @@ func recordBytes(answer []byte) ([]byte, error) {
 }
 
 // ErrNotCanonical means a record does not encode back to the bytes it came
-// in: it is not in deterministic encoding or has fields this client does
-// not know. Hashes and signatures cover the exact bytes, so such a record
-// is refused rather than silently changed (section 16.3).
+// in. A decoded record keeps its bytes, fields this client does not know
+// included, and decoding refuses bytes that are not deterministic CBOR, so
+// this is a last guard: hashes and signatures cover the exact bytes, and a
+// record is refused rather than silently changed (section 16.3).
 var ErrNotCanonical = errors.New("dearpost: record is not in the exact form it was signed and hashed in")
 
 // sameRecord checks that the record of an answer is byte for byte rec.
@@ -130,6 +131,22 @@ func (c *Client) saveKT() error {
 
 // ktSince returns the kt_since query for an address the client has
 // verified before.
+// askAgainIfOutdated makes a request about an address once more if its
+// answer was refused only as older than a version that another request of
+// the client verified while this one was on its way: the answer then
+// reached what the client knew when it asked, and is out of date rather
+// than a post office going back (PROTOCOL.md, section 16.7, step 8).
+// Nothing of the refused answer is kept, and the second answer must reach
+// the newer version.
+func askAgainIfOutdated[T any](c *Client, address string, ask func() (T, error)) (T, error) {
+	since := c.verifier().Since(address)
+	out, err := ask()
+	if errors.Is(err, kt.ErrWentBack) && c.verifier().Since(address) > since {
+		return ask()
+	}
+	return out, err
+}
+
 func (c *Client) ktSince(address string) string {
 	if v := c.verifier().Since(address); v > 0 {
 		return "?kt_since=" + strconv.FormatUint(v, 10)
@@ -137,9 +154,11 @@ func (c *Client) ktSince(address string) string {
 	return ""
 }
 
-// ErrKTDown means an answer from a post office with key transparency came
-// without a valid proof. The client treats it like office-down: it waits and
-// tries again later (section 16.7).
+// ErrKTDown means an answer about an address came without a valid proof,
+// or was that a domain the client knows to have a post office has none.
+// The client treats it like office-down: it waits and tries again later,
+// and never takes the address for ordinary email or for gone (sections 5.2
+// and 16.7).
 var ErrKTDown = errors.New("dearpost: answer without a valid key transparency proof")
 
 // ErrRelinked means the post office started a new generation of its log
@@ -149,6 +168,15 @@ var ErrKTDown = errors.New("dearpost: answer without a valid key transparency pr
 // accepted the new record; the app treats this like a key change and asks
 // before it uses the record.
 var ErrRelinked = errors.New("dearpost: the post office restarted its key transparency log: confirm this address before writing")
+
+// ErrDevicesChanged means a device id of the address stands for another
+// device than in the record the client verified before, or left the record
+// without being revoked, though the identity key is the same (section
+// 6.4): whoever made the record holds the identity key and hides a device
+// of theirs behind one the owner knows. The client has accepted the new
+// record; the app treats this like a key change and asks before it uses
+// the record.
+var ErrDevicesChanged = errors.New("dearpost: a device of this address was replaced by another: confirm this address before writing")
 
 // checkRecord checks a record and its proof before the record is used.
 // answer is the exact answer the record came in.
@@ -166,17 +194,35 @@ func (c *Client) checkRecord(address string, answer []byte, rec *dearpost.Addres
 	if !bytes.Equal(got, dearpost.MustMarshal(*rec)) {
 		return ErrNotCanonical
 	}
-	res, err := c.verifier().VerifyLookup(address, rec, p)
+	res, err := c.verifyLookup(address, rec, p)
 	if err != nil {
 		return err
 	}
 	if err := c.saveKT(); err != nil {
 		return err
 	}
-	if res != nil && res.Relinked {
+	switch {
+	case res != nil && len(res.ChangedDevices) > 0:
+		return ErrDevicesChanged
+	case res != nil && res.Relinked:
 		return ErrRelinked
 	}
 	return nil
+}
+
+// verifyLookup is kt.Verifier.VerifyLookup. An answer without a proof, and
+// a new domain key that counts later, or only once the directory lists it
+// (section 5.1), is ErrKTDown: the app tries again as with a post office
+// that is down, and the state keeps since when the key waits.
+func (c *Client) verifyLookup(address string, rec *dearpost.AddressRecord, p *dearpost.KTProof) (*kt.Verified, error) {
+	res, err := c.verifier().VerifyLookup(address, rec, p)
+	switch {
+	case errors.Is(err, kt.ErrKeyWaits):
+		return nil, errors.Join(ErrKTDown, err, c.saveKT())
+	case errors.Is(err, kt.ErrPinMismatch), errors.Is(err, kt.ErrNoProof):
+		return nil, errors.Join(ErrKTDown, err)
+	}
+	return res, err
 }
 
 // CheckPromises looks up the addresses whose promised epoch has passed, so
@@ -198,18 +244,30 @@ func (c *Client) CheckPromises(ctx context.Context, limit int) error {
 	return errors.Join(errs...)
 }
 
+// checkNoOffice returns ErrKTDown for the answer no-post-office about a
+// domain the client knows to have a post office (kt.Verifier.KnowsDomain):
+// nothing in such an answer proves that it has none any more.
+// The answer's code is not passed on, so that nobody takes the address for
+// ordinary email by it (section 5.2).
+func (c *Client) checkNoOffice(address string, err error) error {
+	_, domain := dearpost.SplitAddress(address)
+	if !IsCode(err, dearpost.ErrCodeNoPostOffice) || !c.verifier().KnowsDomain(domain) {
+		return err
+	}
+	return fmt.Errorf("%w: no post office found for %s, which has one", ErrKTDown, domain)
+}
+
 // checkAbsent checks the proof that comes with no-such-address. Without a
-// valid one from a domain with key transparency, the answer is not trusted.
+// valid one, from the first contact with the domain on, the answer is not
+// trusted, and neither is no-post-office about a known domain
+// (checkNoOffice).
 func (c *Client) checkAbsent(address string, err error) error {
+	err = c.checkNoOffice(address, err)
 	var e *APIError
 	if !errors.As(err, &e) || e.Code != dearpost.ErrCodeNoSuchAddress {
 		return err
 	}
-	_, domain := dearpost.SplitAddress(address)
-	if e.KTProof == nil && !c.verifier().KnowsDomain(domain) {
-		return err // a post office without key transparency
-	}
-	if _, verr := c.verifier().VerifyLookup(address, nil, e.KTProof); verr != nil {
+	if _, verr := c.verifyLookup(address, nil, e.KTProof); verr != nil {
 		var alarm *kt.AlarmError
 		if errors.As(verr, &alarm) {
 			return verr
@@ -584,6 +642,13 @@ func (c *Client) discover(ctx context.Context, domain string, key *dearpost.Hybr
 	return d.API, err
 }
 
+// Descriptor finds and verifies the office descriptor of a domain as a
+// client does (section 5.1): at the target of its SRV record, or at the
+// domain itself when the DNS says it has none.
+func (c *Client) Descriptor(ctx context.Context, domain string) (dearpost.OfficeDescriptor, error) {
+	return c.descriptor(ctx, domain, nil)
+}
+
 // descriptor finds and verifies the descriptor of a domain as discover does.
 func (c *Client) descriptor(ctx context.Context, domain string, key *dearpost.HybridPublicKey) (d dearpost.OfficeDescriptor, err error) {
 	host := domain
@@ -636,7 +701,7 @@ func (c *Client) RestoreRecord(ctx context.Context) error {
 		return errors.New("dearpost: this device cannot sign the record it verified last")
 	}
 	cur, err := c.Lookup(ctx, address)
-	if err != nil && !errors.Is(err, ErrRelinked) {
+	if err != nil && !errors.Is(err, ErrRelinked) && !errors.Is(err, ErrDevicesChanged) {
 		return err
 	}
 	if cur.Version != r.Version {
@@ -678,8 +743,16 @@ func (c *Client) KTHeads(ctx context.Context, log string, from, to uint64) (dear
 // CheckSeenHeads compares the heads carried in a received letter with the
 // client's own view of those logs (section 16.10). It returns an
 // *kt.AlarmError with evidence if a log showed two histories. Seen heads
-// with invalid signatures are ignored.
+// with invalid signatures, and those too far from the client's own head
+// of their log, are ignored. Each seen head takes at most two requests,
+// and the whole check ends by the deadline of ctx, or, without one, after
+// twice the request timeout.
 func (c *Client) CheckSeenHeads(ctx context.Context, heads []dearpost.SeenHead) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, c.checkTime(), errTimedOut)
+		defer cancel()
+	}
 	v := c.verifier()
 	if len(heads) > dearpost.MaxSeenHeads {
 		heads = heads[:dearpost.MaxSeenHeads]
@@ -718,18 +791,29 @@ func (c *Client) checkSeen(ctx context.Context, v *kt.Verifier, s dearpost.SeenH
 		}
 	}
 	// Fetch the heads between the two epochs in ranges that overlap by one.
+	// They are at most kt.MaxGossipEpochs apart, which one range holds; an
+	// answer without every head of its range ends the check.
+	if need.From > need.To || need.To-need.From > kt.MaxGossipEpochs {
+		return fmt.Errorf("%w: heads of epochs %d to %d asked for", kt.ErrInvalid, need.From, need.To)
+	}
 	var heads []dearpost.TreeHead
 	var last *dearpost.SignedHead
 	for from := need.From; ; {
-		to := min(need.To, from+dearpost.MaxKTHeads-1)
+		to := need.To
+		if to-from > dearpost.MaxKTHeads-1 {
+			to = from + dearpost.MaxKTHeads - 1
+		}
 		rctx, cancel := context.WithTimeout(ctx, c.timeout())
 		hr, err := c.KTHeads(rctx, need.Log, from, to)
 		cancel()
 		if err != nil {
 			return err
 		}
+		if uint64(len(hr.Heads)) != to-from+1 || hr.Heads[0].Epoch != from {
+			return fmt.Errorf("%w: the answer does not hold the heads of epochs %d to %d", kt.ErrInvalid, from, to)
+		}
 		part := hr.Heads
-		if len(heads) > 0 && len(part) > 0 {
+		if len(heads) > 0 {
 			part = part[1:] // the first head repeats the last of the previous range
 		}
 		heads = append(heads, part...)

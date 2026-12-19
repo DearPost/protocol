@@ -1,0 +1,88 @@
+# Post office directory
+
+DearPost apps offer the post offices of this directory when someone registers an address, and hold each listed post office to what the directory says about its keys ([PROTOCOL.md, section 15](../PROTOCOL.md#15-post-office-directory)). This folder is the source of the directory. The maintainers build it from here, sign it with their keys and publish it at `https://dearpost.org/directory/v0.1.cbor`.
+
+Being listed is approval for registration only. Any post office, listed or not, exchanges letters with every other one.
+
+## What a post office needs
+
+A post office is listed when it:
+
+1. **Passes the protocol conformance suite**, `dearpost-conformance`, run against it, and the [test vectors](../testvectors/).
+2. **Publishes a privacy policy** at an `https` URL: what it stores, for how long, and whom it answers.
+3. **Names its country and operator.** The country is where the operator is responsible for the post office (ISO 3166-1 alpha-2, such as `SK`). The operator is an organisation or a role, such as "Example Mail Association", never a person's name.
+4. **Reaches a human at `abuse@`** of each of its domains ([section 4.2](../PROTOCOL.md#42-reserved-names)), and lists those addresses. It may list more.
+5. **Publishes its limits** on registration and on sending at an `https` URL: how many addresses one person or account can register, and how many letters an address can send, per hour and per day.
+6. **Runs key transparency with witnesses** ([sections 15.4 and 16.9](../PROTOCOL.md#154-witnesses)). At least one witness, which is never the post office itself. Use at least 3 witnesses of at least 2 operators other than your own: with fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back. A witness of your own operator, on another server with its own domain key, still protects against a break-in on one of the two servers; it does not protect against your operator. Give such servers separate credentials (hosting accounts, SSH keys, administrators' machines). Say plainly whether your witnesses are independent: apps show it to people.
+7. **Registers new addresses**: its descriptor does not say `"registration": "closed"`.
+
+## What to write
+
+One file for your post office, `offices/<first domain>.json`:
+
+```json
+{
+  "domains": ["example.org", "example.net"],
+  "domain_key_fingerprint": "<64 hex digits>",
+  "country": "SK",
+  "operator": "Example Mail Association",
+  "privacy_policy": "https://example.org/privacy/",
+  "limits": "https://example.org/limits/",
+  "abuse_contacts": ["abuse@example.org", "abuse@example.net"],
+  "witnesses": ["witness.example.com", "post.example.info", "audit.example.edu"],
+  "independent_witnesses": true,
+  "note": "Anything people who read this file should know. The directory leaves it out."
+}
+```
+
+- `domains`: the domains apps offer at registration, in the order they show them. Every domain of the post office in the directory is held to its domain key and witnesses.
+- `domain_key_fingerprint`: SHA-256 of the domain key in your descriptors ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)). Get it with `dearpost-directory domain-key <domain>` (below); never type it by hand.
+- `witnesses`: the names your witnesses cosign under, each with a file in `witnesses/`. Apps require on your heads cosignatures from a strict majority of them: 1 of 1, 2 of 2 or 3, 3 of 4 or 5.
+- `independent_witnesses`: `true` only if at least 3 of your witnesses are run by operators other than yours, by at least 2 different ones, and your own operator runs no more of them than the others do. Apps check this against the operators and show independent witnesses only if both agree.
+
+One file for each witness that is not listed yet, `witnesses/<domain>.json`:
+
+```json
+{
+  "domain": "witness.example.com",
+  "operator": "Example Audit Foundation",
+  "key": "<base64url of the CBOR of its domain key>",
+  "note": "Optional."
+}
+```
+
+The name is the domain the witness cosigns under: the reference post office cosigns under its first domain. The key is the domain key of that domain's descriptor: `dearpost-directory domain-key witness.example.com` prints it. A witness that is itself a listed post office has its domain key and operator here too. No two witnesses share a key.
+
+## How to apply
+
+1. Fork the protocol repository and add your files.
+2. Run the check, from `go/` (Go 1.26 or later):
+
+   ```bash
+   go run ./cmd/dearpost-directory domain-key example.org
+   go run ./cmd/dearpost-directory check ../directory
+   go run ./cmd/dearpost-directory check -online ../directory
+   ```
+
+   `check` reads the source and applies every rule the apps apply. `check -online` also fetches the descriptor of every domain and every witness over HTTPS, as apps find them, and compares their keys, and asks for every privacy policy and limits page. Anybody can run both, without the maintainers' keys or any CI.
+3. Open a pull request. Tell us who runs your witnesses and how to reach a human at your post office.
+
+The maintainers check the request, run the conformance suite against your post office, and sign a new directory. Apps fetch it within a day.
+
+## Staying listed
+
+The maintainers sign a new directory at least every 14 days and after every change of this folder. Tell us before you change your domain key: apps accept a new key at once only if your old key signed it ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)), and a witness's cosignatures under a new key count only once the directory lists that key.
+
+The maintainers read the reports of every listed post office's witnesses. A post office whose log withholds updates, restarts while stalled, or leaves evidence of misbehaviour is delisted. They act on evidence that verifies by itself, or on a stall reported by a majority of the post office's listed witnesses; one witness alone cannot have a post office delisted. A post office that stops meeting the conditions above is delisted too.
+
+## For maintainers
+
+```bash
+go run ./cmd/dearpost-directory keygen -out <seed file> >> <keys file>  # once per key, offline
+go run ./cmd/dearpost-directory build ../directory -out directory.cbor
+go run ./cmd/dearpost-directory show directory.cbor
+go run ./cmd/dearpost-directory sign -key <seed file> directory.cbor -out directory.cbor
+go run ./cmd/dearpost-directory verify -keys <keys file> directory.cbor
+```
+
+The three keys are kept offline, each apart from the others, and every directory carries the signatures of at least two. `keygen` writes the 64-byte seed to a new file readable by its owner only and prints only the public key line and its fingerprint. The apps ship the three public keys.

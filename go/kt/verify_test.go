@@ -202,7 +202,7 @@ func TestKeyNotInTree(t *testing.T) {
 	if _, err := v.VerifyLookup(anna.address, nil, p); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("hidden address accepted: %v", err)
 	}
-	// Once a domain is known to run key transparency, a proof is required.
+	// A proof stays required once the domain is known.
 	rec, p = f.log.lookup(anna.address, 0)
 	if _, err := v.VerifyLookup(anna.address, rec, p); err != nil {
 		t.Fatal(err)
@@ -215,6 +215,37 @@ func TestKeyNotInTree(t *testing.T) {
 	rec, p = f.log.lookup(anna.address, 0)
 	if _, err := v.VerifyLookup(anna.address, rec, p); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("stale head accepted: %v", err)
+	}
+}
+
+// Every post office keeps a log, so an answer without a proof is refused
+// from the first contact with a domain on: a record, the record of a
+// prekey claim (the same check) and no-such-address alike. Otherwise the
+// sender's own post office, which relays the lookup, could make up a record
+// for anybody on a domain the client has not met yet, by leaving the proof
+// out (section 16.7).
+func TestNoProofAtFirstContact(t *testing.T) {
+	f := newFixture(t)
+	anna := newPerson(t, "anna@example.org", f.now)
+	f.log.put(anna.next(t))
+	f.tick()
+	rec, p := f.log.lookup(anna.address, 0)
+	v := f.verifier()
+	if v.KnowsDomain("example.org") {
+		t.Fatal("a domain known before any answer")
+	}
+	if res, err := v.VerifyLookup(anna.address, rec, nil); !errors.Is(err, ErrNoProof) || res != nil {
+		t.Fatalf("record without proof at first contact: %v", err)
+	}
+	if res, err := v.VerifyLookup("nobody@example.org", nil, nil); !errors.Is(err, ErrNoProof) || res != nil {
+		t.Fatalf("no-such-address without proof at first contact: %v", err)
+	}
+	// Nothing was kept from the refused answers.
+	if _, ok := v.Anchor(anna.address); ok || v.Since(anna.address) != 0 || v.KnowsDomain("example.org") {
+		t.Fatal("state kept from an answer without proof")
+	}
+	if _, err := v.VerifyLookup(anna.address, rec, p); err != nil {
+		t.Fatalf("the same record with its proof: %v", err)
 	}
 }
 
@@ -342,10 +373,10 @@ func TestLearnLog(t *testing.T) {
 	if need, err := v.CheckSeen(f.log.head().Seen()); err != nil || need != nil {
 		t.Fatalf("need %+v, %v", need, err)
 	}
-	// Another key for the same domain is refused.
+	// Another key for the same domain waits (section 5.1).
 	k2, _ := dearpost.NewSigningKey()
 	other := newTestLog(t, f.log.name, k2, &f.now)
-	if err := v.LearnLog(f.log.name, dearpost.KTLogResponse{Descriptor: other.desc, Head: other.head()}); !errors.Is(err, ErrPinMismatch) {
+	if err := v.LearnLog(f.log.name, dearpost.KTLogResponse{Descriptor: other.desc, Head: other.head()}); !errors.Is(err, ErrKeyWaits) {
 		t.Fatalf("pin change accepted: %v", err)
 	}
 }
@@ -359,7 +390,7 @@ func TestWitnessPolicy(t *testing.T) {
 	w2, _ := dearpost.NewSigningKey()
 	pol := WitnessPolicy{Keys: map[string]dearpost.HybridPublicKey{"w1.org": w1.Public(), "w2.org": w2.Public()}, Quorum: 2}
 	v := f.verifier()
-	v.Policy = func(string) Policy { return Policy{Require: true, Witnesses: pol} }
+	v.Policy = func(string) Policy { return Policy{Witnesses: pol} }
 	if _, err := v.VerifyLookup(anna.address, nil, nil); !errors.Is(err, ErrNoProof) {
 		t.Fatal("required proof not enforced")
 	}

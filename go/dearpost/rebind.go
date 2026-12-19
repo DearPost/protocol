@@ -119,12 +119,37 @@ type RebindRequest struct {
 	IdentityKey HybridPublicKey `cbor:"identity_key"` // the new identity key
 	Challenge   []byte          `cbor:"challenge"`
 	Attestation Attestation     `cbor:"attestation"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type rebindRequestFields RebindRequest
+
+// UnmarshalCBOR decodes a rebind request and keeps it as received.
+func (q *RebindRequest) UnmarshalCBOR(data []byte) error {
+	var f rebindRequestFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*q = RebindRequest(f)
+	q.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received rebind request as it was received.
+func (q RebindRequest) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(q.rcv, rebindRequestFields(q))
+}
+
+// asReceived returns the bytes q was decoded from, or nil if it was
+// built here or changed since.
+func (q RebindRequest) asReceived() []byte { return receivedBytes(q.rcv, rebindRequestFields(q)) }
 
 // Binding returns the hash that the attestation and the sign-in token of
 // the request are bound to.
 func (q RebindRequest) Binding() []byte {
-	return bindingHash(TypeRebindRequest, q.bindingInput())
+	return bindingHashOf(TypeRebindRequest, q.asReceived(), q.bindingInput)
 }
 
 func (q RebindRequest) bindingInput() any {

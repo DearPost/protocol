@@ -453,7 +453,7 @@ func honestRun(t *testing.T, cfg honest, seed uint64) (overdue, unverified int) 
 		fresh := skew >= -MaxHeadFuture && skew <= MaxHeadAge
 		if !isDown && fresh && rng.Float64() >= cfg.errs {
 			v.mu.Lock()
-			v.st.Own[anna.address] = v.passed(anna.address, v.st.Own[anna.address], f.log.name, uint64(f.now.Unix()), v.now())
+			v.st.Own[anna.address] = v.passed(anna.address, v.st.Own[anna.address], f.log.id(), uint64(f.now.Unix()), v.now())
 			v.mu.Unlock()
 			raised = noAlarm
 			passed = f.now

@@ -133,6 +133,71 @@ func TestOldEmailCannotBeForgedByASender(t *testing.T) {
 	}
 }
 
+// TestForwardedRoleMail: role mail that the post office of a.test received
+// for postmaster@a.test and forwarded to bob@b.test, its service address
+// (section 12.10), is signed by that post office and names the role
+// address. It opens only with keys for it, never as old email of the
+// device's own post office, and its signature covers the role address.
+func TestForwardedRoleMail(t *testing.T) {
+	p := setup(t)
+	forwarder, _ := NewSigningKey()
+	own, _ := NewSigningKey()
+	msg := []byte("From: Reporter <abuse-desk@example.org>\r\nSubject: report\r\n\r\nspam from a.test\r\n")
+	env, err := SealOldEmail(SealOldEmailOptions{
+		Mail:       OldEmail{To: "bob@b.test", WrittenTo: "postmaster@a.test", Received: 1767225600, MailFrom: "abuse-desk@example.org", Message: msg},
+		EnvelopeID: bytes.Repeat([]byte{9}, EnvelopeIDSize),
+		OfficeKey:  forwarder,
+		Recipient:  p.bobRecord,
+		Prekeys:    p.bobLastResort,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.bob.OpenOldEmail(env, own.Public()); err == nil {
+		t.Fatal("forwarded role mail opened as old email of the own post office")
+	}
+	if _, err := p.bob.OpenOldEmail(env, forwarder.Public()); err == nil {
+		t.Fatal("forwarded role mail opened by OpenOldEmail")
+	}
+	var asked OldEmail
+	m, err := p.bob.OpenOldEmailWith(env, func(m OldEmail) ([]HybridPublicKey, error) {
+		asked = m
+		return []HybridPublicKey{own.Public(), forwarder.Public()}, nil
+	})
+	if err != nil || m.WrittenTo != "postmaster@a.test" || m.Office != "a.test" || m.To != "bob@b.test" || !bytes.Equal(m.Message, msg) {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if asked.Office != "a.test" || asked.WrittenTo != "postmaster@a.test" {
+		t.Fatalf("keys asked for %+v", asked)
+	}
+	if _, err := p.bobMac.OpenOldEmailWith(env, func(OldEmail) ([]HybridPublicKey, error) {
+		return []HybridPublicKey{own.Public()}, nil
+	}); err == nil {
+		t.Fatal("forwarded role mail opened with another key")
+	}
+	// The role address is signed: the same object naming another one
+	// does not verify.
+	m.WrittenTo = "abuse@a.test"
+	if err := verifyObject(forwarder.Public(), TypeOldEmail, m.unsigned(), m.Sig); err == nil {
+		t.Fatal("written_to is not signed")
+	}
+	// Only a service name at the forwarding domain, and never a notice.
+	for name, w := range map[string]OldEmail{
+		"person":  {To: "bob@b.test", WrittenTo: "anna@a.test", Received: 1, MailFrom: "x@example.org", Message: msg},
+		"syntax":  {To: "bob@b.test", WrittenTo: "Postmaster@a.test", Received: 1, MailFrom: "x@example.org", Message: msg},
+		"notice":  {To: "bob@b.test", WrittenTo: "postmaster@a.test", Received: 1, MailFrom: "example.org", Undelivered: true},
+		"unknown": {To: "bob@b.test", WrittenTo: "nobody", Received: 1, Message: msg},
+	} {
+		if _, err := SealOldEmail(SealOldEmailOptions{Mail: w, EnvelopeID: make([]byte, EnvelopeIDSize), OfficeKey: forwarder, Recipient: p.bobRecord, Prekeys: p.bobLastResort}); err == nil {
+			t.Errorf("%s: sealed", name)
+		}
+	}
+	other := OldEmail{V: Version, To: "bob@b.test", WrittenTo: "abuse@a.test", EnvelopeID: make([]byte, 16), Message: []byte("x"), Office: "c.test"}
+	if other.CheckShape() == nil {
+		t.Error("forwarded role mail signed for another domain")
+	}
+}
+
 func TestOldEmailShape(t *testing.T) {
 	good := OldEmail{V: Version, To: "bob@b.test", EnvelopeID: make([]byte, 16), Message: []byte("x"), Office: "b.test"}
 	if err := good.CheckShape(); err != nil {
@@ -392,5 +457,24 @@ func TestReportShapes(t *testing.T) {
 	r := Report{Sender: "alice@a.test", EnvelopeID: id, Reason: ReportUnwanted, ReportTag: make([]byte, MaxReportTag)}
 	if err := r.CheckShape(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRefusalLink: the link of a refusal names the owner's language before
+// the "#", where a web server sees it, and parses as the invitation.
+func TestRefusalLink(t *testing.T) {
+	inv := Invitation{Address: "bob@b.test", IdentityFingerprint: bytes.Repeat([]byte{3}, 32)}
+	link := inv.RefusalLink("", "zh-hant")
+	if want := InviteLinkBase + "?lang=zh-hant#" + B64(MustMarshal(inv)); link != want {
+		t.Fatalf("%q, want %q", link, want)
+	}
+	if back, err := ParseInvitationLink(link); err != nil || back.Address != inv.Address || !bytes.Equal(back.IdentityFingerprint, inv.IdentityFingerprint) {
+		t.Fatalf("%+v %v", back, err)
+	}
+	if got := LanguageLink("https://example.org/invite?x=1", "de"); got != "https://example.org/invite?x=1&lang=de" {
+		t.Fatalf("%q", got)
+	}
+	if got := LanguageLink("", "en"); got != InviteLinkBase+"?lang=en" {
+		t.Fatalf("%q", got)
 	}
 }

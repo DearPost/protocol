@@ -3,6 +3,7 @@ package kt
 import (
 	"bytes"
 	"cmp"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -19,7 +20,16 @@ var (
 	ErrInvalid     = errors.New("kt: invalid key transparency proof")
 	ErrPinMismatch = errors.New("kt: domain key or log differs from the remembered one")
 	ErrStaleHead   = errors.New("kt: head is older than one already seen")
+	// ErrKeyWaits means the post office shows a new domain key that
+	// nothing vouches for yet (section 5.1). The client takes it by itself
+	// once the domain has shown it for dearpost.KeyChangeWait: until then
+	// it waits and tries again, as for a post office that is down.
+	ErrKeyWaits = errors.New("kt: the domain has a new key that nothing vouches for yet")
 )
+
+// ErrWentBack is ErrInvalid for an answer of a lower version than one the
+// client verified before (PROTOCOL.md, section 16.7, step 8).
+var ErrWentBack = fmt.Errorf("%w: the post office went back", ErrInvalid)
 
 // AlarmError reports misbehaviour of a log. Evidence, when present, is
 // self-contained: anyone can check it with VerifyEvidence (section 16.11).
@@ -42,6 +52,14 @@ type Pin struct {
 	Gen       uint64                   `cbor:"gen"`
 }
 
+// id names the log of a pin in the client's state. A descriptor may claim
+// any log name, so the state goes by the key that signs the log, too: a
+// post office that names its log after another one changes nothing about
+// what the client knows of the other.
+func (p Pin) id() string { return logID(p.Log, p.DomainKey.Fingerprint()) }
+
+func logID(log string, key []byte) string { return log + "#" + hex.EncodeToString(key) }
+
 // Anchor is the last version of an address that a client has verified,
 // with the log's signed statement that proved it (section 16.7).
 type Anchor struct {
@@ -49,8 +67,12 @@ type Anchor struct {
 	History    []byte `cbor:"history"`
 	RecordHash []byte `cbor:"record_hash"`
 	Log        string `cbor:"log"`
-	Gen        uint64 `cbor:"gen"`
-	Index      []byte `cbor:"index"`
+	// Key is the fingerprint of the domain key the log was signed with.
+	// What was verified under a key the domain no longer has counts as of
+	// an older generation of the log, whatever its number (section 16.12).
+	Key   []byte `cbor:"key"`
+	Gen   uint64 `cbor:"gen"`
+	Index []byte `cbor:"index"`
 	// Epoch is the epoch in which the version entered the tree, or the
 	// promised one while Promise is set.
 	Epoch uint64 `cbor:"epoch"`
@@ -66,6 +88,11 @@ type Anchor struct {
 	// First is the Unix time when the client first verified any version
 	// of the address, kept across versions and generations.
 	First uint64 `cbor:"first,omitempty"`
+	// Identity is the fingerprint of the identity key that signed the
+	// record letters are sealed by, and Devices its devices, to notice a
+	// later record that gives a device id to another device (section 6.4).
+	Identity []byte               `cbor:"identity,omitempty"`
+	Devices  []dearpost.DeviceRef `cbor:"devices,omitempty"`
 }
 
 // OwnState is what a device keeps about checks of its own address
@@ -118,6 +145,7 @@ type OwnState struct {
 // check ended at.
 type OwnCheckpoint struct {
 	Log     string                 `cbor:"log"`
+	Key     []byte                 `cbor:"key"` // as in Anchor
 	Gen     uint64                 `cbor:"gen"`
 	Version uint64                 `cbor:"version"`
 	History []byte                 `cbor:"history"`
@@ -162,7 +190,13 @@ const maxUnknownDevices = 64
 // State is everything a client keeps for key transparency. It is plain
 // data so that apps can store it; see Verifier.Export and Import.
 type State struct {
-	Pins    map[string]Pin               `cbor:"pins"`    // by domain
+	Pins map[string]Pin `cbor:"pins"` // by domain
+	// Waiting keeps, by domain, a new domain key that nothing vouches for
+	// yet (section 5.1).
+	Waiting map[string]dearpost.WaitingKey `cbor:"waiting,omitempty"`
+	// The maps by log go by its name and its domain key (Pin.id). Heads is
+	// missing a log after a change of its key until the client verifies a
+	// head signed with the new one; Tops is not.
 	Heads   map[string]dearpost.SeenHead `cbor:"heads"`   // latest verified head, by log
 	Tops    map[string]dearpost.TreeHead `cbor:"tops"`    // content of that head, by log
 	Anchors map[string]Anchor            `cbor:"anchors"` // by address
@@ -224,6 +258,9 @@ func (st *State) init() {
 	if st.Pins == nil {
 		st.Pins = map[string]Pin{}
 	}
+	if st.Waiting == nil {
+		st.Waiting = map[string]dearpost.WaitingKey{}
+	}
 	if st.Heads == nil {
 		st.Heads = map[string]dearpost.SeenHead{}
 	}
@@ -253,18 +290,17 @@ func (st *State) init() {
 	}
 }
 
-func signedKey(log string, gen, epoch uint64) string {
-	return log + "/" + strconv.FormatUint(gen, 10) + "/" + strconv.FormatUint(epoch, 10)
+// signedHead names the head that anchor a refers to.
+func (a Anchor) signedHead() string {
+	return logID(a.Log, a.Key) + "/" + strconv.FormatUint(a.Gen, 10) + "/" + strconv.FormatUint(a.HeadEpoch, 10)
 }
 
-// Policy is what a client requires of a domain.
+// Policy is what a client requires of a domain besides a proof, which it
+// requires of every domain from the first answer on (section 16.7).
 type Policy struct {
-	// Require makes a proof mandatory even before the client has seen
-	// "kt": true for the domain, for post offices listed in the directory.
-	Require bool
 	// DomainKeyFingerprint, when set, is the fingerprint the domain key
-	// must have (from the directory); without it the key is trusted on
-	// first use.
+	// must have: the directory lists the domain. Without it the key is
+	// trusted on first use.
 	DomainKeyFingerprint []byte
 	Witnesses            WitnessPolicy
 }
@@ -273,7 +309,7 @@ type Policy struct {
 // state. It is safe for concurrent use.
 type Verifier struct {
 	// Policy returns what is required of a domain; nil means no witnesses
-	// and no proof before the first one.
+	// and every domain key trusted on first use.
 	Policy func(domain string) Policy
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
@@ -333,13 +369,14 @@ func (v *Verifier) Anchor(address string) (Anchor, bool) {
 	return a, ok
 }
 
-// KnowsDomain reports whether the client has seen key transparency for a
-// domain, or the policy requires it.
+// KnowsDomain reports whether the client knows a domain to have a post
+// office: it verified an answer from it, or the directory lists it. Such a
+// domain does not lose its post office by an unproven answer (section 5.2).
 func (v *Verifier) KnowsDomain(domain string) bool {
 	v.mu.Lock()
 	_, ok := v.st.Pins[domain]
 	v.mu.Unlock()
-	return ok || v.policy(domain).Require
+	return ok || v.policy(domain).DomainKeyFingerprint != nil
 }
 
 // Since returns the kt_since value to send for an address, or 0.
@@ -353,39 +390,78 @@ func (v *Verifier) Since(address string) uint64 {
 func (v *Verifier) TrustedKey(log string) (dearpost.HybridPublicKey, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	p, _, ok := v.pinOfLog(log)
+	p, _, ok := v.pinOfLog(log, nil)
 	return p.DomainKey, ok
 }
 
-// Forget drops the pin of a domain after a confirmed change of its domain
-// key or log (section 5.1), together with what was verified under it.
-func (v *Verifier) Forget(domain string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	pin, ok := v.st.Pins[domain]
-	if !ok {
-		return
-	}
-	delete(v.st.Pins, domain)
-	stillUsed := false
-	for _, p := range v.st.Pins {
-		if p.Log == pin.Log {
-			stillUsed = true
+// rekey moves what the client knows of a log to the new domain key of its
+// post office, which the old key signed: the log goes on. What only the old
+// key signed is dropped, since evidence is checked with one key (section
+// 16.11): the signature of the latest head, whose content Tops keeps, the
+// head of a newer generation and the statements of the anchors. Their
+// versions and histories stay, so the log still cannot go back on them. The
+// caller holds v.mu.
+func (v *Verifier) rekey(old Pin, d dearpost.OfficeDescriptor) {
+	next := old
+	next.DomainKey = d.DomainKey
+	from, to := old.id(), next.id()
+	oldKey, newKey := old.DomainKey.Fingerprint(), d.DomainKey.Fingerprint()
+	for domain, p := range v.st.Pins {
+		if p.Log == old.Log && p.DomainKey.Equal(old.DomainKey) {
+			p.DomainKey = d.DomainKey
+			v.st.Pins[domain] = p
+			delete(v.st.Waiting, domain)
 		}
 	}
-	if !stillUsed {
-		delete(v.st.Heads, pin.Log)
-		delete(v.st.Tops, pin.Log)
-		delete(v.st.Descriptors, pin.Log)
-		delete(v.st.Newer, pin.Log)
+	if top, ok := v.st.Tops[from]; ok {
+		v.st.Tops[to] = top
 	}
-	suffix := "@" + domain
-	for a := range v.st.Anchors {
-		if len(a) > len(suffix) && a[len(a)-len(suffix):] == suffix {
-			delete(v.st.Anchors, a)
+	if t, ok := v.st.HeadTimes[from]; ok {
+		v.st.HeadTimes[to] = t
+	}
+	v.dropLog(from)
+	for address, a := range v.st.Anchors {
+		if a.Log == old.Log && bytes.Equal(a.Key, oldKey) {
+			a.Key = newKey
+			a.Path, a.Leaf, a.Ahead, a.Promise = nil, nil, nil, nil
+			v.st.Anchors[address] = a
+		}
+	}
+	for address, o := range v.st.Own {
+		if c := o.Check; c != nil && c.Log == old.Log && bytes.Equal(c.Key, oldKey) {
+			moved := *c
+			moved.Key = newKey
+			o.Check = &moved
+			v.st.Own[address] = o
 		}
 	}
 	v.collectSigned()
+}
+
+// dropLog forgets a log no domain has any more. The caller holds v.mu.
+func (v *Verifier) dropLog(id string) {
+	for _, p := range v.st.Pins {
+		if p.id() == id {
+			return
+		}
+	}
+	delete(v.st.Heads, id)
+	delete(v.st.Tops, id)
+	delete(v.st.Descriptors, id)
+	delete(v.st.Newer, id)
+	delete(v.st.HeadTimes, id)
+}
+
+// pin remembers the domain key and log of a domain. The caller holds v.mu
+// and has verified a head of the log.
+func (v *Verifier) pin(domain string, p Pin, d dearpost.OfficeDescriptor) {
+	old, ok := v.st.Pins[domain]
+	v.st.Pins[domain] = p
+	v.st.Descriptors[p.id()] = d
+	delete(v.st.Waiting, domain)
+	if ok && old.id() != p.id() {
+		v.dropLog(old.id())
+	}
 }
 
 // Verified is a checked answer.
@@ -405,6 +481,11 @@ type Verified struct {
 	// owner never checked, and its owner can no longer check it. The app
 	// treats it like a key change (section 16.12).
 	Relinked bool
+	// ChangedDevices lists the device ids that stand for another device in
+	// the record than in the version the client verified before, or that
+	// it lost, under the same identity key (section 6.4). No device of the
+	// owner makes such a record: the app treats it like a key change.
+	ChangedDevices [][]byte
 }
 
 // SeenHeads returns the latest verified heads of the given logs, for a
@@ -415,12 +496,30 @@ func (v *Verifier) SeenHeads(logs ...string) []dearpost.SeenHead {
 	var out []dearpost.SeenHead
 	done := map[string]bool{}
 	for _, l := range logs {
-		if h, ok := v.st.Heads[l]; ok && !done[l] && len(out) < dearpost.MaxSeenHeads {
+		p, _, ok := v.pinOfLog(l, nil)
+		if !ok || done[l] || len(out) >= dearpost.MaxSeenHeads {
+			continue
+		}
+		if h, ok := v.st.Heads[p.id()]; ok {
 			out = append(out, h)
 			done[l] = true
 		}
 	}
 	return out
+}
+
+// Descriptor returns the descriptor of a domain from the newest answer of
+// its post office that the verifier accepted: its domain key is the one
+// pinned for the domain.
+func (v *Verifier) Descriptor(domain string) (dearpost.OfficeDescriptor, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	p, ok := v.st.Pins[domain]
+	if !ok {
+		return dearpost.OfficeDescriptor{}, false
+	}
+	d, ok := v.st.Descriptors[p.id()]
+	return d, ok && d.Domain == domain
 }
 
 // LogOf returns the log name pinned for a domain.
@@ -445,7 +544,7 @@ func (v *Verifier) DuePromises() []string {
 		if a.Promise == nil {
 			continue
 		}
-		top, ok := v.st.Tops[a.Promise.Log]
+		top, ok := v.st.Tops[logID(a.Log, a.Key)]
 		if !ok || top.Gen != a.Gen {
 			continue
 		}
@@ -467,8 +566,10 @@ const PromiseCheckDelay = 10 * time.Minute
 
 // VerifyLookup checks the answer to a lookup or prekey claim of address:
 // the record and its proof (section 16.7). With a nil record it checks the
-// proof that the address does not exist. It returns nil and no error when
-// the domain has no key transparency and the client does not require it.
+// proof that the address does not exist. An answer without a proof is
+// ErrNoProof, whatever the client knows of the domain: every post office
+// keeps a log, and a record without a proof could be made up by any post
+// office on the way.
 func (v *Verifier) VerifyLookup(address string, rec *dearpost.AddressRecord, p *dearpost.KTProof) (*Verified, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -487,10 +588,7 @@ func (v *Verifier) checkLookup(address string, rec *dearpost.AddressRecord, p *d
 	now := v.now()
 	pol := v.policy(domain)
 	if p == nil {
-		if _, pinned := v.st.Pins[domain]; pinned || pol.Require {
-			return nil, nil, ErrNoProof
-		}
-		return nil, nil, nil
+		return nil, nil, ErrNoProof
 	}
 	pin, head, err := v.checkHead(domain, p.Descriptor, p.Head, pol, now)
 	if err != nil {
@@ -501,7 +599,7 @@ func (v *Verifier) checkLookup(address string, rec *dearpost.AddressRecord, p *d
 		return nil, nil, err
 	}
 	a, known := v.st.Anchors[address]
-	sameGen := known && a.Gen == head.Head.Gen
+	sameGen := known && a.Gen == head.Head.Gen && logID(a.Log, a.Key) == pin.id()
 	back := p.Back
 	switch {
 	case back == nil:
@@ -545,7 +643,40 @@ func (v *Verifier) checkLookup(address string, rec *dearpost.AddressRecord, p *d
 		res.Relinked = rec.Version < a.Version || (rec.Version == a.Version && !bytes.Equal(rh[:], a.RecordHash)) ||
 			(!own && newContact(a, p.Descriptor.KTStart))
 	}
+	if known && rec != nil {
+		res.ChangedDevices = changedDevices(a, rec, sameGen, now)
+	}
 	return res, func() { v.accept(address, domain, rec, pin, p, res, cur, a, known) }, nil
+}
+
+// sealedBy returns the record whose devices letters are sealed to: while
+// a rebind is on hold, the one it replaces (section 6.4).
+func sealedBy(rec *dearpost.AddressRecord, now time.Time) *dearpost.AddressRecord {
+	if rec.RebindPending(now) {
+		return &rec.Rebind.Previous
+	}
+	return rec
+}
+
+// changedDevices returns the device ids of the version the client verified
+// before that rec breaks the rules of section 6.4 for: given to another
+// device, lost or back from "revoked". After a new generation of the log
+// the record may be older than what the client knew, so only an id with
+// another device counts.
+func changedDevices(a Anchor, rec *dearpost.AddressRecord, sameGen bool, now time.Time) [][]byte {
+	r := sealedBy(rec, now)
+	if len(a.Identity) == 0 || !bytes.Equal(a.Identity, r.IdentityKey.Fingerprint()) {
+		return nil // another identity key is a change of its own
+	}
+	ids := r.ChangedDevices(a.Devices)
+	if sameGen {
+		for _, id := range r.LostDevices(a.Devices) {
+			if !containsID(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
 }
 
 func recordHashOf(rec *dearpost.AddressRecord) []byte {
@@ -574,7 +705,7 @@ func bare(h dearpost.SignedHead) *dearpost.SignedHead {
 func (v *Verifier) anchorStatement(a Anchor) *dearpost.KTStatement {
 	st := &dearpost.KTStatement{Leaf: a.Leaf, Ahead: a.Ahead, Promise: a.Promise}
 	if a.Path != nil {
-		if h, ok := v.st.Signed[signedKey(a.Log, a.Gen, a.HeadEpoch)]; ok {
+		if h, ok := v.st.Signed[a.signedHead()]; ok {
 			hh := h
 			st.Head, st.Path = &hh, a.Path
 		}
@@ -627,17 +758,16 @@ func (v *Verifier) contradiction(idx Index, pin Pin, d dearpost.OfficeDescriptor
 func (v *Verifier) accept(address, domain string, rec *dearpost.AddressRecord, pin Pin, p *dearpost.KTProof, res *Verified, cur *dearpost.KTStatement, a Anchor, known bool) {
 	now := v.now()
 	head := res.Head
-	v.st.Pins[domain] = pin
-	v.st.Descriptors[pin.Log] = p.Descriptor
-	v.noteHead(pin.Log, head)
-	v.answeredBy(pin.Log, now)
+	v.pin(domain, pin, p.Descriptor)
+	v.noteHead(pin.id(), head)
+	v.answeredBy(pin.id(), now)
 	if rec != nil {
 		next := Anchor{
 			Version: res.Version, History: clone(res.History[:]), RecordHash: recordHashOf(rec),
-			Log: pin.Log, Gen: head.Head.Gen, Index: clone(res.Index[:]), Learned: uint64(now.Unix()),
+			Log: pin.Log, Key: pin.DomainKey.Fingerprint(), Gen: head.Head.Gen, Index: clone(res.Index[:]), Learned: uint64(now.Unix()),
 			HeadEpoch: head.Head.Epoch, Path: cur.Path, Leaf: cur.Leaf, Ahead: cur.Ahead, Promise: cur.Promise,
 		}
-		if known && a.Gen == next.Gen && a.Version == res.Version && bytes.Equal(a.History, next.History) {
+		if known && a.Gen == next.Gen && bytes.Equal(a.Key, next.Key) && a.Version == res.Version && bytes.Equal(a.History, next.History) {
 			next.Learned = a.Learned
 		}
 		next.First = next.Learned
@@ -649,22 +779,26 @@ func (v *Verifier) accept(address, domain string, rec *dearpost.AddressRecord, p
 		} else {
 			next.Epoch = res.Leaf.Epoch
 		}
-		v.st.Signed[signedKey(pin.Log, head.Head.Gen, head.Head.Epoch)] = *bare(head)
+		sealed := sealedBy(rec, now)
+		next.Identity, next.Devices = sealed.IdentityKey.Fingerprint(), sealed.DeviceRefs()
+		v.st.Signed[next.signedHead()] = *bare(head)
 		v.st.Anchors[address] = next
 		v.collectSigned()
 	}
 }
 
-// noteHead remembers a verified head if it is the newest of its log.
-func (v *Verifier) noteHead(log string, h dearpost.SignedHead) {
-	v.sawHead(log, h.Head.Time, true)
-	cur, ok := v.st.Tops[log]
-	if !ok || cur.Gen < h.Head.Gen || (cur.Gen == h.Head.Gen && cur.Epoch < h.Head.Epoch) {
-		v.st.Heads[log] = h.Seen()
-		v.st.Tops[log] = h.Head
+// noteHead remembers a verified head if it is the newest of its log, named
+// by its id (Pin.id), or the first one under a new key.
+func (v *Verifier) noteHead(id string, h dearpost.SignedHead) {
+	v.sawHead(id, h.Head.Time, true)
+	cur, ok := v.st.Tops[id]
+	_, signed := v.st.Heads[id]
+	if !ok || cur.Gen < h.Head.Gen || (cur.Gen == h.Head.Gen && (cur.Epoch < h.Head.Epoch || cur.Epoch == h.Head.Epoch && !signed)) {
+		v.st.Heads[id] = h.Seen()
+		v.st.Tops[id] = h.Head
 	}
-	if n, ok := v.st.Newer[log]; ok && n.Gen <= h.Head.Gen {
-		delete(v.st.Newer, log)
+	if n, ok := v.st.Newer[id]; ok && n.Gen <= h.Head.Gen {
+		delete(v.st.Newer, id)
 	}
 }
 
@@ -673,7 +807,7 @@ func (v *Verifier) collectSigned() {
 	used := map[string]bool{}
 	for _, a := range v.st.Anchors {
 		if a.Path != nil {
-			used[signedKey(a.Log, a.Gen, a.HeadEpoch)] = true
+			used[a.signedHead()] = true
 		}
 	}
 	for k := range v.st.Signed {
@@ -692,12 +826,28 @@ func (v *Verifier) checkHead(domain string, d dearpost.OfficeDescriptor, h dearp
 	if d.Domain != domain || !d.KT || d.KTLog == "" || len(d.VRFKey) != dearpost.KTVRFKeySize {
 		return Pin{}, h, invalid("descriptor does not describe key transparency for %s", domain)
 	}
-	if fp := pol.DomainKeyFingerprint; fp != nil && !bytes.Equal(d.DomainKey.Fingerprint(), fp) {
+	if fp := pol.DomainKeyFingerprint; fp != nil && !bytes.Equal(d.DomainKey.Fingerprint(), fp) && !d.Follows(fp) {
 		return Pin{}, h, ErrPinMismatch
 	}
 	pin := Pin{DomainKey: d.DomainKey, Log: d.KTLog, VRFKey: clone(d.VRFKey), Gen: d.KTGeneration}
-	if old, ok := v.st.Pins[domain]; ok {
-		if !old.DomainKey.Equal(pin.DomainKey) || old.Log != pin.Log {
+	if old, ok := v.st.Pins[domain]; ok && old.Log == pin.Log && d.Follows(old.DomainKey.Fingerprint()) {
+		v.rekey(old, d)
+	}
+	old, ok := v.st.Pins[domain]
+	if ok && !old.DomainKey.Equal(pin.DomainKey) {
+		// Another post office may answer for the domain now, under a log
+		// of another name. A key the directory lists counts at once.
+		if pol.DomainKeyFingerprint == nil {
+			w := v.st.Waiting[domain]
+			taken := w.Look(pin.DomainKey.Fingerprint(), now)
+			v.st.Waiting[domain] = w
+			if !taken {
+				return Pin{}, h, ErrKeyWaits
+			}
+		}
+	} else if ok {
+		delete(v.st.Waiting, domain) // the key is the old one again
+		if old.Log != pin.Log {
 			return Pin{}, h, ErrPinMismatch
 		}
 		if pin.Gen < old.Gen {
@@ -710,12 +860,15 @@ func (v *Verifier) checkHead(domain string, d dearpost.OfficeDescriptor, h dearp
 	if h.Head.Gen != pin.Gen {
 		return Pin{}, h, invalid("head of another generation than the descriptor")
 	}
-	if top, ok := v.st.Tops[pin.Log]; ok {
+	if top, ok := v.st.Tops[pin.id()]; ok {
 		switch {
 		case top.Gen > pin.Gen:
 			return Pin{}, h, invalid("descriptor of an older generation of the log")
 		case top.Gen < pin.Gen && d.KTStart < top.Time:
-			seen := v.st.Heads[pin.Log]
+			seen, signed := v.st.Heads[pin.id()]
+			if !signed {
+				return Pin{}, h, invalid("the log started a generation before a head the client verified")
+			}
 			return Pin{}, h, &AlarmError{Reason: "the log started a generation before a head the client verified", Evidence: &dearpost.KTEvidence{
 				Kind: dearpost.EvidenceBadGeneration, Descriptor: d, A: &seen}}
 		case top.Gen < pin.Gen && time.Unix(int64(d.KTStart), 0).After(now.Add(MaxHeadFuture)):
@@ -739,17 +892,21 @@ func (v *Verifier) checkSignedHead(pin Pin, h dearpost.SignedHead, d dearpost.Of
 		return invalid("%v", err)
 	}
 	mine := h.Seen()
-	if n, ok := v.st.Newer[pin.Log]; ok && n.Gen > mine.Gen && n.Time < mine.Time {
+	if n, ok := v.st.Newer[pin.id()]; ok && n.Gen > mine.Gen && n.Time < mine.Time {
 		// A head of a newer generation, from a letter, is earlier than
 		// this one: the log runs two generations at once.
 		return badGenerationAlarm(d, mine, &n)
 	}
-	if seen, ok := v.st.Heads[pin.Log]; ok && seen.Gen == h.Head.Gen {
+	if top, ok := v.st.Tops[pin.id()]; ok && top.Gen == h.Head.Gen {
 		switch {
-		case seen.Epoch == mine.Epoch && (!bytes.Equal(seen.Chain, mine.Chain) || seen.Time != mine.Time):
+		case top.Epoch == mine.Epoch && (!bytes.Equal(top.Chain(), mine.Chain) || top.Time != mine.Time):
+			seen, signed := v.st.Heads[pin.id()]
+			if !signed {
+				return invalid("another head of an epoch the client has seen")
+			}
 			return &AlarmError{Reason: "two different heads of one epoch", Evidence: &dearpost.KTEvidence{
 				Kind: dearpost.EvidenceSplitView, Descriptor: d, A: &seen, B: &mine}}
-		case seen.Epoch > mine.Epoch:
+		case top.Epoch > mine.Epoch:
 			return ErrStaleHead
 		}
 	}
@@ -891,7 +1048,7 @@ func checkRecord(address string, rec *dearpost.AddressRecord, pin Pin, p *dearpo
 // must reach the anchored version.
 func checkContinuity(a Anchor, rec *dearpost.AddressRecord, res *Verified, cur *facts, now time.Time) error {
 	if rec == nil || a.Version > res.Version {
-		return invalid("the post office went back from version %d", a.Version)
+		return fmt.Errorf("%w from version %d", ErrWentBack, a.Version)
 	}
 	if _, ok := cur.history[a.Version]; ok {
 		return nil // equal, or the contradiction check would have found it

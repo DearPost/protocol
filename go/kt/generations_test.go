@@ -9,8 +9,8 @@ import (
 	"github.com/DearPost/protocol/go/dearpost"
 )
 
-// Regression tests for the second review of key transparency: each attack
-// worked on earlier versions of this package and must now fail.
+// Attacks with a new generation of the log, with rewound heads and with
+// forged answers: each must fail or leave evidence.
 
 // verifyAt checks the answer of log l for an address, as a client that
 // sends what it knows.

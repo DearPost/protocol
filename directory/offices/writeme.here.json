@@ -1,0 +1,22 @@
+{
+  "domains": [
+    "writeme.here",
+    "dearpost.org",
+    "fruity.email"
+  ],
+  "domain_key_fingerprint": "2a2091bab0a52d35281f86f5e9114caf39c726bc8d5cbea5de2f4215f2339bd5",
+  "country": "SK",
+  "operator": "DearPost project",
+  "privacy_policy": "https://dearpost.app/privacy/",
+  "limits": "https://dearpost.app/limits/",
+  "abuse_contacts": [
+    "abuse@writeme.here",
+    "abuse@dearpost.org",
+    "abuse@fruity.email"
+  ],
+  "witnesses": [
+    "calmletters.net"
+  ],
+  "independent_witnesses": false,
+  "note": "One post office serves writeme.here, dearpost.org and fruity.email. Its API is https://dearpost.org and its key transparency log is writeme.here. Its witness, calmletters.net, is a post office of the same operator on a server of its own: it protects against a break-in on one of the two servers, not against the operator."
+}

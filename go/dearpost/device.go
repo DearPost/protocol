@@ -14,6 +14,9 @@ type Device struct {
 	Key      *SigningKey
 	ID       []byte
 	Cert     DeviceCertificate
+	// Left are the addresses the person left, newest first (section 6.8).
+	// Envelopes sealed for them before the change still open.
+	Left []string
 
 	mu         sync.Mutex
 	nextPrekey uint64
@@ -113,7 +116,7 @@ func (d *Device) MakePrekeys(n int, lastResort bool, now time.Time) ([]Prekey, e
 func (d *Device) Open(env Envelope) (SignedLetter, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	opened, err := Open(env, d.Address, d.ID, func(id uint64) ([]byte, bool) {
+	opened, err := Open(env, d.ownAddress(env.To), d.ID, func(id uint64) ([]byte, bool) {
 		s, ok := d.prekeys[id]
 		return s, ok
 	})
@@ -131,12 +134,24 @@ func (d *Device) Open(env Envelope) (SignedLetter, error) {
 // domain key of the device's own post office) signed it, and deletes the
 // one-time prekey it used.
 func (d *Device) OpenOldEmail(env Envelope, officeKey HybridPublicKey) (OldEmail, error) {
+	return d.OpenOldEmailWith(env, func(m OldEmail) ([]HybridPublicKey, error) {
+		if m.WrittenTo != "" {
+			return nil, errors.New("dearpost: forwarded role mail")
+		}
+		return []HybridPublicKey{officeKey}, nil
+	})
+}
+
+// OpenOldEmailWith decrypts an old email envelope and verifies it with the
+// keys that keys returns for it (OpenOldEmailWith), which may be forwarded
+// role mail (section 12.10). keys must not call the device.
+func (d *Device) OpenOldEmailWith(env Envelope, keys OldEmailKeys) (OldEmail, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	opened, err := OpenOldEmail(env, d.Address, d.ID, func(id uint64) ([]byte, bool) {
+	opened, err := OpenOldEmailWith(env, d.ownAddress(env.To), d.ID, func(id uint64) ([]byte, bool) {
 		s, ok := d.prekeys[id]
 		return s, ok
-	}, officeKey)
+	}, keys)
 	if err != nil {
 		return OldEmail{}, err
 	}

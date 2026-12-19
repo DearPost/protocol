@@ -1,8 +1,8 @@
 package devicesync
 
 import (
-	"encoding/hex"
 	"errors"
+	"slices"
 )
 
 // Replica is one device: its state, its hybrid logical clock, and which
@@ -103,11 +103,22 @@ func keyOnly(fp Fingerprint, k *KeyEntry) *Contact {
 
 func accept(t Stamp) *Decision { return &Decision{T: t, V: VerdictAccept} }
 
-// statusOf is the status of fp in the device's visible view of address.
-func (r *Replica) visibleKeys(address string) (ContactView, map[Fingerprint]string) {
+// contact is the contact with the address as this device shows it, also
+// when there is none yet.
+func (r *Replica) contact(address string) *analysis {
 	s := r.State.Filter(r.visible())
-	cv, st, _ := contactView(s, address, s.Contacts[address])
-	return cv, st
+	p := peopleOf(s)
+	return analyze(s, p, p.of(address))
+}
+
+// everywhere writes c to every address of a contact: what the owner
+// decides about a person holds wherever the person is.
+func everywhere(addrs []string, c func(address string) *Contact) *State {
+	s := NewState()
+	for _, a := range addrs {
+		s.Contacts[a] = c(a)
+	}
+	return s
 }
 
 // unvettedCount counts keys of address without any decision or vouch.
@@ -126,12 +137,19 @@ func (r *Replica) unvettedCount(address string) int {
 }
 
 // mayRecord tells whether a key seen in a letter or a lookup may get an
-// entry: a stranger who signs with ever new keys cannot grow a contact.
+// entry: a stranger who signs with ever new keys, or writes from ever new
+// addresses, cannot grow a contact.
 func (r *Replica) mayRecord(address string, fp Fingerprint) bool {
 	if c := r.State.Contacts[address]; c != nil && c.Keys[fp] != nil {
 		return true
 	}
-	return r.unvettedCount(address) < MaxUnvettedRecorded
+	places := 0
+	for _, c := range r.State.Contacts {
+		if c.Keys[fp] != nil {
+			places++
+		}
+	}
+	return places < MaxAddressesRecorded && r.unvettedCount(address) < MaxUnvettedRecorded
 }
 
 // LookUp records a key that a lookup of the address returned, when the
@@ -144,6 +162,33 @@ func (r *Replica) LookUp(now Stamp, address string, fp Fingerprint) {
 		return
 	}
 	r.apply(one(address, keyOnly(fp, &KeyEntry{Look: stampPtr(t)})))
+}
+
+// FindPerson records where a person is now: a check found address alive
+// under the identity key fp (SYNC.md 6.8), also when the check found the
+// person still at the present address. It writes nothing unless fp is the
+// current key of a contact on this device, and nothing if the address is
+// already the present one and a check found the person there before.
+func (r *Replica) FindPerson(now Stamp, address string, fp Fingerprint) {
+	t := r.Stamp(now)
+	s := r.State.Filter(r.visible())
+	p := peopleOf(s)
+	known := false
+	for addr, x := range p.places {
+		if _, ok := x.sights[fp]; !ok {
+			continue
+		}
+		a := analyze(s, p, p.of(addr))
+		if a.current != nil && a.current.fp == fp && a.present {
+			if a.view.Address == address && p.places[address].sights[fp].found > 0 {
+				return
+			}
+			known = true
+		}
+	}
+	if known && r.mayRecord(address, fp) {
+		r.apply(one(address, keyOnly(fp, &KeyEntry{Look: stampPtr(t), Found: stampPtr(t)})))
+	}
 }
 
 // ReceiveLetter stores a letter fetched from the post office, with
@@ -167,27 +212,29 @@ func (r *Replica) ReceiveLetter(now Stamp, id EnvelopeID, head *LetterHead) {
 	r.apply(s)
 }
 
-// settle writes the owner's choice of fp at t: every other key the owner
-// can see on this device is retired if it was the current key, and
-// refused if it waited.
+// settle writes the owner's choice of fp at t, at every address of the
+// contact: every other key the owner can see on this device is retired if
+// it was the current key, and refused if it waited.
 func (r *Replica) settle(t Stamp, address string, fp Fingerprint, person bool) {
-	_, statuses := r.visibleKeys(address)
-	c := keyOnly(fp, &KeyEntry{Verdict: accept(t)})
-	if person {
-		c.Keys[fp].Person = stampPtr(t)
-	}
-	for k, st := range statuses {
-		if k == fp {
-			continue
+	who := r.contact(address)
+	r.apply(everywhere(who.who.addrs, func(a string) *Contact {
+		c := keyOnly(fp, &KeyEntry{Verdict: accept(t)})
+		if person && a == address {
+			c.Keys[fp].Person = stampPtr(t)
 		}
-		switch st {
-		case StatusCurrent:
-			c.Keys[k] = r.against(address, k, t, VerdictRetire)
-		case StatusPending:
-			c.Keys[k] = r.against(address, k, t, VerdictRefuse)
+		for k, st := range who.statuses {
+			if k == fp {
+				continue
+			}
+			switch st {
+			case StatusCurrent:
+				c.Keys[k] = r.against(a, k, t, VerdictRetire)
+			case StatusPending:
+				c.Keys[k] = r.against(a, k, t, VerdictRefuse)
+			}
 		}
-	}
-	r.apply(one(address, c))
+		return c
+	}))
 }
 
 // against is a decision against a key at t. It overrules the key's
@@ -211,27 +258,26 @@ var ErrNoCurrentKey = errors.New("devicesync: no current key")
 
 // KeepCurrent is the owner keeping the current key over every waiting one.
 func (r *Replica) KeepCurrent(now Stamp, address string) error {
-	cv, _ := r.visibleKeys(address)
-	if cv.Current == "" {
+	a := r.contact(address)
+	if a.current == nil {
 		r.Stamp(now)
 		return ErrNoCurrentKey
 	}
-	var fp Fingerprint
-	b, _ := hex.DecodeString(cv.Current)
-	copy(fp[:], b)
-	r.TrustKey(now, address, fp)
+	r.TrustKey(now, address, a.current.fp)
 	return nil
 }
 
-// RefuseKey is the owner refusing one key.
+// RefuseKey is the owner refusing one key of a contact.
 func (r *Replica) RefuseKey(now Stamp, address string, fp Fingerprint) {
 	t := r.Stamp(now)
-	r.apply(one(address, keyOnly(fp, r.against(address, fp, t, VerdictRefuse))))
+	r.apply(everywhere(r.contact(address).who.addrs, func(a string) *Contact {
+		return keyOnly(fp, r.against(a, fp, t, VerdictRefuse))
+	}))
 }
 
 // ScanInPerson is the owner comparing fp with the contact face to face
 // (a QR code or the safety code). It settles every key toward fp, also a
-// key refused before.
+// key refused before. The code names the address and the key.
 func (r *Replica) ScanInPerson(now Stamp, address string, fp Fingerprint) {
 	r.settle(r.Stamp(now), address, fp, true)
 }
@@ -243,8 +289,10 @@ func (r *Replica) OpenInvitation(now Stamp, address string, fp Fingerprint, toke
 	t := r.Stamp(now)
 	k := &KeyEntry{Invite: stampPtr(t)}
 	var cur *Decision
-	if c := r.State.Contacts[address]; c != nil && c.Keys[fp] != nil {
-		cur = c.Keys[fp].Verdict
+	for _, a := range r.contact(address).who.addrs {
+		if c := r.State.Contacts[a]; c != nil && c.Keys[fp] != nil {
+			cur = joinDecision(cur, c.Keys[fp].Verdict, verdictStrength)
+		}
 	}
 	if cur == nil || cur.V == VerdictAccept {
 		k.Verdict = accept(t)
@@ -258,29 +306,99 @@ func (r *Replica) OpenInvitation(now Stamp, address string, fp Fingerprint, toke
 // the token: it is not sent again.
 func (r *Replica) UseAnswerToken(now Stamp, address string) {
 	t := r.Stamp(now)
-	r.apply(one(address, &Contact{AnswerToken: &LWW{T: t, V: enc([]byte{})}}))
+	r.apply(one(r.contact(address).who.home(), &Contact{AnswerToken: &LWW{T: t, V: enc([]byte{})}}))
 }
 
 // SetRelation is the owner accepting (contact), declining or unblocking
-// (declined), or blocking the address. Accepting or declining a blocked
-// address lifts the block the device shows.
+// (declined), or blocking the contact. Accepting or declining a blocked
+// contact lifts every block the device holds for it, also the blocks of
+// another contact that make it blocked by its keys. A block goes to every
+// address; the relation, like the name, stays with the home, so it is not
+// lost if the addresses turn out to be two people.
 func (r *Replica) SetRelation(now Stamp, address, relation string) {
 	t := r.Stamp(now)
+	vis := r.State.Filter(r.visible())
+	p := peopleOf(vis)
+	a := p.analyze(vis)[address]
+	if a == nil {
+		a = analyze(vis, p, p.of(address))
+	}
+	who := a.who
 	if relation == RelationBlocked {
-		r.apply(one(address, &Contact{Blocked: stampPtr(t)}))
+		r.apply(everywhere(who.addrs, func(string) *Contact { return &Contact{Blocked: stampPtr(t)} }))
 		return
 	}
-	c := &Contact{Relation: &Decision{T: t, V: relation}}
-	if cur := r.State.Contacts[address]; cur != nil && cur.isBlocked() {
-		c.Blocked, c.Unblocked = stampPtr(*cur.Blocked), stampPtr(*cur.Blocked)
+	// Also addresses that join the contact only when a held letter shows.
+	held := peopleOf(r.State).of(address)
+	s := NewState()
+	for _, a := range slices.Concat(who.addrs, held.addrs, a.blockedBy) {
+		if cur := r.State.Contacts[a]; cur != nil && cur.isBlocked() {
+			s.Contacts[a] = &Contact{Blocked: stampPtr(*cur.Blocked), Unblocked: stampPtr(*cur.Blocked)}
+		}
 	}
-	r.apply(one(address, c))
+	r.apply(s)
+	r.apply(one(who.home(), &Contact{Relation: &Decision{T: t, V: relation}}))
+}
+
+// SeparateAddress is the owner saying that an address is not the
+// contact's, for example one from which a thief wrote with the person's
+// old key (SYNC.md 6.8): every key seen or decided there is refused there,
+// so none of them links it to the contact any more. The name and the
+// relation stay with the contact, and so does every other address: the
+// current key is written as accepted at each, with the stamp of the
+// owner's acceptance if there is one, so a thief's address that was the
+// only link between two of the person's addresses does not split them.
+func (r *Replica) SeparateAddress(now Stamp, address string) {
+	t := r.Stamp(now)
+	s := r.State.Filter(r.visible())
+	p := peopleOf(s)
+	a := analyze(s, p, p.of(address))
+	rest := slices.DeleteFunc(slices.Clone(a.who.addrs), func(x string) bool { return x == address })
+	if len(rest) == 0 {
+		return
+	}
+	own := &Contact{Keys: map[Fingerprint]*KeyEntry{}}
+	refuse := func(fp Fingerprint) { own.Keys[fp] = r.against(address, fp, t, VerdictRefuse) }
+	for fp := range a.statuses {
+		refuse(fp)
+	}
+	// Also what a held letter showed there, so it does not link the
+	// address again at the delivery hour.
+	if pl := placesOf(r.State)[address]; pl != nil {
+		for fp := range pl.sights {
+			refuse(fp)
+		}
+	}
+	out := NewState()
+	out.Contacts[address] = own
+	joined, _ := a.who.facts(s)
+	if a.current != nil {
+		keep := accept(t)
+		if e := joined.Keys[a.current.fp]; e != nil && e.Verdict != nil && e.Verdict.V == VerdictAccept {
+			keep = &Decision{T: e.Verdict.T, V: VerdictAccept}
+		}
+		for _, x := range rest {
+			out.Contacts[x] = keyOnly(a.current.fp, &KeyEntry{Verdict: &Decision{T: keep.T, V: keep.V}})
+		}
+	}
+	if c := s.Contacts[address]; c != nil && (c.Name != nil || c.Relation != nil) {
+		kept := &Contact{Name: &LWW{T: t, V: enc(a.view.Name)}}
+		own.Name, own.Relation = &LWW{T: t, V: enc("")}, &Decision{T: t, V: RelationDeclined}
+		if joined.Relation != nil {
+			kept.Relation = &Decision{T: t, V: joined.Relation.V}
+		}
+		if x := out.Contacts[rest[0]]; x != nil {
+			kept.Keys = x.Keys
+		}
+		out.Contacts[rest[0]] = kept
+	}
+	r.apply(out)
 }
 
 // Rename is the owner naming the contact.
 func (r *Replica) Rename(now Stamp, address, name string) {
 	t := r.Stamp(now)
-	r.apply(one(address, &Contact{Name: &LWW{T: t, V: enc(name)}}))
+	r.apply(one(r.contact(address).who.home(), &Contact{Name: &LWW{T: t, V: enc(name)}}))
 }
 
 // CreateInvitation is the owner making an invitation link.
@@ -356,11 +474,25 @@ func (r *Replica) RenameDevice(now Stamp, id DeviceID, name string) {
 	r.apply(s)
 }
 
-// SetSchedule is the owner choosing the delivery hour.
-func (r *Replica) SetSchedule(now Stamp, every, at uint64) {
+// TakeAddress records that the owner changed the address from left to to
+// (SYNC.md 6.9).
+func (r *Replica) TakeAddress(now Stamp, left, to string) {
 	t := r.Stamp(now)
 	s := NewState()
-	s.Settings = &Settings{Schedule: &LWW{T: t, V: enc(Schedule{Every: every, At: at})}}
+	s.Addresses[left] = &OwnAddress{}
+	s.Addresses[to] = &OwnAddress{Taken: stampPtr(t)}
+	r.apply(s)
+}
+
+// SetSchedule is the owner choosing the delivery hour. A schedule the
+// owner cannot choose is never written.
+func (r *Replica) SetSchedule(now Stamp, sch Schedule) {
+	if sch.Validate() != nil {
+		return
+	}
+	t := r.Stamp(now)
+	s := NewState()
+	s.Settings = &Settings{Schedule: &LWW{T: t, V: sch.Encode()}}
 	r.apply(s)
 }
 

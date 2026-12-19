@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DearPost/protocol/go/dearpost"
+	"github.com/DearPost/protocol/go/vrf"
 )
 
 // Service address vectors (testvectors/service-v0.1.json, PROTOCOL.md,
@@ -20,8 +21,11 @@ func genService() {
 
 	key, err := dearpost.SigningKeyFromSeed(seed("b.test domain key", 64))
 	must(err)
+	vrfKey, err := vrf.NewPrivateKey(seed("b.test vrf", vrf.SecretKeySize))
+	must(err)
 	desc := func(service string) dearpost.OfficeDescriptor {
-		d := dearpost.OfficeDescriptor{V: dearpost.Version, Domain: domain, API: "https://post.b.test", Registration: dearpost.RegistrationClosed, ServiceAddress: service, ValidUntil: created + 30*86400}
+		d := dearpost.OfficeDescriptor{V: dearpost.Version, Domain: domain, API: "https://post.b.test", KT: true, KTLog: domain, VRFKey: vrfKey.Public(),
+			Registration: dearpost.RegistrationClosed, ServiceAddress: service, ValidUntil: created + 30*86400}
 		must(d.Sign(key))
 		return d
 	}

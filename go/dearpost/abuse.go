@@ -117,30 +117,7 @@ var ErrForgedSender = errors.New("dearpost: the post offices name another sender
 // unchanged and ErrForgedSender, and the client MUST show the letter as
 // forged and never answer it with those acceptances.
 func KeepAcceptances(held, received []Acceptance, signer, me string, now time.Time) ([]Acceptance, error) {
-	for _, a := range received {
-		if a.From != signer || a.To != me {
-			return held, ErrForgedSender
-		}
-	}
-	var out []Acceptance
-	for _, a := range append(append([]Acceptance(nil), held...), received...) {
-		if a.From != signer || a.To != me || a.CheckShape() != nil || !a.Current(now) {
-			continue
-		}
-		replaced := false
-		for i := range out {
-			if out[i].Office == a.Office {
-				if a.Expires > out[i].Expires {
-					out[i] = a
-				}
-				replaced = true
-			}
-		}
-		if !replaced && len(out) < MaxAcceptances {
-			out = append(out, a)
-		}
-	}
-	return out, nil
+	return KeepAcceptancesOf(held, received, []string{signer}, []string{me}, now)
 }
 
 // checkAcceptances validates a list of acceptances carried by an object.
@@ -232,10 +209,14 @@ func (r FederatedReport) CheckShape() error {
 // post office; the recipient's post office limits claims per writer and
 // recipient (section 13.5). Acceptances are those the writer holds from the
 // recipient: a claim with a valid one comes from someone the recipient
-// wrote to, and is served from prekeys kept for such claims.
+// wrote to, and is served from prekeys kept for such claims. OldEmail
+// marks the claim of a post office that forwards role mail to the service
+// address of its domain, From being the role address (section 12.10): it
+// gets last-resort prekeys only. Clients never set it.
 type ClaimRequest struct {
 	From        string       `cbor:"from,omitempty"`
 	Acceptances []Acceptance `cbor:"acceptances,omitempty"`
+	OldEmail    bool         `cbor:"old_email,omitempty"`
 }
 
 // CheckShape validates the acceptances of a claim; From is checked by the

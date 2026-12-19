@@ -86,10 +86,10 @@ func genOldMail() {
 	replyDelivery := dearpost.Delivery{Envelope: reply, From: sender, Meta: replyMeta, SHA256: replySum[:]}
 	replyItem := dearpost.InboxItem{Kind: dearpost.ItemEnvelope, Envelope: &reply, Acceptances: []dearpost.Acceptance{aliceByA, aliceByB}}
 
-	// Settings: Bob turns old email off, refusals in Russian.
+	// Settings: Bob turns old email off, the refusal page in Russian.
 	settings := dearpost.AddressSettings{Address: recipient, Version: 1, OldEmail: false, Language: "ru"}
 	must(settings.Sign(bob.deviceID, bob.device))
-	settingsResp := dearpost.SettingsResponse{Settings: &settings, OldEmailHere: true, Languages: []string{"en", "ru"}}
+	settingsResp := dearpost.SettingsResponse{Settings: &settings, OldEmailHere: true}
 
 	// Old email, sealed to Bob's last-resort prekey.
 	idKey := seed("office b.test old email id key", 32)

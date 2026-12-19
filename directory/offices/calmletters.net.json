@@ -1,0 +1,18 @@
+{
+  "domains": [
+    "calmletters.net"
+  ],
+  "domain_key_fingerprint": "545d7e5e16f4c80fb150627e26ff1178c514a10fd5cd2273a71e86068919e88c",
+  "country": "SK",
+  "operator": "DearPost project",
+  "privacy_policy": "https://dearpost.app/privacy/",
+  "limits": "https://dearpost.app/limits/",
+  "abuse_contacts": [
+    "abuse@calmletters.net"
+  ],
+  "witnesses": [
+    "writeme.here"
+  ],
+  "independent_witnesses": false,
+  "note": "The second post office of the same operator as writeme.here, on a server of its own with a domain key of its own. Its API is https://calmletters.net and its key transparency log is calmletters.net. Its witness, writeme.here, is run by the same operator: it protects against a break-in on one of the two servers, not against the operator."
+}

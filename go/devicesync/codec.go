@@ -319,7 +319,7 @@ func parseDecision(v any, what string, values ...string) (*Decision, error) {
 	return nil, malformed("%s has the unknown value %q", what, val)
 }
 
-var keyFields = map[string]bool{"mail": true, "look": true, "person": true, "overruled": true, "invite": true, "verdict": true}
+var keyFields = map[string]bool{"mail": true, "look": true, "found": true, "person": true, "overruled": true, "invite": true, "verdict": true}
 
 func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 	m, err := asFields(v, what)
@@ -342,7 +342,7 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 		}
 		k.Mail = &MailSeen{T: t, Via: via}
 	}
-	for name, dst := range map[string]**Stamp{"look": &k.Look, "person": &k.Person, "overruled": &k.Overruled, "invite": &k.Invite} {
+	for name, dst := range map[string]**Stamp{"look": &k.Look, "found": &k.Found, "person": &k.Person, "overruled": &k.Overruled, "invite": &k.Invite} {
 		if x, ok := m[name]; ok {
 			t, err := asStamp(x, what+"."+name)
 			if err != nil {
@@ -367,6 +367,9 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 	}
 	if k.Overruled != nil && (k.Person == nil || *k.Overruled > *k.Person) {
 		return nil, malformed("%s overrules an in-person comparison it does not have", what)
+	}
+	if k.Found != nil && (k.Look == nil || *k.Found < *k.Look) {
+		return nil, malformed("%s was found without a lookup", what)
 	}
 	if k.Mail == nil && k.Look == nil && k.Verdict == nil {
 		return nil, malformed("%s has neither an observation nor a verdict", what)
@@ -637,9 +640,6 @@ func parseDevice(v any) (*Device, error) {
 	return d, nil
 }
 
-// ScheduleEvery are the allowed delivery intervals, in hours.
-var ScheduleEvery = map[uint64]bool{1: true, 6: true, 24: true}
-
 func parseSettings(v any) (*Settings, error) {
 	m, err := asFields(v, "settings")
 	if err != nil {
@@ -655,18 +655,7 @@ func parseSettings(v any) (*Settings, error) {
 		if err != nil {
 			return nil, err
 		}
-		sm, err := asFields(a[1], "settings.schedule value")
-		if err != nil {
-			return nil, err
-		}
-		if len(sm) != 2 {
-			return nil, malformed("settings.schedule must have every and at")
-		}
-		every, err := asUint(sm["every"], "settings.schedule.every", 24)
-		if err != nil || !ScheduleEvery[every] {
-			return nil, malformed("settings.schedule.every must be 1, 6 or 24")
-		}
-		if _, err := asUint(sm["at"], "settings.schedule.at", 1439); err != nil {
+		if _, err := parseSchedule(a[1]); err != nil {
 			return nil, err
 		}
 		s.Schedule = &LWW{T: t, V: enc(a[1])}
@@ -675,6 +664,25 @@ func parseSettings(v any) (*Settings, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+func parseOwnAddress(v any) (*OwnAddress, error) {
+	m, err := asFields(v, "address")
+	if err != nil {
+		return nil, err
+	}
+	o := &OwnAddress{}
+	if x, ok := m["taken"]; ok {
+		t, err := asStamp(x, "address.taken")
+		if err != nil {
+			return nil, err
+		}
+		o.Taken = &t
+	}
+	if o.Ext, err = parseExt(m, map[string]bool{"taken": true}, "address"); err != nil {
+		return nil, err
+	}
+	return o, nil
 }
 
 // Item is one synchronised item as it travels: kind, id and value.
@@ -777,6 +785,19 @@ func (s *State) applyTree(v any) error {
 			st = joinSettings(s.Settings, st)
 		}
 		s.Settings = st
+	case KindAddress:
+		addr, err := asAddress(id, "address id")
+		if err != nil {
+			return err
+		}
+		o, err := parseOwnAddress(val)
+		if err != nil {
+			return err
+		}
+		if cur, ok := s.Addresses[addr]; ok {
+			o = joinOwnAddress(cur, o)
+		}
+		s.Addresses[addr] = o
 	default:
 		if nesting(id) > 0 {
 			return malformed("item id of unknown kind must be a single value")
@@ -871,6 +892,9 @@ func keyValue(k *KeyEntry) map[string]any {
 	}
 	if k.Look != nil {
 		m["look"] = uint64(*k.Look)
+	}
+	if k.Found != nil {
+		m["found"] = uint64(*k.Found)
 	}
 	if k.Person != nil {
 		m["person"] = uint64(*k.Person)
@@ -998,6 +1022,13 @@ func (s *State) items() []encodedItem {
 			v["schedule"] = lwwValue(s.Settings.Schedule)
 		}
 		out = append(out, item(KindSettings, "", v))
+	}
+	for addr, o := range s.Addresses {
+		v := extValue(o.Ext)
+		if o.Taken != nil {
+			v["taken"] = uint64(*o.Taken)
+		}
+		out = append(out, item(KindAddress, addr, v))
 	}
 	for k, e := range s.Others {
 		var id any

@@ -3,14 +3,23 @@ package kt
 import (
 	"bytes"
 	"errors"
+	"sort"
+	"time"
 
 	"github.com/DearPost/protocol/go/dearpost"
 )
 
 // Gossip of seen heads (PROTOCOL.md, section 16.10).
 
-// ErrIgnored reports a seen head that does not verify and is ignored.
+// ErrIgnored reports a seen head that is ignored: it does not verify, or
+// it lies more than MaxGossipEpochs from the client's own head of the log.
 var ErrIgnored = errors.New("kt: seen head ignored")
+
+// MaxGossipEpochs is the most epochs between a seen head and the client's
+// own head of the log that the client compares by fetching the heads
+// between them: 30 days, one request (section 16.10). Heads further apart
+// say little about the log now, and a log may sign any epoch number.
+const MaxGossipEpochs = uint64(30 * 24 * time.Hour / EpochLength)
 
 // GossipNeed says what a client must fetch to finish checking a seen head.
 type GossipNeed struct {
@@ -20,7 +29,8 @@ type GossipNeed struct {
 	UnknownLog bool
 	// From and To are the epochs to fetch with
 	// GET /v0/kt/log/{log}/heads?from=&to= (in ranges of at most
-	// dearpost.MaxKTHeads) and pass to CheckLink.
+	// dearpost.MaxKTHeads) and pass to CheckLink: From < To, at most
+	// MaxGossipEpochs apart.
 	From, To uint64
 }
 
@@ -28,7 +38,7 @@ type GossipNeed struct {
 // of that log. It returns nil when nothing more is needed, a GossipNeed
 // when the client must fetch heads, an *AlarmError with evidence of a split
 // view or of two generations at once, or ErrIgnored for a head whose
-// signature does not verify.
+// signature does not verify or that lies too far from the client's own.
 //
 // A head of a newer generation than the client knows is remembered: the
 // client learns the log anew (GossipNeed.UnknownLog), and if the post
@@ -37,18 +47,19 @@ type GossipNeed struct {
 func (v *Verifier) CheckSeen(s dearpost.SeenHead) (*GossipNeed, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	pin, d, ok := v.pinOfLog(s.Log)
+	pin, d, ok := v.pinOfLog(s.Log, &s)
 	if !ok {
 		return &GossipNeed{Log: s.Log, UnknownLog: true}, nil
 	}
+	id := pin.id()
 	if len(s.Chain) != dearpost.KTHashSize || s.Verify(pin.DomainKey) != nil {
 		return nil, ErrIgnored
 	}
 	// The log signed it, so it was publishing then: something the post
 	// office cannot hold back from one device (section 16.8).
-	v.heardFrom(s.Log, s.Time)
-	v.sawHead(s.Log, s.Time, false)
-	mine, ok := v.st.Heads[s.Log]
+	v.heardFrom(id, s.Time)
+	v.sawHead(id, s.Time, false)
+	mine, ok := v.st.Heads[id]
 	if !ok {
 		return &GossipNeed{Log: s.Log, UnknownLog: true}, nil
 	}
@@ -57,7 +68,7 @@ func (v *Verifier) CheckSeen(s dearpost.SeenHead) (*GossipNeed, error) {
 		if s.Time < mine.Time {
 			return nil, badGenerationAlarm(d, mine, &s)
 		}
-		v.noteNewer(s)
+		v.noteNewer(id, s)
 		return &GossipNeed{Log: s.Log, UnknownLog: true}, nil
 	case s.Gen < mine.Gen:
 		// The client's generation started at kt_start, after every head of
@@ -74,11 +85,15 @@ func (v *Verifier) CheckSeen(s dearpost.SeenHead) (*GossipNeed, error) {
 	case mine.Epoch == s.Epoch:
 		return nil, &AlarmError{Reason: "a letter carries another head of an epoch the client has seen", Evidence: &dearpost.KTEvidence{
 			Kind: dearpost.EvidenceSplitView, Descriptor: d, A: &mine, B: &s}}
-	case mine.Epoch < s.Epoch:
-		return &GossipNeed{Log: s.Log, From: mine.Epoch, To: s.Epoch}, nil
-	default:
-		return &GossipNeed{Log: s.Log, From: s.Epoch, To: mine.Epoch}, nil
 	}
+	from, to := mine.Epoch, s.Epoch
+	if from > to {
+		from, to = to, from
+	}
+	if to-from > MaxGossipEpochs {
+		return nil, ErrIgnored
+	}
+	return &GossipNeed{Log: s.Log, From: from, To: to}, nil
 }
 
 // badGenerationAlarm reports heads of two generations of a log that ran at
@@ -92,25 +107,52 @@ func badGenerationAlarm(d dearpost.OfficeDescriptor, a dearpost.SeenHead, b *dea
 // noteNewer remembers a verified head of a generation newer than the
 // client's, keeping per log the one with the earliest time, which proves
 // the most. The caller holds v.mu.
-func (v *Verifier) noteNewer(s dearpost.SeenHead) {
-	if n, ok := v.st.Newer[s.Log]; ok && n.Time <= s.Time {
+func (v *Verifier) noteNewer(id string, s dearpost.SeenHead) {
+	if n, ok := v.st.Newer[id]; ok && n.Time <= s.Time {
 		return
 	}
-	v.st.Newer[s.Log] = s
+	v.st.Newer[id] = s
 }
 
-// pinOfLog finds the pin of a log and the descriptor that binds it to its
-// domain key.
-func (v *Verifier) pinOfLog(log string) (Pin, dearpost.OfficeDescriptor, bool) {
-	d, ok := v.st.Descriptors[log]
-	if !ok {
-		return Pin{}, d, false
+// pinOfLog finds the pin of a log by its name and the descriptor that binds
+// it to its domain key. A log is named after the domain of its post office,
+// so that domain's pin comes first; the pin of another domain, whose
+// descriptor only claims the name, serves while the client knows no
+// better. With s, a pin whose key signed s is preferred to any other, so
+// that a post office that claims the name of another one's log takes
+// nothing away from what the client knows of either. The caller holds v.mu.
+func (v *Verifier) pinOfLog(log string, s *dearpost.SeenHead) (Pin, dearpost.OfficeDescriptor, bool) {
+	domains := make([]string, 0, len(v.st.Pins))
+	for domain, p := range v.st.Pins {
+		if p.Log == log && domain != log {
+			domains = append(domains, domain)
+		}
 	}
-	p, ok := v.st.Pins[d.Domain]
-	if !ok || p.Log != log {
-		return Pin{}, d, false
+	sort.Strings(domains)
+	if p, ok := v.st.Pins[log]; ok && p.Log == log {
+		domains = append([]string{log}, domains...)
 	}
-	return p, d, true
+	var first *Pin
+	tried := map[string]bool{}
+	for _, domain := range domains {
+		p := v.st.Pins[domain]
+		id := p.id()
+		d, ok := v.st.Descriptors[id]
+		if !ok || tried[id] {
+			continue
+		}
+		tried[id] = true
+		if s == nil || s.Verify(p.DomainKey) == nil {
+			return p, d, true
+		}
+		if first == nil {
+			first = &p
+		}
+	}
+	if first == nil {
+		return Pin{}, dearpost.OfficeDescriptor{}, false
+	}
+	return *first, v.st.Descriptors[first.id()], true
 }
 
 // LearnLog verifies the answer to GET /v0/kt/log/{log} and remembers the
@@ -127,10 +169,9 @@ func (v *Verifier) LearnLog(log string, resp dearpost.KTLogResponse) error {
 	if err != nil {
 		return err
 	}
-	v.st.Pins[log] = pin
-	v.st.Descriptors[log] = d
-	v.noteHead(log, resp.Head)
-	v.answeredBy(log, v.now())
+	v.pin(log, pin, d)
+	v.noteHead(pin.id(), resp.Head)
+	v.answeredBy(pin.id(), v.now())
 	return nil
 }
 
@@ -145,14 +186,15 @@ func (v *Verifier) LearnLog(log string, resp dearpost.KTLogResponse) error {
 func (v *Verifier) CheckLink(s dearpost.SeenHead, heads []dearpost.TreeHead, last *dearpost.SignedHead) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	pin, d, ok := v.pinOfLog(s.Log)
+	pin, d, ok := v.pinOfLog(s.Log, &s)
 	if !ok {
 		return invalid("unknown log")
 	}
+	id := pin.id()
 	if s.Verify(pin.DomainKey) != nil {
 		return ErrIgnored
 	}
-	mine, ok := v.st.Heads[s.Log]
+	mine, ok := v.st.Heads[id]
 	if !ok || mine.Gen != s.Gen {
 		return invalid("no head of this generation of the log")
 	}
@@ -200,8 +242,8 @@ func (v *Verifier) CheckLink(s dearpost.SeenHead, heads []dearpost.TreeHead, las
 			Kind: dearpost.EvidenceBadChain, Descriptor: d, B: &b, Heads: heads}}
 	}
 	if s.Epoch > mine.Epoch {
-		v.st.Heads[s.Log] = s
-		v.st.Tops[s.Log] = end
+		v.st.Heads[id] = s
+		v.st.Tops[id] = end
 	}
 	return nil
 }

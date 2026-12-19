@@ -169,11 +169,13 @@ func CheckChain(heads []dearpost.TreeHead) error {
 	return nil
 }
 
-// Majority is the number of cosignatures a head needs from n listed
-// witnesses: a strict majority, and at least 2 (section 16.9). Two
-// majorities always share a witness, and a witness never cosigns two
-// heads of one epoch.
-func Majority(n int) int { return max(2, n/2+1) }
+// Majority is the number of cosignatures a head needs from the n >= 1
+// witnesses the directory lists for its post office: a strict majority,
+// floor(n/2)+1 (section 16.9). Two majorities always share a witness, and
+// a witness never cosigns two heads of one epoch. The directory lists at
+// least one witness for every post office; for n = 0 it returns 1, which
+// no head can meet.
+func Majority(n int) int { return n/2 + 1 }
 
 // WitnessPolicy says which witnesses a client trusts for a log and how many
 // of them must cosign a head (section 16.9). For a directory office, Keys
@@ -238,11 +240,11 @@ type DirectoryOffice struct {
 }
 
 // DirectoryPolicy returns the policy the directory sets: for a listed
-// office a proof is required from the first lookup, its domain key must
-// have the listed fingerprint, and its heads need cosignatures of a strict
-// majority of its listed witnesses. Other domains are trusted on first use
-// and need no cosignatures, but a cosignature of a listed witness must
-// still verify when present.
+// office its domain key must have the listed fingerprint, and its heads
+// need cosignatures of a strict majority of its listed witnesses. Other
+// domains are trusted on first use and need no cosignatures, but a
+// cosignature of a listed witness must still verify when present. A proof
+// is required of every domain alike.
 func DirectoryPolicy(dir Directory) func(domain string) Policy {
 	return func(domain string) Policy {
 		o, ok := dir.Office(domain)
@@ -250,7 +252,6 @@ func DirectoryPolicy(dir Directory) func(domain string) Policy {
 			return Policy{}
 		}
 		return Policy{
-			Require:              true,
 			DomainKeyFingerprint: o.DomainKeyFingerprint,
 			Witnesses:            WitnessPolicy{Keys: o.Witnesses, Quorum: Majority(len(o.Witnesses))},
 		}

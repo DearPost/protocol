@@ -96,6 +96,9 @@ func Seal(o SealOptions) (Envelope, error) {
 	} else if len(envelopeID) != EnvelopeIDSize {
 		return Envelope{}, errors.New("dearpost: envelope id must be 16 bytes")
 	}
+	if err := o.Letter.checkMove(); err != nil {
+		return Envelope{}, err
+	}
 	o.Letter.V = Version
 	signed := SignedLetter{
 		Letter:     o.Letter,
@@ -108,7 +111,9 @@ func Seal(o SealOptions) (Envelope, error) {
 		return Envelope{}, err
 	}
 	signed.Sig = sig
-	plaintext, err := Marshal(signed)
+	// Encoded as fields, not through SignedLetter.MarshalCBOR, whose
+	// buffer would be a copy of the plain text that nothing wipes.
+	plaintext, err := Marshal(signedLetterFields(signed))
 	if err != nil {
 		return Envelope{}, err
 	}
@@ -209,8 +214,18 @@ func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup
 	if err != nil {
 		return Opened{}, err
 	}
-	var signed SignedLetter
-	if err := Unmarshal(plaintext, &signed); err != nil {
+	// The letter keeps the plain text as received, without a copy: its
+	// signature covers the bytes the sender encoded, fields this version
+	// does not know included (section 7.3).
+	if err := CheckDeterministic(plaintext); err != nil {
+		return Opened{}, err
+	}
+	var f signedLetterFields
+	if err := Unmarshal(plaintext, &f); err != nil {
+		return Opened{}, err
+	}
+	signed := SignedLetter(f)
+	if signed.rcv, err = newReceived(plaintext, f); err != nil {
 		return Opened{}, err
 	}
 	if !bytes.Equal(signed.EnvelopeID, env.EnvelopeID) {
@@ -228,7 +243,10 @@ func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup
 	if signed.Letter.To != myAddress {
 		return Opened{}, errors.New("dearpost: letter is not for this address")
 	}
-	if err := verifyObject(signed.SenderCert.DeviceKey, TypeSignedLetter, signed.unsigned(), signed.Sig); err != nil {
+	if err := signed.Letter.checkMove(); err != nil {
+		return Opened{}, err
+	}
+	if err := verifySigned(signed.SenderCert.DeviceKey, TypeSignedLetter, signed.rcv.raw, "sig", signed.unsigned, signed.Sig); err != nil {
 		return Opened{}, err
 	}
 	return Opened{Signed: signed, PrekeyID: prekeyID}, nil

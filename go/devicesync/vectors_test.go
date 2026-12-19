@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	_ "time/tzdata"
 )
 
 // The hand-written expectations hold, and running the vectors again gives

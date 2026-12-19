@@ -216,7 +216,7 @@ func scenarios() []ScenarioCase {
 
 	{
 		b := scenario("qr-rescan-settles-pending-on-every-device", "7.2 rule S; 6.6 scan",
-			"Android review F1/F5: a key pending on one device and the owner's in-person scan on another. After the scan every device shows the scanned key, verified, with no warning; the other key is refused everywhere.", 2)
+			"A key pending on one device and the owner's in-person scan on another. After the scan every device shows the scanned key, verified, with no warning; the other key is refused everywhere.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.sync(0, 1)
@@ -244,7 +244,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("qr-scan-verifies-key-seen-on-another-device", "7.2; 6.6 scan",
-			"Android review: one device saw the key in a letter, the other scanned it in person without a letter. After synchronisation both show it verified and not awaiting.", 2)
+			"One device saw the key in a letter, the other scanned it in person without a letter. After synchronisation both show it verified and not awaiting.", 2)
 		b.receive(1, "L1", vX, "K1", false)
 		b.keyOp("scan", 0, vX, "K1")
 		b.expect(0, contactMust(MustContact{Address: vX, Current: cur("K1"), Awaiting: ptrB(true), Verified: ptrB(true)}))
@@ -254,7 +254,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("refused-key-stays-refused-without-a-mark", "7.2 warning; 6.6 refuse",
-			"Android review F4: after the owner refuses a waiting key, a later letter signed with it leaves the contact without a warning; the letter itself waits in Requests with its own warning.", 2)
+			"After the owner refuses a waiting key, a later letter signed with it leaves the contact without a warning; the letter itself waits in Requests with its own warning.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.receive(0, "L2", vX, "K2", false)
@@ -267,7 +267,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("settled-warning-does-not-return-from-a-third-device", "7.2 warning; 5.3",
-			"Android review (sticky marks): the owner keeps the current key on one device; a third device that still shows the old warning synchronises later and the warning does not come back anywhere.", 3)
+			"The owner keeps the current key on one device; a third device that still shows the old warning synchronises later and the warning does not come back anywhere.", 3)
 		b.receive(0, "L1", vX, "K1", false)
 		b.receive(0, "L2", vX, "K2", false)
 		b.sync(0, 1)
@@ -285,7 +285,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("invitation-mismatch-settled-stays-settled", "7.2; 6.6 open_invitation, trust",
-			"Android review: the contact's invitation link names K1; another device received a letter signed by K2. Merged, K1 (vouched by the link) is current and K2 waits. The owner decides for K2; the decision holds on every device and against a stale copy.", 3)
+			"The contact's invitation link names K1; another device received a letter signed by K2. Merged, K1 (vouched by the link) is current and K2 waits. The owner decides for K2; the decision holds on every device and against a stale copy.", 3)
 		b.step(Step{Op: "open_invitation", Device: 0, Address: vX, Key: keyp("K1"), Token: vhash("answer", "X")[:16]})
 		b.sync(0, 2)
 		b.receive(1, "L1", vX, "K2", false)
@@ -300,7 +300,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("new-device-shows-the-waiting-key-with-a-warning", "7.2 warning",
-			"Android review F3: a device that learns a contact for the first time through synchronisation, with a key waiting, shows the warning.", 2)
+			"A device that learns a contact for the first time through synchronisation, with a key waiting, shows the warning.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.receive(0, "L2", vX, "K2", false)
 		b.sync(0, 1)
@@ -328,7 +328,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("rename-after-a-decision-dated-a-year-ahead", "5.1",
-			"Android review: a device whose clock runs a year ahead names and accepts the contact. A rename and a block made on another device after seeing them win, because the clock moves past every stamp it merges.", 2)
+			"A device whose clock runs a year ahead names and accepts the contact. A rename and a block made on another device after seeing them win, because the clock moves past every stamp it merges.", 2)
 		b.skew[1] = yr
 		b.rename(1, vX, "Future")
 		b.rel(1, vX, RelationContact)
@@ -341,7 +341,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("refused-key-later-scanned", "7.2 rule S",
-			"Apple review: the owner refused a key and later compares it in person. The scan brings it back as current and verified, and retires the key it replaces.", 2)
+			"The owner refused a key and later compares it in person. The scan brings it back as current and verified, and retires the key it replaces.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.receive(0, "L2", vX, "K2", false)
@@ -355,7 +355,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("invitation-answer-against-a-block", "7.2 relation; 6.5",
-			"Apple review: an answer to the owner's invitation never lifts a block, whether the block came before or after the invitation. Without a block the answer makes the address a contact and its letter goes to the Mailbox.", 2)
+			"An answer to the owner's invitation never lifts a block, whether the block came before or after the invitation. Without a block the answer makes the address a contact and its letter goes to the Mailbox.", 2)
 		b.rel(0, vB, RelationBlocked)
 		b.step(Step{Op: "create_invitation", Device: 0, Token: tokb("I1"), Key: keyp("own"), OldEmail: "xenia@mail.test"})
 		b.step(Step{Op: "create_invitation", Device: 0, Token: tokb("I2")})
@@ -506,12 +506,12 @@ func scenarios() []ScenarioCase {
 	{
 		b := scenario("settings-and-device-names", "6.7",
 			"The delivery hour and device names travel between devices; the later choice wins.", 2)
-		b.step(Step{Op: "schedule", Device: 0, Every: 6, At: 480})
-		b.step(Step{Op: "schedule", Device: 1, Every: 24, At: 1200})
+		b.step(Step{Op: "schedule", Device: 0, Schedule: ptrSch(Twice(480, 1140))})
+		b.step(Step{Op: "schedule", Device: 1, Schedule: ptrSch(Daily(1200))})
 		b.step(Step{Op: "rename_device", Device: 0, DeviceID: func() *DeviceID { d := vDev("phone"); return &d }(), Name: "Phone"})
 		b.step(Step{Op: "rename_device", Device: 1, DeviceID: func() *DeviceID { d := vDev("phone"); return &d }(), Name: "Anna's phone"})
 		b.syncAll()
-		b.expectAll(&Must{Schedule: &Schedule{Every: 24, At: 1200}, Devices: []DeviceView{{ID: hex.EncodeToString(vhash("device", "phone")[:16]), Name: "Anna's phone"}}})
+		b.expectAll(&Must{Schedule: ptrSch(Daily(1200)), Devices: []DeviceView{{ID: hex.EncodeToString(vhash("device", "phone")[:16]), Name: "Anna's phone"}}})
 		add(b)
 	}
 	{
@@ -724,15 +724,15 @@ func mergeCases() []MergeCase {
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": {Mail: mail(3, "L1")}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Mail: mail(5, "L2")}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K1"), Warning: ptrB(true), Keys: ks(map[string]string{"K2": StatusPending})})))
-	add(mergeCase("scan-settles-what-came-before-it", "7.2 rule S", "Android review F1/F5 at merge level: one side had K2 waiting, the other scanned K1 later. Everything about K2 is older than the scan, so it is refused and no warning stays.",
+	add(mergeCase("scan-settles-what-came-before-it", "7.2 rule S", "One side had K2 waiting, the other scanned K1 later. Everything about K2 is older than the scan, so it is refused and no warning stays.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(3), "K2": {Mail: mail(4, "L4")}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": {Person: sAt(6), Verdict: known(6, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K1"), Verified: ptrB(true), Warning: ptrB(false), Keys: ks(map[string]string{"K2": StatusRefused})})))
-	add(mergeCase("scan-brings-back-a-refused-key", "7.2 rule S", "Apple review: a key refused at minute 4 and compared in person at minute 6 is current; the key before it is retired.",
+	add(mergeCase("scan-brings-back-a-refused-key", "7.2 rule S", "A key refused at minute 4 and compared in person at minute 6 is current; the key before it is retired.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(3), "K2": {Mail: mail(2, "L2"), Verdict: known(4, VerdictRefuse)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Person: sAt(6), Verdict: known(6, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K2"), Verified: ptrB(true), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})})))
-	add(mergeCase("refusal-without-seeing-the-scan-does-not-overrule-it", "7.2 in-person comparison", "Android round-13 fuzzing: one device compares K2 in person at minute 5; another, which has not seen that, refuses K2 at minute 6. The comparison stands: K2 is current and verified.",
+	add(mergeCase("refusal-without-seeing-the-scan-does-not-overrule-it", "7.2 in-person comparison", "One device compares K2 in person at minute 5; another, which has not seen that, refuses K2 at minute 6. The comparison stands: K2 is current and verified.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(1), "K2": {Person: sAt(5), Verdict: known(5, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(1), "K2": {Mail: mail(4, "L4"), Verdict: known(6, VerdictRefuse)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K2"), Verified: ptrB(true), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})})))
@@ -752,7 +752,7 @@ func mergeCases() []MergeCase {
 		for i := range 6 {
 			b[fmt.Sprintf("R%d", 10+i)] = &KeyEntry{Verdict: known(20+i, VerdictRefuse)}
 		}
-		add(mergeCase("refusals-are-never-dropped", "6.3; 10", "Disagreement table: Android kept the last 8 refusals, Apple one field. Every refusal is kept: dropping one would let the refused key come back on the next merge.",
+		add(mergeCase("refusals-are-never-dropped", "6.3; 10", "Every refusal is kept: dropping one would let the refused key come back on the next merge.",
 			contact(&Contact{Keys: keys(a)}), contact(&Contact{Keys: keys(b)}),
 			contactMust(MustContact{Address: vX, Current: cur("K1"), Warning: ptrB(false)})))
 	}
@@ -760,7 +760,7 @@ func mergeCases() []MergeCase {
 	claim := func(n int, addr, key, via string) *Invitation {
 		return &Invitation{Claim: &Claim{T: at(n), Address: addr, Key: VectorKey(key), Via: vEnv(via)}}
 	}
-	add(mergeCase("earliest-answer-wins", "6.5", "Disagreement table: Apple let the newer answer win. The first answer wins: a later one cannot take over a used invitation.",
+	add(mergeCase("earliest-answer-wins", "6.5", "The first answer wins: a later one cannot take over a used invitation.",
 		vstate(withInvitation("I1", joinInvitation(created(1), claim(3, vX, "K1", "LX"))), withLetter("LX", letterFrom("LX", vX, "K1"))),
 		vstate(withInvitation("I1", joinInvitation(created(1), claim(2, vB, "K2", "LB"))), withLetter("LB", letterFrom("LB", vB, "K2"))),
 		&Must{Contacts: []MustContact{{Address: vB, Relation: RelationContact, Current: cur("K2"), InvitationMatched: ptrB(true)}, {Address: vX, Absent: true}},
@@ -770,7 +770,7 @@ func mergeCases() []MergeCase {
 		vstate(withInvitation("I1", claim(1+181*24*60, vC, "K3", "LC")), withLetter("LC", letterFrom("LC", vC, "K3")),
 			withContact(vC, &Contact{Keys: keys(map[string]*KeyEntry{"K3": {Mail: mail(1+181*24*60, "LC")}})})),
 		&Must{Contacts: []MustContact{{Address: vC, Relation: RelationNone, Current: cur("K3"), InvitationMatched: ptrB(false)}}, Letters: []MustLetter{{ID: vEnv("LC"), Section: SectionRequests}}}))
-	add(mergeCase("answer-never-lifts-a-block", "7.2 relation", "Apple review: the owner blocked the address after making the invitation; the answer does not lift the block.",
+	add(mergeCase("answer-never-lifts-a-block", "7.2 relation", "The owner blocked the address after making the invitation; the answer does not lift the block.",
 		vstate(withInvitation("I1", created(1)), withContact(vX, &Contact{Blocked: sAt(3)})),
 		vstate(withInvitation("I1", claim(5, vX, "K1", "LX")), withLetter("LX", letterFrom("LX", vX, "K1"))),
 		&Must{Contacts: []MustContact{{Address: vX, Relation: RelationBlocked}}, Letters: []MustLetter{{ID: vEnv("LX"), Section: SectionHidden}}}))
@@ -822,14 +822,14 @@ func mergeCases() []MergeCase {
 		phone := vDev("phone")
 		add(mergeCase("settings-and-device-names", "6.7", "The later delivery hour and device name win.",
 			vstate(func(s *State) {
-				s.Settings = &Settings{Schedule: &LWW{T: at(2), V: enc(Schedule{Every: 6, At: 480})}}
+				s.Settings = &Settings{Schedule: &LWW{T: at(2), V: Twice(480, 1140).Encode()}}
 				s.Devices[phone] = &Device{Name: name(1, "Phone")}
 			}),
 			vstate(func(s *State) {
-				s.Settings = &Settings{Schedule: &LWW{T: at(1), V: enc(Schedule{Every: 1, At: 0})}}
+				s.Settings = &Settings{Schedule: &LWW{T: at(1), V: Hourly(8, 21).Encode()}}
 				s.Devices[phone] = &Device{Name: name(3, "Anna's phone")}
 			}),
-			&Must{Schedule: &Schedule{Every: 6, At: 480}, Devices: []DeviceView{{ID: hex.EncodeToString(phone[:]), Name: "Anna's phone"}}}))
+			&Must{Schedule: ptrSch(Twice(480, 1140)), Devices: []DeviceView{{ID: hex.EncodeToString(phone[:]), Name: "Anna's phone"}}}))
 	}
 	add(mergeCase("hidden-letter-hides-its-key", "7.1", "Until L2 may show on this device, the key it brought and the warning it would raise stay out of the view.",
 		vstate(withContact(vX, &Contact{Relation: known(1, RelationContact), Keys: keys(map[string]*KeyEntry{"K1": accepted(1)})})),
@@ -1022,8 +1022,6 @@ func decodingCases() []DecodeCase {
 		{Name: "claim", What: "item", Data: item(KindInvitation, tok[:], map[string]any{"claim": []any{t, vX, fp[:], env[:]}}), Valid: true},
 		{Name: "claim-without-envelope", What: "item", Data: item(KindInvitation, tok[:], map[string]any{"claim": []any{t, vX, fp[:]}}), Valid: false},
 		{Name: "invitation-fingerprint", What: "item", Data: item(KindInvitation, tok[:], map[string]any{"created": t, "fingerprint": fp[:]}), Valid: false},
-		{Name: "schedule-every-2-hours", What: "item", Data: item(KindSettings, "", map[string]any{"schedule": []any{t, map[string]any{"every": uint64(2), "at": uint64(0)}}}), Valid: false},
-		{Name: "schedule-minute-1440", What: "item", Data: item(KindSettings, "", map[string]any{"schedule": []any{t, map[string]any{"every": uint64(24), "at": uint64(1440)}}}), Valid: false},
 		{Name: "settings-with-an-id", What: "item", Data: item(KindSettings, "x", map[string]any{}), Valid: false},
 		{Name: "item-with-a-new-field", What: "item", Data: enc(map[string]any{"kind": KindContact, "id": vX, "value": map[string]any{}, "x": uint64(1)}), Valid: false},
 		{Name: "extension-8-deep", What: "item", Data: contactItem(map[string]any{"x_deep": []any{t, nested(8)}}), Valid: true},
@@ -1080,7 +1078,7 @@ func fullState() *State {
 	r.MarkMayHaveArrived(tick(), vEnv("L3"))
 	r.DeleteLetter(tick(), vEnv("L2"))
 	r.RenameDevice(tick(), vDev("phone"), "Phone")
-	r.SetSchedule(tick(), 6, 480)
+	r.SetSchedule(tick(), Twice(480, 1140))
 	r.SetExt(tick(), vB, "x_color", "blue")
 	r.SetRelation(tick(), "dora@mail.example", RelationBlocked)
 	s := r.State
@@ -1095,9 +1093,10 @@ func BuildVectors() *Vectors {
 	for _, l := range vectorKeyLabels {
 		v.Keys[l] = VectorKey(l)
 	}
-	v.Merge = mergeCases()
-	v.Scenarios = append(scenarios(), fuzzScenarios()...)
-	v.Decoding = decodingCases()
+	v.Merge = append(mergeCases(), moveMerges()...)
+	v.Scenarios = append(append(scenarios(), randomScenarios()...), moveScenarios()...)
+	v.Decoding = append(append(decodingCases(), scheduleDecoding()...), moveDecoding()...)
+	v.Schedule = scheduleVectors()
 	v.Transport = BuildTransportVector()
 	names := map[string]bool{}
 	for _, n := range v.names() {
@@ -1119,6 +1118,12 @@ func (v *Vectors) names() []string {
 	}
 	for _, c := range v.Decoding {
 		out = append(out, "decoding "+c.Name)
+	}
+	for _, c := range v.Schedule.Clock {
+		out = append(out, "schedule "+c.Name)
+	}
+	for _, c := range v.Schedule.Newest {
+		out = append(out, "newest "+c.Name)
 	}
 	sort.Strings(out)
 	return out

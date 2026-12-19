@@ -27,10 +27,12 @@ var errTooManyFirstPrekeys = fmt.Errorf("dearpost: at most %d one-time prekeys g
 // RegisterOptions are the optional parts of a registration.
 type RegisterOptions struct {
 	Prekeys  int      // one-time prekeys uploaded with the address, at most dearpost.MaxFirstPrekeys
-	Attester Attester // nil on post offices with open registration
+	Attester Attester // nil on post offices with open registration, and with a grant at a closed one
 	// Grant is the owner's grant of an address on a hosted domain, or on
-	// the post office's own domains the code of its operator's grant of a
-	// name it keeps (the "grant" of a registration link, section 9.1).
+	// the post office's own domains the code of its operator's grant of
+	// the name (the "grant" of a registration link, section 9.1): of a
+	// name it keeps, or at a post office whose registration is closed of
+	// any name.
 	Grant []byte
 }
 
@@ -58,7 +60,8 @@ func (c *Client) Challenge(ctx context.Context) (dearpost.RegisterChallenge, err
 //
 // The device becomes active from the post office's time, never the
 // device's own: the challenge's expiry minus dearpost.ChallengeLifetime,
-// or on an office with open registration the Date of its answer. A
+// or without an Attester (open registration, or a grant at a closed
+// office) the Date of its answer. A
 // certificate at most certProbeAge old is kept, so a request built again
 // after its bytes were lost says the same as the first, and the office
 // answers it "already yours" if the first created the address. An older
@@ -257,7 +260,7 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 		}
 		rec = out.Record
 	}
-	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		// The bytes stay pending: sent again, they are answered with the
 		// stored record however late (section 9.1), so the device checks
 		// the proof again once, for example, its clock is set right.
@@ -335,7 +338,7 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 	if err := sameRecord(raw.data, rec); err != nil {
 		return out.Record, err
 	}
-	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		return out.Record, err
 	}
 	c.verifier().WatchOwn(rec.Address)
@@ -345,7 +348,9 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 
 // CancelRebind cancels a rebind of the client's address that is on hold.
 // It is signed by a device of the old identity, which re-signs the previous
-// record as the next version.
+// record as the next version. A device that is not active yet may not
+// cancel (section 6.5): it cancels with the identity key instead
+// (CancelRebindOwn), which it holds as every device of the person does.
 func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, error) {
 	cur, err := c.Lookup(ctx, c.Device.Address)
 	if err != nil {
@@ -358,12 +363,15 @@ func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, erro
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
 	if err := c.do(ctx, http.MethodPost, "/v0/rebind/cancel"+c.ktSince(rec.Address), rec, raw, true); err != nil {
+		if IsCode(err, dearpost.ErrCodeDeviceWaiting) {
+			return c.CancelRebindOwn(ctx)
+		}
 		return out.Record, err
 	}
 	if err := sameRecord(raw.data, rec); err != nil {
 		return out.Record, err
 	}
-	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		return out.Record, err
 	}
 	// The device's own change: its history check verifies it without
@@ -403,7 +411,7 @@ func (c *Client) CancelRebindOwn(ctx context.Context) (dearpost.AddressRecord, e
 	if err := sameRecord(data, rec); err != nil {
 		return out.Record, err
 	}
-	if _, err := c.verifier().VerifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
+	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		return out.Record, err
 	}
 	c.verifier().RecordUpload(rec.Address, rec)

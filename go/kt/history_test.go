@@ -413,3 +413,125 @@ func TestWitnessReportsForOverdue(t *testing.T) {
 		t.Fatal("asked for the network with the alarm due")
 	}
 }
+
+// A device away for longer than the post office keeps versions, whose log
+// started a new generation meanwhile and whose address did not change,
+// still asks since the version it checked last: it does not know the new
+// generation yet. The honest answer holds no version at all. The device
+// must ask again from the start of the generation (section 16.8).
+func TestUnchangedAddressInNewGeneration(t *testing.T) {
+	for _, away := range []time.Duration{2 * time.Hour, checkpointKept - time.Hour, checkpointKept + time.Hour, 365 * 24 * time.Hour} {
+		for _, versions := range []int{1, 3} {
+			f, anna, v, owner := monitored(t)
+			last := anna.next(t)
+			for anna.version < uint64(versions) {
+				last = anna.next(t)
+			}
+			// What the new generation starts with: the version the device
+			// checked, or a later one it did not see.
+			if versions == 1 {
+				last = f.log.recs[anna.address][0].rec
+			}
+			f.now = f.now.Add(away)
+			g := newTestLogGen(t, f.log.name, f.key, &f.now, 1, []dearpost.AddressRecord{last})
+			f.now = f.now.Add(time.Hour)
+			g.close()
+			since := v.MonitorSince(anna.address)
+			if since != 1 {
+				t.Fatalf("since %d", since)
+			}
+			resp := g.history(anna.address, since)
+			if versions == 1 && len(resp.Versions) != 0 {
+				t.Fatalf("the answer holds %d versions", len(resp.Versions))
+			}
+			if versions == 1 {
+				if _, err := v.VerifyHistory(owner, since, resp); !errors.Is(err, ErrHistoryRestart) {
+					t.Fatalf("away %s: %v", away, err)
+				}
+				if since = v.MonitorSince(anna.address); since != 0 {
+					t.Fatalf("away %s: asks again since %d", away, since)
+				}
+				resp = g.history(anna.address, 0)
+			}
+			ev, err := v.VerifyHistory(owner, since, resp)
+			if err != nil || !hasEvent(ev, EventGenerationGap) || len(alarmsOf(ev)) != 0 {
+				t.Fatalf("away %s, version %d: %v %+v", away, versions, err, ev)
+			}
+			if s := v.MonitorSince(anna.address); s != last.Version {
+				t.Fatalf("away %s: the checkpoint is at %d", away, s)
+			}
+		}
+	}
+}
+
+// Answers without versions, or with fewer than they claim, never crash the
+// check, whatever the device knows.
+func TestHistoryWithoutVersions(t *testing.T) {
+	f, anna, v, owner := monitored(t)
+	for anna.version < 4 {
+		f.log.put(anna.next(t))
+		f.tick()
+	}
+	f.now = f.now.Add(40 * 24 * time.Hour)
+	f.log.close()
+	first := f.verifier()
+	g := newTestLogGen(t, f.log.name, f.key, &f.now, 1, []dearpost.AddressRecord{f.log.recs[anna.address][2].rec})
+	same := newTestLogGen(t, f.log.name, f.key, &f.now, 1, []dearpost.AddressRecord{f.log.recs[anna.address][0].rec})
+	f.now = f.now.Add(time.Hour)
+	f.log.close()
+	g.close()
+	same.close()
+	for _, l := range []*testLog{f.log, g, same} {
+		for _, c := range []struct {
+			v     *Verifier
+			since uint64
+		}{{v, 1}, {first, 0}} {
+			for from := uint64(0); from <= 5; from++ {
+				for _, keep := range []int{0, 1} {
+					for _, base := range [][]byte{make([]byte, 32), bytes.Repeat([]byte{1}, 32), nil} {
+						resp := l.history(anna.address, c.since)
+						resp.From = from
+						if base != nil {
+							resp.Base = base
+						}
+						resp.Versions = resp.Versions[:min(keep, len(resp.Versions))]
+						state, _ := c.v.Export()
+						_, _ = c.v.VerifyHistory(owner, c.v.MonitorSince(anna.address), resp)
+						if err := c.v.Import(state); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// An alarm about a version that waits for the tree carries evidence that
+// verifies also when the device had checked an earlier waiting version
+// already, which the answer therefore leaves out (section 16.11).
+func TestEvidenceAfterCheckedPendingVersion(t *testing.T) {
+	for checked := 1; checked <= 2; checked++ {
+		f, anna, v, owner := monitored(t)
+		check := func() []Event {
+			t.Helper()
+			since := v.MonitorSince(anna.address)
+			ev, err := v.VerifyHistory(owner, since, f.log.history(anna.address, since))
+			if err != nil {
+				t.Fatal(err)
+			}
+			alarmsVerify(t, ev, f.key.Public())
+			return ev
+		}
+		for range checked {
+			f.log.put(anna.next(t)) // waits for the tree
+		}
+		if ev := check(); len(ev) != 0 {
+			t.Fatalf("%+v", ev)
+		}
+		f.log.put(rebind(t, anna, f.now))
+		if ev := alarmsOf(check()); len(ev) != 1 || ev[0].Kind != AlarmIdentityChanged {
+			t.Fatalf("%d versions checked while they waited: %+v", checked, ev)
+		}
+	}
+}

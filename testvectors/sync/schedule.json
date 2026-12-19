@@ -1,0 +1,743 @@
+{
+  "description": "SYNC.md 6.7: when letters show. clock: one device starts with schedule, taken at since, and no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone: it carries out the delivery hour that came since its last run (due: the moment it came, 0 for none), then takes the new schedule if there is one (take); next is the moment the next delivery hour comes. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses.",
+  "clock": [
+    {
+      "name": "hourly-on-the-hour",
+      "covers": "6.7",
+      "notes": "Every hour from 8:00 to 21:00. Letters of the night wait for 8:00. An app that did not run for hours carries out only the last delivery hour, at 13:20, and the next one comes an hour after that.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780290600000,
+      "steps": [
+        {
+          "local": "2026-06-01 07:10",
+          "now": 1780290600000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780293600000,
+          "due_local": "",
+          "next_local": "2026-06-01 08:00"
+        },
+        {
+          "local": "2026-06-01 08:00",
+          "now": 1780293600000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780297200000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 09:00"
+        },
+        {
+          "local": "2026-06-01 08:59",
+          "now": 1780297140000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780297200000,
+          "due_local": "",
+          "next_local": "2026-06-01 09:00"
+        },
+        {
+          "local": "2026-06-01 13:20",
+          "now": 1780312800000,
+          "zone": "Europe/Vienna",
+          "due": 1780311600000,
+          "next": 1780316400000,
+          "due_local": "2026-06-01 13:00",
+          "next_local": "2026-06-01 14:20"
+        },
+        {
+          "local": "2026-06-01 14:00",
+          "now": 1780315200000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780316400000,
+          "due_local": "",
+          "next_local": "2026-06-01 14:20"
+        },
+        {
+          "local": "2026-06-01 14:20",
+          "now": 1780316400000,
+          "zone": "Europe/Vienna",
+          "due": 1780316400000,
+          "next": 1780320000000,
+          "due_local": "2026-06-01 14:20",
+          "next_local": "2026-06-01 15:20"
+        },
+        {
+          "local": "2026-06-01 21:30",
+          "now": 1780342200000,
+          "zone": "Europe/Vienna",
+          "due": 1780340400000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 21:00",
+          "next_local": "2026-06-02 08:00"
+        }
+      ]
+    },
+    {
+      "name": "twice-a-day",
+      "covers": "6.7",
+      "notes": "8:00 and 19:00, the schedule of a device whose owner has not chosen one.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780308000000,
+      "steps": [
+        {
+          "local": "2026-06-01 12:00",
+          "now": 1780308000000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780333200000,
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "due": 1780333200000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-02 08:00"
+        },
+        {
+          "local": "2026-06-02 09:15",
+          "now": 1780384500000,
+          "zone": "Europe/Vienna",
+          "due": 1780380000000,
+          "next": 1780419600000,
+          "due_local": "2026-06-02 08:00",
+          "next_local": "2026-06-02 19:00"
+        }
+      ]
+    },
+    {
+      "name": "daily",
+      "covers": "6.7",
+      "notes": "Once a day at 18:30. A phone that was off for a week has one delivery hour to carry out, not seven.",
+      "schedule": [
+        "daily",
+        1110
+      ],
+      "since": 1780333200000,
+      "steps": [
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780417800000,
+          "due_local": "",
+          "next_local": "2026-06-02 18:30"
+        },
+        {
+          "local": "2026-06-09 10:00",
+          "now": 1780992000000,
+          "zone": "Europe/Vienna",
+          "due": 1780936200000,
+          "next": 1781022600000,
+          "due_local": "2026-06-08 18:30",
+          "next_local": "2026-06-09 18:30"
+        }
+      ]
+    },
+    {
+      "name": "a-new-schedule-applies-forward",
+      "covers": "6.7",
+      "notes": "The device takes a schedule whose time today has passed: nothing shows at once. The letters it holds wait for the first time of the new schedule that comes.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 08:00",
+          "now": 1780293600000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780333200000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 12:30",
+          "now": 1780309800000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "daily",
+            720
+          ],
+          "due": 0,
+          "next": 1780394400000,
+          "due_local": "",
+          "next_local": "2026-06-02 12:00"
+        },
+        {
+          "local": "2026-06-01 13:00",
+          "now": 1780311600000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780394400000,
+          "due_local": "",
+          "next_local": "2026-06-02 12:00"
+        },
+        {
+          "local": "2026-06-02 12:00",
+          "now": 1780394400000,
+          "zone": "Europe/Vienna",
+          "due": 1780394400000,
+          "next": 1780480800000,
+          "due_local": "2026-06-02 12:00",
+          "next_local": "2026-06-03 12:00"
+        }
+      ]
+    },
+    {
+      "name": "what-was-due-comes-first",
+      "covers": "6.7",
+      "notes": "The app was closed at 8:00 and receives the new schedule when it opens at 9:30: the letters that were due at 8:00 by the old schedule show now.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-05-31 20:00",
+          "now": 1780250400000,
+          "zone": "Europe/Vienna",
+          "due": 1780246800000,
+          "next": 1780293600000,
+          "due_local": "2026-05-31 19:00",
+          "next_local": "2026-06-01 08:00"
+        },
+        {
+          "local": "2026-06-01 09:30",
+          "now": 1780299000000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "daily",
+            420
+          ],
+          "due": 1780293600000,
+          "next": 1780376400000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-02 07:00"
+        }
+      ]
+    },
+    {
+      "name": "an-hour-apart-after-a-new-schedule",
+      "covers": "6.7",
+      "notes": "The delivery hour of 19:00 carried out at 19:05, then a new schedule with 19:30: less than an hour after that, so it comes an hour after it, at 20:05. Moving the time again and again never brings letters more often than hourly.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 19:05",
+          "now": 1780333500000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "twice",
+            480,
+            1170
+          ],
+          "due": 1780333200000,
+          "next": 1780337100000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-01 20:05"
+        },
+        {
+          "local": "2026-06-01 19:40",
+          "now": 1780335600000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "twice",
+            480,
+            1210
+          ],
+          "due": 0,
+          "next": 1780337400000,
+          "due_local": "",
+          "next_local": "2026-06-01 20:10"
+        },
+        {
+          "local": "2026-06-01 20:10",
+          "now": 1780337400000,
+          "zone": "Europe/Vienna",
+          "due": 1780337400000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 20:10",
+          "next_local": "2026-06-02 08:00"
+        }
+      ]
+    },
+    {
+      "name": "the-same-schedule-again",
+      "covers": "6.7",
+      "notes": "Choosing or receiving the schedule the device has changes nothing.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 12:00",
+          "now": 1780308000000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780333200000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "twice",
+            480,
+            1140
+          ],
+          "due": 1780333200000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-02 08:00"
+        }
+      ]
+    },
+    {
+      "name": "trip-west",
+      "covers": "6.7",
+      "notes": "Delivered at 19:00 in Vienna, then a flight to New York: 19:00 comes there too, six hours later.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "due": 1780333200000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-02 08:00"
+        },
+        {
+          "local": "2026-06-01 15:00",
+          "now": 1780340400000,
+          "zone": "America/New_York",
+          "due": 0,
+          "next": 1780354800000,
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780354800000,
+          "zone": "America/New_York",
+          "due": 1780354800000,
+          "next": 1780401600000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-02 08:00"
+        }
+      ]
+    },
+    {
+      "name": "trip-east",
+      "covers": "6.7",
+      "notes": "From New York to Tokyo: when the phone learns the new zone at 21:00, today's 19:00 has passed there, so its letters show at once.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780156800000,
+      "steps": [
+        {
+          "local": "2026-06-01 08:00",
+          "now": 1780315200000,
+          "zone": "America/New_York",
+          "due": 1780315200000,
+          "next": 1780354800000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-02 21:00",
+          "now": 1780401600000,
+          "zone": "Asia/Tokyo",
+          "due": 1780394400000,
+          "next": 1780441200000,
+          "due_local": "2026-06-02 19:00",
+          "next_local": "2026-06-03 08:00"
+        }
+      ]
+    },
+    {
+      "name": "half-an-hour-of-zone",
+      "covers": "6.7",
+      "notes": "Vienna to Kolkata, half an hour off the hour: the first full hour there comes 30 minutes after the last delivery hour, so it waits until an hour after it.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 10:00",
+          "now": 1780300800000,
+          "zone": "Europe/Vienna",
+          "due": 1780300800000,
+          "next": 1780304400000,
+          "due_local": "2026-06-01 10:00",
+          "next_local": "2026-06-01 11:00"
+        },
+        {
+          "local": "2026-06-01 13:40",
+          "now": 1780301400000,
+          "zone": "Asia/Kolkata",
+          "due": 0,
+          "next": 1780304400000,
+          "due_local": "",
+          "next_local": "2026-06-01 14:30"
+        },
+        {
+          "local": "2026-06-01 14:00",
+          "now": 1780302600000,
+          "zone": "Asia/Kolkata",
+          "due": 0,
+          "next": 1780304400000,
+          "due_local": "",
+          "next_local": "2026-06-01 14:30"
+        },
+        {
+          "local": "2026-06-01 14:30",
+          "now": 1780304400000,
+          "zone": "Asia/Kolkata",
+          "due": 1780304400000,
+          "next": 1780308000000,
+          "due_local": "2026-06-01 14:30",
+          "next_local": "2026-06-01 15:30"
+        }
+      ]
+    },
+    {
+      "name": "one-hour-west",
+      "covers": "6.7",
+      "notes": "From Vienna to London just after the delivery hour: the same hour comes again an hour later, and letters may show.",
+      "schedule": [
+        "daily",
+        720
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 12:00",
+          "now": 1780308000000,
+          "zone": "Europe/Vienna",
+          "due": 1780308000000,
+          "next": 1780394400000,
+          "due_local": "2026-06-01 12:00",
+          "next_local": "2026-06-02 12:00"
+        },
+        {
+          "local": "2026-06-01 11:10",
+          "now": 1780308600000,
+          "zone": "Europe/London",
+          "due": 0,
+          "next": 1780311600000,
+          "due_local": "",
+          "next_local": "2026-06-01 12:00"
+        },
+        {
+          "local": "2026-06-01 12:00",
+          "now": 1780311600000,
+          "zone": "Europe/London",
+          "due": 1780311600000,
+          "next": 1780398000000,
+          "due_local": "2026-06-01 12:00",
+          "next_local": "2026-06-02 12:00"
+        }
+      ]
+    },
+    {
+      "name": "clocks-go-forward",
+      "covers": "6.7",
+      "notes": "Summer time begins in the night of 29 March 2026: the local time of the delivery hour stays, the night is an hour shorter.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1774609200000,
+      "steps": [
+        {
+          "local": "2026-03-28 19:00",
+          "now": 1774720800000,
+          "zone": "Europe/Vienna",
+          "due": 1774720800000,
+          "next": 1774764000000,
+          "due_local": "2026-03-28 19:00",
+          "next_local": "2026-03-29 08:00"
+        },
+        {
+          "local": "2026-03-29 08:00",
+          "now": 1774764000000,
+          "zone": "Europe/Vienna",
+          "due": 1774764000000,
+          "next": 1774803600000,
+          "due_local": "2026-03-29 08:00",
+          "next_local": "2026-03-29 19:00"
+        }
+      ]
+    },
+    {
+      "name": "clocks-go-back",
+      "covers": "6.7",
+      "notes": "Summer time ends in the night of 25 October 2026.",
+      "schedule": [
+        "hourly",
+        6,
+        22
+      ],
+      "since": 1792749600000,
+      "steps": [
+        {
+          "local": "2026-10-24 22:00",
+          "now": 1792872000000,
+          "zone": "Europe/Vienna",
+          "due": 1792872000000,
+          "next": 1792904400000,
+          "due_local": "2026-10-24 22:00",
+          "next_local": "2026-10-25 06:00"
+        },
+        {
+          "local": "2026-10-25 06:00",
+          "now": 1792904400000,
+          "zone": "Europe/Vienna",
+          "due": 1792904400000,
+          "next": 1792908000000,
+          "due_local": "2026-10-25 06:00",
+          "next_local": "2026-10-25 07:00"
+        }
+      ]
+    },
+    {
+      "name": "clocks-go-forward-by-half-an-hour",
+      "covers": "6.7",
+      "notes": "Lord Howe Island moves its clocks by 30 minutes, on 4 October 2026.",
+      "schedule": [
+        "hourly",
+        6,
+        22
+      ],
+      "since": 1790904600000,
+      "steps": [
+        {
+          "local": "2026-10-03 22:10",
+          "now": 1791027600000,
+          "zone": "Australia/Lord_Howe",
+          "due": 1791027000000,
+          "next": 1791054000000,
+          "due_local": "2026-10-03 22:00",
+          "next_local": "2026-10-04 06:00"
+        },
+        {
+          "local": "2026-10-04 06:00",
+          "now": 1791054000000,
+          "zone": "Australia/Lord_Howe",
+          "due": 1791054000000,
+          "next": 1791057600000,
+          "due_local": "2026-10-04 06:00",
+          "next_local": "2026-10-04 07:00"
+        }
+      ]
+    },
+    {
+      "name": "a-late-run",
+      "covers": "6.7",
+      "notes": "The phone slept from 19:01 to 8:05. It first fetches and synchronises, then carries out 8:00, so the letters of the night show now, and the next delivery hour is 19:00.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 19:01",
+          "now": 1780333260000,
+          "zone": "Europe/Vienna",
+          "due": 1780333200000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-02 08:00"
+        },
+        {
+          "local": "2026-06-02 08:05",
+          "now": 1780380300000,
+          "zone": "Europe/Vienna",
+          "due": 1780380000000,
+          "next": 1780419600000,
+          "due_local": "2026-06-02 08:00",
+          "next_local": "2026-06-02 19:00"
+        }
+      ]
+    },
+    {
+      "name": "a-clock-set-back-a-little",
+      "covers": "6.7",
+      "notes": "The clock was three minutes fast at the delivery hour and was then set right: the moment stored is in the future by less than an hour and still counts, so 8:00 does not come again.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 08:03",
+          "now": 1780293780000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780333200000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 08:01",
+          "now": 1780293660000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780333200000,
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 08:04",
+          "now": 1780293840000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780333200000,
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        }
+      ]
+    },
+    {
+      "name": "a-clock-that-ran-ahead",
+      "covers": "6.7",
+      "notes": "The device's clock was a year ahead when it delivered last, and was then set right: the stored moment lies more than an hour in the future and does not count.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2027-06-01 08:05",
+          "now": 1811829900000,
+          "zone": "Europe/Vienna",
+          "due": 1811829600000,
+          "next": 1811869200000,
+          "due_local": "2027-06-01 08:00",
+          "next_local": "2027-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 10:00",
+          "now": 1780300800000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780333200000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "due": 1780333200000,
+          "next": 1780380000000,
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-02 08:00"
+        }
+      ]
+    }
+  ],
+  "newest": [
+    {
+      "name": "never-chosen",
+      "covers": "6.7",
+      "notes": "No address has a schedule: the app uses 8:00 and 19:00 and writes nothing.",
+      "states": [
+        "a2617601656974656d7380",
+        "a2617601656974656d7380"
+      ],
+      "schedule": null
+    },
+    {
+      "name": "a-new-address",
+      "covers": "6.7",
+      "notes": "A second address was added; it has no schedule of its own.",
+      "states": [
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a3185d3a6082656461696c791904b0",
+        "a2617601656974656d7380"
+      ],
+      "schedule": [
+        "daily",
+        1200
+      ]
+    },
+    {
+      "name": "the-newest-of-all-addresses",
+      "covers": "6.7",
+      "notes": "Another device changed the schedule, and only the second address has synchronised so far.",
+      "states": [
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a3185d3a6082656461696c791904b0",
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a31860e3e08366686f75726c790912",
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a3185f0f20836574776963651901e0190474"
+      ],
+      "schedule": [
+        "hourly",
+        9,
+        18
+      ]
+    },
+    {
+      "name": "the-same-moment",
+      "covers": "6.7",
+      "notes": "Two schedules of the same moment: the larger encoding, as in any register.",
+      "states": [
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a3185d3a6082656461696c791904b0",
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a3185d3a608366686f75726c790815",
+        "a2617601656974656d7381a362696460646b696e646873657474696e67736576616c7565a1687363686564756c65821b000001a3185d3a60836574776963651901e0190474"
+      ],
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ]
+    }
+  ]
+}

@@ -165,6 +165,7 @@ func ParseEnvelope(data []byte) (Envelope, error) {
 // sealed keys and ciphertext, which pass by.
 type EnvelopeInfo struct {
 	V             string
+	Kind          string // EnvelopeKindLetter or EnvelopeKindOldEmail
 	To            string
 	EnvelopeID    []byte
 	Nonce         []byte
@@ -178,7 +179,8 @@ func (i EnvelopeInfo) CheckShape() error {
 	if i.V != Version {
 		return fmt.Errorf("dearpost: unsupported envelope version %q", i.V)
 	}
-	if len(i.EnvelopeID) != EnvelopeIDSize || len(i.Nonce) != 12 || i.Keys == 0 {
+	if len(i.EnvelopeID) != EnvelopeIDSize || len(i.Nonce) != 12 || i.Keys == 0 ||
+		i.Kind != EnvelopeKindLetter && i.Kind != EnvelopeKindOldEmail {
 		return errors.New("dearpost: malformed envelope")
 	}
 	if _, err := NormalizeAddress(i.To); err != nil {
@@ -213,10 +215,14 @@ func ReadEnvelope(r io.Reader, size int64, ciphertext io.Writer, key func(Sealed
 		}
 		return EnvelopeInfo{}, err
 	}
-	if err := sr.expect(appendHead(nil, majorMap, 6)); err != nil {
+	// Six fields, or seven with the kind of an old email envelope.
+	fields, err := sr.head(majorMap)
+	if err != nil {
 		return fail(err)
 	}
-	var err error
+	if fields != 6 && fields != 7 {
+		return fail(errors.New("dearpost: malformed envelope"))
+	}
 	if err = sr.expect(appendText(nil, "v")); err == nil {
 		info.V, err = sr.text()
 	}
@@ -256,6 +262,18 @@ func ReadEnvelope(r io.Reader, size int64, ciphertext io.Writer, key func(Sealed
 			if err := key(k); err != nil {
 				return fail(err)
 			}
+		}
+	}
+	if fields == 7 {
+		// A letter has no kind: an empty one is not the shortest form.
+		if err = sr.expect(appendText(nil, "kind")); err == nil {
+			info.Kind, err = sr.text()
+		}
+		if err == nil && info.Kind == "" {
+			err = errors.New("dearpost: envelope is not in deterministic encoding")
+		}
+		if err != nil {
+			return fail(err)
 		}
 	}
 	if err = sr.expect(appendText(nil, "nonce")); err == nil {

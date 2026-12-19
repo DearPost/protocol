@@ -6,16 +6,22 @@ package dearpost
 // LookupResponse answers GET /v0/address/{address}.
 type LookupResponse struct {
 	Record  AddressRecord `cbor:"record"`
-	KTProof *KTProof      `cbor:"kt_proof,omitempty"` // section 16.7, absent while "kt" is false
+	KTProof *KTProof      `cbor:"kt_proof,omitempty"` // section 16.7: required, a client refuses the answer without it
 }
 
 // ErrorResponse is the body of every 4xx and 5xx answer.
 type ErrorResponse struct {
-	Error   string       `cbor:"error"`
-	Message string       `cbor:"message,omitempty"`
-	Move    *MovePointer `cbor:"move,omitempty"`     // with address-closed, if the owner left one (section 6.8)
-	Time    uint64       `cbor:"time,omitempty"`     // with request-expired: the post office's time (section 9.1)
-	KTProof *KTProof     `cbor:"kt_proof,omitempty"` // with no-such-address: the index is empty (section 16.7)
+	Error   string         `cbor:"error"`
+	Message string         `cbor:"message,omitempty"`
+	Move    *MovePointer   `cbor:"move,omitempty"`     // with address-moved, and with address-closed if the owner left one (section 6.8)
+	Record  *AddressRecord `cbor:"record,omitempty"`   // with address-moved: the last record of the address left
+	Time    uint64         `cbor:"time,omitempty"`     // with request-expired: the post office's time (section 9.1)
+	KTProof *KTProof       `cbor:"kt_proof,omitempty"` // with no-such-address: the index is empty; with address-moved: of the record (section 16.7)
+
+	// ActiveFrom comes with device-waiting: when the device becomes
+	// active by the post office's record, unless another device of the
+	// person confirms it sooner (section 6.5).
+	ActiveFrom uint64 `cbor:"active_from,omitempty"`
 }
 
 // Error codes.
@@ -36,6 +42,12 @@ const (
 	ErrCodeNoPrekeys     = "no-prekeys"
 	ErrCodeStaleRecord   = "stale-record"   // 409: the envelope is sealed only to devices that are no longer active; fetch the record and seal again
 	ErrCodeAddressClosed = "address-closed" // 410: the address is closed (section 5.3), until its domain passes back; never ordinary email
+	ErrCodeAddressMoved  = "address-moved"  // 410: the person has another address, named by the pointer (section 6.8)
+	ErrCodeChangeLimit   = "change-limit"   // 403: the account has used up its changes of address to a new name (section 6.8)
+	// ErrCodeDeviceWaiting (403, with active_from): the device is not
+	// active yet, so the post office takes nothing from it that acts in
+	// the person's name (section 6.5).
+	ErrCodeDeviceWaiting = "device-waiting"
 
 	// Registration and rebind (sections 6.7 and 9.1).
 	ErrCodeAttestationFailed = "attestation-failed" // 403: the sign-in token or the platform attestation did not verify
@@ -85,8 +97,9 @@ type PrekeysStatus struct {
 const (
 	ItemEnvelope = "envelope"
 	ItemReturn   = "return"
-	ItemRebind   = "rebind" // section 6.7: someone asked to rebind the address
-	ItemDomain   = "domain" // section 5.3: a hosted domain may pass to another owner
+	ItemRebind   = "rebind"  // section 6.7: someone asked to rebind the address
+	ItemDomain   = "domain"  // section 5.3: a hosted domain may pass to another owner
+	ItemAddress  = "address" // sections 6.8 and 6.9: the owner changed or deletes the address
 )
 
 // MaxInlineItem is the largest envelope a post office sends within an
@@ -101,13 +114,14 @@ const MaxInlineItem = 64 << 10
 // An envelope item always carries the envelope id and its encoded size;
 // it carries the envelope itself only up to MaxInlineItem bytes.
 type InboxItem struct {
-	Kind     string        `cbor:"kind"`
-	Envelope *Envelope     `cbor:"envelope,omitempty"`
-	Return   *ReturnNotice `cbor:"return,omitempty"`
-	Rebind   *RebindAlert  `cbor:"rebind,omitempty"`
-	Domain   *DomainAlert  `cbor:"domain,omitempty"`
-	EnvID    []byte        `cbor:"id,omitempty"`
-	Size     uint64        `cbor:"size,omitempty"`
+	Kind     string         `cbor:"kind"`
+	Envelope *Envelope      `cbor:"envelope,omitempty"`
+	Return   *ReturnNotice  `cbor:"return,omitempty"`
+	Rebind   *RebindAlert   `cbor:"rebind,omitempty"`
+	Domain   *DomainAlert   `cbor:"domain,omitempty"`
+	Address  *AddressNotice `cbor:"address,omitempty"`
+	EnvID    []byte         `cbor:"id,omitempty"`
+	Size     uint64         `cbor:"size,omitempty"`
 	// ReportTag is set only on first letters (section 13.2), the only
 	// letters that can be reported. The device keeps it with the letter
 	// and sends it back in a report (section 9.8).
@@ -116,6 +130,10 @@ type InboxItem struct {
 	// the recipient's post offices that the sender wrote to the recipient
 	// (section 13.2). The client keeps them for its answers to the sender.
 	Acceptances []Acceptance `cbor:"acceptances,omitempty"`
+	// Accepted comes with a letter: when the recipient's post office took
+	// it, by its clock. The recipient discards a letter whose sender
+	// device was not active by then (CheckSentWhileActive, section 7.3).
+	Accepted uint64 `cbor:"accepted,omitempty"`
 }
 
 // SizeHint is an upper bound of the length of the item's CBOR encoding.
@@ -133,7 +151,10 @@ func (i *InboxItem) SizeHint() int {
 	if i.Domain != nil {
 		n += 96 + len(i.Domain.ID) + len(i.Domain.Domain) + len(i.Domain.Event)
 	}
-	n += 24 + len(i.ReportTag)
+	if i.Address != nil {
+		n += i.Address.SizeHint()
+	}
+	n += 24 + len(i.ReportTag) + 20 // the report tag and accepted
 	for _, a := range i.Acceptances {
 		n += 96 + len(a.V) + len(a.From) + len(a.To) + len(a.Office) + len(a.Tag)
 	}
@@ -154,6 +175,8 @@ func (i InboxItem) ID() []byte {
 		return i.Rebind.ID
 	case i.Domain != nil:
 		return i.Domain.ID
+	case i.Address != nil:
+		return i.Address.ID
 	}
 	return nil
 }

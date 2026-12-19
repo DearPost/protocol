@@ -1,16 +1,20 @@
 // Command dearpost-vectors writes the cross-implementation test vectors
 // (testvectors/v0.1.json, registration-v0.1.json, push-v0.1.json,
-// prekeys-v0.1.json, kt-v0.1.json, service-v0.1.json and oldmail-v0.1.json) and opens
-// envelopes, old email and push tokens sealed by other implementations.
+// prekeys-v0.1.json, kt-v0.1.json, service-v0.1.json, change-v0.1.json,
+// oldmail-v0.1.json, directory-v0.1.json and unknown-fields-v0.1.json) and opens envelopes, old email
+// and push tokens sealed by other implementations.
 //
 //	dearpost-vectors gen > ../testvectors/v0.1.json
 //	dearpost-vectors gen-registration > ../testvectors/registration-v0.1.json
 //	dearpost-vectors gen-kt [file]      (testvectors/kt-v0.1.json)
+//	dearpost-vectors gen-directory [file] (testvectors/directory-v0.1.json)
+//	dearpost-vectors gen-unknown > ../testvectors/unknown-fields-v0.1.json
 //	dearpost-vectors open <file with hex envelope>
 //	dearpost-vectors gen-push > ../testvectors/push-v0.1.json
 //	dearpost-vectors open-push <file with hex sealed push token>
 //	dearpost-vectors gen-prekeys > ../testvectors/prekeys-v0.1.json
 //	dearpost-vectors gen-service > ../testvectors/service-v0.1.json
+//	dearpost-vectors gen-change > ../testvectors/change-v0.1.json
 //	dearpost-vectors oldmail > ../testvectors/oldmail-v0.1.json
 //	dearpost-vectors open-old-email <file with hex envelope>
 package main
@@ -202,7 +206,7 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | oldmail | open-old-email <hexfile>")
+		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | oldmail | open-old-email <hexfile> | gen-role-mail")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -216,6 +220,14 @@ func main() {
 			path = os.Args[2]
 		}
 		genKTFile(path)
+	case "gen-unknown":
+		genUnknown()
+	case "gen-directory":
+		path := ""
+		if len(os.Args) > 2 {
+			path = os.Args[2]
+		}
+		genDirectoryFile(path)
 	case "open":
 		open(os.Args[2])
 	case "gen-push":
@@ -224,12 +236,16 @@ func main() {
 		openPush(os.Args[2])
 	case "gen-service":
 		genService()
+	case "gen-change":
+		genChange()
 	case "gen-prekeys":
 		genPrekeys()
 	case "oldmail":
 		genOldMail()
 	case "open-old-email":
 		openOldMail(os.Args[2])
+	case "gen-role-mail":
+		genRoleMail()
 	default:
 		os.Exit(2)
 	}

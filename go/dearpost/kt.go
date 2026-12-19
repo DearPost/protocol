@@ -36,14 +36,46 @@ type TreeHead struct {
 	Root   []byte `cbor:"root"`
 	VRFKey []byte `cbor:"vrf_key"`
 	Prev   []byte `cbor:"prev"`
+
+	rcv received // as received, while unchanged (received.go)
 }
 
-// CheckShape validates field sizes.
+type treeHeadFields TreeHead
+
+// UnmarshalCBOR decodes a tree head and keeps it as received: its chain
+// value covers it as the log encoded it (section 16.5).
+func (h *TreeHead) UnmarshalCBOR(data []byte) error {
+	var f treeHeadFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*h = TreeHead(f)
+	h.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received tree head as it was received.
+func (h TreeHead) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(h.rcv, treeHeadFields(h))
+}
+
+// asReceived returns the bytes h was decoded from, or nil if it was
+// built here or changed since.
+func (h TreeHead) asReceived() []byte { return receivedBytes(h.rcv, treeHeadFields(h)) }
+
+// MaxKTEpoch is the highest epoch of a log, 2^63 - 1, so that clients with
+// signed 64-bit integers hold every epoch. A post office never publishes a
+// later one, and a head, checkpoint or promise of a later one does not
+// verify (section 16.5).
+const MaxKTEpoch = 1<<63 - 1
+
+// CheckShape validates field sizes and the epoch.
 func (h TreeHead) CheckShape() error {
 	if h.V != Version {
 		return fmt.Errorf("dearpost: unsupported tree head version %q", h.V)
 	}
-	if h.Log == "" || len(h.Root) != KTHashSize || len(h.VRFKey) != KTVRFKeySize || len(h.Prev) != KTHashSize {
+	if h.Log == "" || len(h.Root) != KTHashSize || len(h.VRFKey) != KTVRFKeySize || len(h.Prev) != KTHashSize || h.Epoch > MaxKTEpoch {
 		return errors.New("dearpost: malformed tree head")
 	}
 	return nil
@@ -81,7 +113,7 @@ func SignCheckpoint(domainKey *SigningKey, c Checkpoint) (HybridSignature, error
 
 // VerifyCheckpoint checks the log's signature on a checkpoint.
 func VerifyCheckpoint(domainKey HybridPublicKey, c Checkpoint, sig HybridSignature) error {
-	if len(c.Chain) != KTHashSize {
+	if len(c.Chain) != KTHashSize || c.Epoch > MaxKTEpoch {
 		return errors.New("dearpost: malformed checkpoint")
 	}
 	return verifyObject(domainKey, TypeKTCheckpoint, c, sig)
@@ -176,7 +208,32 @@ type PendingBinding struct {
 	History []byte          `cbor:"history"`
 	Epoch   uint64          `cbor:"epoch"`
 	Sig     HybridSignature `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type pendingBindingFields PendingBinding
+
+// UnmarshalCBOR decodes a pending binding and keeps it as received.
+func (p *PendingBinding) UnmarshalCBOR(data []byte) error {
+	var f pendingBindingFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*p = PendingBinding(f)
+	p.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received pending binding as it was received.
+func (p PendingBinding) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(p.rcv, pendingBindingFields(p))
+}
+
+// asReceived returns the bytes p was decoded from, or nil if it was
+// built here or changed since.
+func (p PendingBinding) asReceived() []byte { return receivedBytes(p.rcv, pendingBindingFields(p)) }
 
 func (p PendingBinding) unsigned() any {
 	return struct {
@@ -191,6 +248,7 @@ func (p PendingBinding) unsigned() any {
 
 // Sign signs the promise with the log's domain key.
 func (p *PendingBinding) Sign(domainKey *SigningKey) error {
+	p.rcv = received{}
 	sig, err := signObject(domainKey, TypeKTPending, p.unsigned())
 	p.Sig = sig
 	return err
@@ -198,10 +256,10 @@ func (p *PendingBinding) Sign(domainKey *SigningKey) error {
 
 // Verify checks the promise's shape and signature.
 func (p PendingBinding) Verify(domainKey HybridPublicKey) error {
-	if len(p.Index) != KTHashSize || len(p.History) != KTHashSize || p.Version == 0 {
+	if len(p.Index) != KTHashSize || len(p.History) != KTHashSize || p.Version == 0 || p.Epoch > MaxKTEpoch {
 		return errors.New("dearpost: malformed pending binding")
 	}
-	return verifyObject(domainKey, TypeKTPending, p.unsigned(), p.Sig)
+	return verifySigned(domainKey, TypeKTPending, p.asReceived(), "sig", p.unsigned, p.Sig)
 }
 
 // KTLeaf is the content of a leaf (section 16.3).
@@ -229,7 +287,32 @@ type KTSteps struct {
 	Base    []byte          `cbor:"base"`
 	Steps   []KTStep        `cbor:"steps"` // versions Version+1 .. leaf.version-1
 	Sig     HybridSignature `cbor:"sig"`
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type ktStepsFields KTSteps
+
+// UnmarshalCBOR decodes a step list and keeps it as received.
+func (s *KTSteps) UnmarshalCBOR(data []byte) error {
+	var f ktStepsFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*s = KTSteps(f)
+	s.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received step list as it was received.
+func (s KTSteps) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(s.rcv, ktStepsFields(s))
+}
+
+// asReceived returns the bytes s was decoded from, or nil if it was
+// built here or changed since.
+func (s KTSteps) asReceived() []byte { return receivedBytes(s.rcv, ktStepsFields(s)) }
 
 func (s KTSteps) unsigned() any {
 	steps := s.Steps
@@ -249,6 +332,7 @@ func (s KTSteps) unsigned() any {
 
 // Sign signs the steps with the log's domain key.
 func (s *KTSteps) Sign(domainKey *SigningKey) error {
+	s.rcv = received{}
 	sig, err := signObject(domainKey, TypeKTSteps, s.unsigned())
 	s.Sig = sig
 	return err
@@ -264,7 +348,7 @@ func (s KTSteps) Verify(domainKey HybridPublicKey) error {
 			return errors.New("dearpost: malformed key transparency steps")
 		}
 	}
-	return verifyObject(domainKey, TypeKTSteps, s.unsigned(), s.Sig)
+	return verifySigned(domainKey, TypeKTSteps, s.asReceived(), "sig", s.unsigned, s.Sig)
 }
 
 // MaxKTSteps is the most steps one KTSteps carries: the versions of 30
@@ -345,7 +429,32 @@ type KTWitnessReport struct {
 	// Evidence is the newest evidence of misbehaviour the witness keeps.
 	Evidence []KTEvidence    `cbor:"evidence"`
 	Sig      HybridSignature `cbor:"sig"` // by the witness domain key, object type "kt-witness-report"
+
+	rcv received // as received, while unchanged (received.go)
 }
+
+type ktWitnessReportFields KTWitnessReport
+
+// UnmarshalCBOR decodes a witness report and keeps it as received.
+func (r *KTWitnessReport) UnmarshalCBOR(data []byte) error {
+	var f ktWitnessReportFields
+	rcv, err := decodeReceived(data, &f)
+	if err != nil {
+		return err
+	}
+	*r = KTWitnessReport(f)
+	r.rcv = rcv
+	return nil
+}
+
+// MarshalCBOR encodes a received witness report as it was received.
+func (r KTWitnessReport) MarshalCBOR() ([]byte, error) {
+	return marshalReceived(r.rcv, ktWitnessReportFields(r))
+}
+
+// asReceived returns the bytes r was decoded from, or nil if it was
+// built here or changed since.
+func (r KTWitnessReport) asReceived() []byte { return receivedBytes(r.rcv, ktWitnessReportFields(r)) }
 
 type unsignedReport struct {
 	Witness  string       `cbor:"witness"`
@@ -363,6 +472,7 @@ func (r KTWitnessReport) unsigned() unsignedReport {
 
 // Sign signs the report with the witness's domain key.
 func (r *KTWitnessReport) Sign(witnessKey *SigningKey) error {
+	r.rcv = received{}
 	sig, err := signObject(witnessKey, TypeKTReport, r.unsigned())
 	r.Sig = sig
 	return err
@@ -370,7 +480,7 @@ func (r *KTWitnessReport) Sign(witnessKey *SigningKey) error {
 
 // Verify checks the report's signature under the witness's domain key.
 func (r KTWitnessReport) Verify(witnessKey HybridPublicKey) error {
-	return verifyObject(witnessKey, TypeKTReport, r.unsigned(), r.Sig)
+	return verifySigned(witnessKey, TypeKTReport, r.asReceived(), "sig", func() any { return r.unsigned() }, r.Sig)
 }
 
 // KTStall is an update a log withholds: the first missing epoch, since
@@ -464,9 +574,9 @@ func KTSignedBytes(objectType string, obj any) ([]byte, error) {
 	case Checkpoint:
 		return SignedBytes(objectType, o)
 	case PendingBinding:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case KTSteps:
-		return SignedBytes(objectType, o.unsigned())
+		return signedBytesFor(objectType, o.asReceived(), "sig", o.unsigned)
 	case Cosignature:
 		return nil, errors.New("dearpost: pass the checkpoint and witness to CosignedBytes")
 	default:

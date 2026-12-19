@@ -8,8 +8,8 @@ import (
 	"github.com/DearPost/protocol/go/dearpost"
 )
 
-// Regression tests for misbehaviour that earlier versions of this package
-// let through, each named after the rule that now stops it.
+// Misbehaviour that a log must not get past a client: each attack here
+// is named after the rule that stops it.
 
 // A promise must fall due soon: a forged version promised for a far epoch
 // would otherwise be accepted and never checked (section 16.6).
@@ -285,7 +285,7 @@ func TestBadChain(t *testing.T) {
 // A head counts only with cosignatures of a strict majority of the
 // office's listed witnesses (section 16.9).
 func TestMajority(t *testing.T) {
-	for n, want := range map[int]int{0: 2, 1: 2, 2: 2, 3: 2, 4: 3, 5: 3, 6: 4} {
+	for n, want := range map[int]int{0: 1, 1: 1, 2: 2, 3: 2, 4: 3, 5: 3, 6: 4} {
 		if got := Majority(n); got != want {
 			t.Errorf("Majority(%d) = %d, want %d", n, got, want)
 		}
@@ -302,7 +302,7 @@ func TestMajority(t *testing.T) {
 	}
 	pol := WitnessPolicy{Keys: keys, Quorum: Majority(len(keys))}
 	v := f.verifier()
-	v.Policy = func(string) Policy { return Policy{Require: true, Witnesses: pol} }
+	v.Policy = func(string) Policy { return Policy{Witnesses: pol} }
 	rec, p := f.log.lookup(anna.address, 0)
 	cp := p.Head.Head.Checkpoint()
 	for _, w := range []string{"w1.org", "w2.org"} {
@@ -319,6 +319,35 @@ func TestMajority(t *testing.T) {
 	}
 }
 
+// An office the directory lists with one witness needs that witness's
+// cosignature, and no other witness's counts in its place (section 16.9).
+func TestMajorityOfOne(t *testing.T) {
+	f := newFixture(t)
+	anna := newPerson(t, "anna@example.org", f.now)
+	f.log.put(anna.next(t))
+	f.tick()
+	listed, _ := dearpost.NewSigningKey()
+	other, _ := dearpost.NewSigningKey()
+	keys := map[string]dearpost.HybridPublicKey{"w1.org": listed.Public()}
+	v := f.verifier()
+	v.Policy = func(string) Policy { return Policy{Witnesses: WitnessPolicy{Keys: keys, Quorum: Majority(len(keys))}} }
+	rec, p := f.log.lookup(anna.address, 0)
+	if _, err := v.VerifyLookup(anna.address, rec, p); !errors.Is(err, ErrWitnesses) {
+		t.Fatalf("head without a cosignature accepted: %v", err)
+	}
+	cp := p.Head.Head.Checkpoint()
+	c, _ := dearpost.Cosign(other, "w2.org", cp)
+	p.Head.Cosigs = append(p.Head.Cosigs, c)
+	if _, err := v.VerifyLookup(anna.address, rec, p); !errors.Is(err, ErrWitnesses) {
+		t.Fatalf("cosignature of a witness not listed for the office counted: %v", err)
+	}
+	c, _ = dearpost.Cosign(listed, "w1.org", cp)
+	p.Head.Cosigs = append(p.Head.Cosigs, c)
+	if _, err := v.VerifyLookup(anna.address, rec, p); err != nil {
+		t.Fatalf("one of one: %v", err)
+	}
+}
+
 // The directory's fingerprint of the domain key replaces trust on first
 // use (section 16.1).
 func TestDirectoryFingerprint(t *testing.T) {
@@ -328,12 +357,12 @@ func TestDirectoryFingerprint(t *testing.T) {
 	f.tick()
 	other, _ := dearpost.NewSigningKey()
 	v := f.verifier()
-	v.Policy = func(string) Policy { return Policy{Require: true, DomainKeyFingerprint: other.Public().Fingerprint()} }
+	v.Policy = func(string) Policy { return Policy{DomainKeyFingerprint: other.Public().Fingerprint()} }
 	rec, p := f.log.lookup(anna.address, 0)
 	if _, err := v.VerifyLookup(anna.address, rec, p); !errors.Is(err, ErrPinMismatch) {
 		t.Fatalf("key that the directory does not list accepted: %v", err)
 	}
-	v.Policy = func(string) Policy { return Policy{Require: true, DomainKeyFingerprint: f.key.Public().Fingerprint()} }
+	v.Policy = func(string) Policy { return Policy{DomainKeyFingerprint: f.key.Public().Fingerprint()} }
 	if _, err := v.VerifyLookup(anna.address, rec, p); err != nil {
 		t.Fatal(err)
 	}

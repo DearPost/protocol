@@ -29,6 +29,9 @@ type testLog struct {
 	gen  uint64
 }
 
+// id names the log in a client's state.
+func (l *testLog) id() string { return logID(l.name, l.key.Public().Fingerprint()) }
+
 type version struct {
 	rec     dearpost.AddressRecord
 	epoch   uint64

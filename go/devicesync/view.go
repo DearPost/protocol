@@ -3,6 +3,7 @@ package devicesync
 import (
 	"bytes"
 	"encoding/hex"
+	"slices"
 	"sort"
 
 	"github.com/fxamacker/cbor/v2"
@@ -25,10 +26,15 @@ const (
 	SectionHidden   = "hidden"
 )
 
-// ContactView is what a device shows and acts on for one address
+// ContactView is what a device shows and acts on for one contact
 // (SYNC.md 7.2). Fingerprints are lowercase hex.
 type ContactView struct {
-	Address  string `json:"address"`
+	// Address is where letters to the contact go now.
+	Address string `json:"address"`
+	// FormerAddresses are the contact's other addresses, in text order
+	// (SYNC.md 6.8).
+	FormerAddresses []string `json:"former_addresses"`
+
 	Name     string `json:"name"`
 	Relation string `json:"relation"`
 	// Current is the key letters are sealed to and trusted from; empty: none.
@@ -74,18 +80,17 @@ type DeviceView struct {
 	Name string `json:"name"`
 }
 
-// Schedule is the delivery hour.
-type Schedule struct {
-	Every uint64 `json:"every" cbor:"every"`
-	At    uint64 `json:"at" cbor:"at"`
-}
-
 // View is everything a device derives from a state.
 type View struct {
 	Contacts []ContactView `json:"contacts"`
 	Letters  []LetterView  `json:"letters"`
 	Devices  []DeviceView  `json:"devices"`
-	Schedule *Schedule     `json:"schedule"`
+	// Schedule is the owner's choice of the delivery hour, or nil: the
+	// device uses DefaultSchedule.
+	Schedule *Schedule `json:"schedule"`
+	// OwnAddresses are the owner's addresses, the present one first, if
+	// the owner ever changed the address (SYNC.md 6.9).
+	OwnAddresses []string `json:"own_addresses"`
 }
 
 // Visible tells whether a letter may be shown on this device now: it is
@@ -135,7 +140,7 @@ func (s *State) Filter(vis Visible) *State {
 			if k.Mail != nil && !vis(k.Mail.Via) && !signed[addr][fp] {
 				k.Mail = nil
 			}
-			if k.Mail == nil && k.Look == nil && k.Person == nil && k.Invite == nil && k.Verdict == nil && len(k.Ext) == 0 {
+			if k.Mail == nil && k.Look == nil && k.Found == nil && k.Person == nil && k.Invite == nil && k.Verdict == nil && len(k.Ext) == 0 {
 				delete(c.Keys, fp)
 			}
 		}
@@ -196,17 +201,13 @@ type keyInfo struct {
 }
 
 // validClaims are the answers to the owner's invitations that vouch for
-// address: the first answer, within InvitationWindow of the invitation.
-func validClaims(s *State, address string) []*Invitation {
+// a contact: the first answer to each, within InvitationWindow of it.
+func validClaims(s *State, addrs []string) []*Invitation {
 	var toks []Token
 	for tok, inv := range s.Invitations {
-		if inv.Claim == nil || inv.Created == nil || inv.Claim.Address != address {
-			continue
+		if inv.answered() && slices.Contains(addrs, inv.Claim.Address) {
+			toks = append(toks, tok)
 		}
-		if inv.Claim.T > *inv.Created+InvitationWindow {
-			continue
-		}
-		toks = append(toks, tok)
 	}
 	// Earliest answer first; equal answers by token.
 	sort.Slice(toks, func(i, j int) bool {
@@ -223,7 +224,7 @@ func validClaims(s *State, address string) []*Invitation {
 	return out
 }
 
-// analysis is the derivation of one address, kept for the invariant checks.
+// analysis is the derivation of one contact, kept for the invariant checks.
 type analysis struct {
 	view     ContactView
 	statuses map[Fingerprint]string
@@ -231,16 +232,15 @@ type analysis struct {
 	retiredAt map[Fingerprint]Stamp
 	present   bool
 	infos     map[Fingerprint]*keyInfo
+	who       *person
 	current   *keyInfo
 	pending   []*keyInfo
 	blocked   bool
+	// byKeys: the contact is blocked only because blocked keys signed all
+	// its letters; blockedBy are the addresses whose blocks those are.
+	byKeys    bool
+	blockedBy []string
 	scanAt    Stamp
-}
-
-// contactView derives the view of one address from a filtered state.
-func contactView(s *State, address string, c *Contact) (ContactView, map[Fingerprint]string, bool) {
-	a := analyze(s, address, c)
-	return a.view, a.statuses, a.present
 }
 
 // trusts reports whether a letter signed by fp and received at received
@@ -256,12 +256,24 @@ func (a *analysis) trusts(fp Fingerprint, received Stamp) bool {
 	return false
 }
 
-func analyze(s *State, address string, c *Contact) *analysis {
-	if c == nil {
-		c = &Contact{}
+// seenKeys are the keys the owner trusted as this contact's and that were
+// seen: letters they sign come from this person.
+func (a *analysis) seenKeys() []Fingerprint {
+	var out []Fingerprint
+	for fp, st := range a.statuses {
+		if (st == StatusCurrent || st == StatusRetired) && a.infos[fp].observed {
+			out = append(out, fp)
+		}
 	}
-	claims := validClaims(s, address)
-	v := ContactView{Address: address, Name: textOf(c.Name), Keys: map[string]string{}, Pending: []string{}}
+	return out
+}
+
+// analyze derives one contact from a filtered state. p are the people of
+// that state.
+func analyze(s *State, p *people, who *person) *analysis {
+	c, blocked := who.facts(s)
+	claims := validClaims(s, who.addrs)
+	v := ContactView{FormerAddresses: []string{}, Name: textOf(c.Name), Keys: map[string]string{}, Pending: []string{}}
 
 	// An answer to an invitation makes the address a contact as of the
 	// invitation's creation, so a later decision of the owner wins. It
@@ -273,7 +285,6 @@ func analyze(s *State, address string, c *Contact) *analysis {
 			v.FormerEmail = *inv.OldEmail
 		}
 	}
-	blocked := c.isBlocked()
 	switch {
 	case blocked:
 		v.Relation = RelationBlocked
@@ -322,7 +333,7 @@ func analyze(s *State, address string, c *Contact) *analysis {
 
 	for fp, k := range infos {
 		e := k.entry
-		verdict := joinDecision(e.Verdict, derived[fp], verdictStrength)
+		verdict := joinDecision(joinDecision(e.Verdict, derived[fp], verdictStrength), who.outside[fp], verdictStrength)
 		k.verdict, k.rank = verdict.value(), verdict.stamp()
 		if e.scanCounts() || e.Invite != nil {
 			k.vouched = true
@@ -341,7 +352,12 @@ func analyze(s *State, address string, c *Contact) *analysis {
 		if e.Look != nil && (!k.observed || *e.Look < k.first) {
 			k.observed, k.first = true, *e.Look
 		}
-		k.activity = max(k.first, ptrStamp(e.Person), ptrStamp(e.Invite), verdict.stamp(), claimAt[fp])
+		k.activity = max(k.first, ptrStamp(e.Person), ptrStamp(e.Invite), claimAt[fp])
+		if k.verdict == VerdictAccept {
+			// Refusing or retiring a key is no sign of it: it must not
+			// bring back an earlier comparison the owner's decision missed.
+			k.activity = max(k.activity, k.rank)
+		}
 		if e.Mail != nil {
 			k.activity = max(k.activity, e.Mail.T)
 		}
@@ -448,15 +464,101 @@ func analyze(s *State, address string, c *Contact) *analysis {
 		v.Pending = append(v.Pending, hex.EncodeToString(k.fp[:]))
 	}
 	v.Warning = len(pending) > 0
+	var currentKey *Fingerprint
 	if current != nil {
+		currentKey = &current.fp
 		v.Current = hex.EncodeToString(current.fp[:])
 		v.Awaiting = !current.observed
 		v.Verified = current.entry.scanCounts()
 		v.InvitationMatched = current.invited
 	}
+	v.Address = p.present(who, currentKey, statuses)
+	for _, a := range who.addrs {
+		if a != v.Address {
+			v.FormerAddresses = append(v.FormerAddresses, a)
+		}
+	}
+	sort.Strings(v.FormerAddresses)
 	present := len(statuses) > 0 || relation != nil || c.Blocked != nil || c.Name != nil || c.AnswerToken != nil
-	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, present: present, infos: infos, current: current, pending: pending,
+	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, present: present, infos: infos, who: who, current: current, pending: pending,
 		blocked: blocked, scanAt: scanAt}
+}
+
+// mailKeys are the keys that signed a letter from any of the addresses.
+func mailKeys(s *State, addrs []string) map[Fingerprint]bool {
+	out := map[Fingerprint]bool{}
+	for _, x := range addrs {
+		if c := s.Contacts[x]; c != nil {
+			for fp, k := range c.Keys {
+				if k.Mail != nil {
+					out[fp] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// analyze derives every contact, by each of its addresses, and the blocked
+// keys (SYNC.md 6.8).
+func (p *people) analyze(s *State) map[string]*analysis {
+	out := map[string]*analysis{}
+	var homes []*analysis
+	for addr, who := range p.contacts {
+		if out[addr] != nil {
+			continue
+		}
+		a := analyze(s, p, who)
+		homes = append(homes, a)
+		for _, x := range who.addrs {
+			out[x] = a
+		}
+	}
+	// The keys of a blocked contact: each it trusts that a letter, a lookup
+	// or an answer showed, and each that signed a letter from one of its
+	// addresses, whatever the owner decided about it later.
+	p.blockedKeys = map[Fingerprint]bool{}
+	keysOf := map[*analysis]map[Fingerprint]bool{}
+	for _, a := range homes {
+		if !a.blocked {
+			continue
+		}
+		keys := mailKeys(s, a.who.addrs)
+		for _, fp := range a.seenKeys() {
+			keys[fp] = true
+		}
+		for fp := range keys {
+			p.blockedKeys[fp] = true
+		}
+		keysOf[a] = keys
+	}
+	// A contact without a current key whose letters blocked keys signed,
+	// all of them, is blocked too: refusing the key of a blocked person
+	// does not unblock the addresses it wrote from.
+	for _, a := range homes {
+		mail := mailKeys(s, a.who.addrs)
+		if a.blocked || a.current != nil || len(mail) == 0 {
+			continue
+		}
+		all := true
+		for fp := range mail {
+			all = all && p.blockedKeys[fp]
+		}
+		if !all {
+			continue
+		}
+		a.blocked, a.byKeys, a.view.Relation = true, true, RelationBlocked
+		for b, keys := range keysOf {
+			for fp := range mail {
+				if keys[fp] {
+					a.blockedBy = append(a.blockedBy, b.who.addrs...)
+					break
+				}
+			}
+		}
+		slices.Sort(a.blockedBy)
+	}
+	return out
 }
 
 // ViewOf derives what a device shows and acts on from a state, leaving out
@@ -464,20 +566,11 @@ func analyze(s *State, address string, c *Contact) *analysis {
 func ViewOf(state *State, vis Visible) View {
 	s := state.Filter(vis)
 	out := View{Contacts: []ContactView{}, Letters: []LetterView{}, Devices: []DeviceView{}}
-	addrs := map[string]bool{}
-	for a := range s.Contacts {
-		addrs[a] = true
-	}
-	for _, inv := range s.Invitations {
-		if inv.Claim != nil {
-			addrs[inv.Claim.Address] = true
-		}
-	}
-	analyses := map[string]*analysis{}
-	for addr := range addrs {
-		a := analyze(s, addr, s.Contacts[addr])
-		analyses[addr] = a
-		if a.present {
+	people := peopleOf(s)
+	analyses := people.analyze(s)
+	blockedKeys := people.blockedKeys
+	for addr, a := range analyses {
+		if a.present && addr == a.who.home() {
 			out.Contacts = append(out.Contacts, a.view)
 		}
 	}
@@ -501,7 +594,11 @@ func ViewOf(state *State, vis Visible) View {
 			}
 			trusted := a != nil && l.Head.Sender != nil && !l.RevokedDevice && a.trusts(*l.Head.Sender, ptrStamp(l.Received))
 			switch {
-			case rel == RelationBlocked:
+			case rel == RelationBlocked || !trusted && l.Head.Sender != nil && blockedKeys[*l.Head.Sender]:
+				// A block holds for the person, whatever address they
+				// write from. Another contact's trusted letters are not
+				// touched: a thief's blocked address hides no letter the
+				// person wrote with the same key before.
 				lv.Section = SectionHidden
 			case trusted && rel == RelationContact:
 				lv.Section, lv.Photos = SectionMailbox, true
@@ -520,18 +617,19 @@ func ViewOf(state *State, vis Visible) View {
 	}
 	sort.Slice(out.Devices, func(i, j int) bool { return out.Devices[i].ID < out.Devices[j].ID })
 	if s.Settings != nil && s.Settings.Schedule != nil {
-		var sch Schedule
-		if err := cbor.Unmarshal(s.Settings.Schedule.V, &sch); err == nil {
+		if sch, err := ParseSchedule(s.Settings.Schedule.V); err == nil {
 			out.Schedule = &sch
 		}
 	}
+	out.OwnAddresses = ownAddresses(s)
 	return out
 }
 
-// Contact returns the view of one address, or false if it has none.
+// Contact returns the contact with the address, its present one or a
+// former one, or false if there is none.
 func (v View) Contact(address string) (ContactView, bool) {
 	for _, c := range v.Contacts {
-		if c.Address == address {
+		if c.Address == address || slices.Contains(c.FormerAddresses, address) {
 			return c, true
 		}
 	}
