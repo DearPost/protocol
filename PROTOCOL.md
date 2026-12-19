@@ -128,6 +128,7 @@ A post office MUST reserve on every domain it serves the names required for mail
 On its own domains a post office SHOULD also reserve:
 
 - names it uses for its own service, such as `admin`, `support`, `noreply` and `mailer-daemon`;
+- names people type in tests and examples, such as `test`, `demo`, `example` and `user`, with digits around them too (`test1`, `demo-2024`): letters sent to such an address would go to whoever held it;
 - its own name and the names of its project, together with names that contain them or are made to look like them (`dear-p0st`, `anna.dearpost`, `deaarpost`, `dearpots`, `clearpost`): after folding (below), one doubled letter, one swap of two adjacent letters, or `vv` and `cl` read as `w` and `d`, anywhere in the name. Other one-letter changes make ordinary words (`fruit`, `nearpost`, `wroteme`) and are not reserved;
 - addresses that already exist as ordinary mailboxes on a mail server in front of it ([section 12](#12-old-email));
 - a short list of slurs.
@@ -136,7 +137,7 @@ On a domain hosted for its owner ([section 5.3](#53-domains-hosted-for-their-own
 
 Reserved names are compared after folding look-alike characters: `.`, `-` and `_` are ignored, and `0`, `1`, `i`, `3`, `4`, `5`, `7` and `rn` count as `o`, `l`, `l`, `e`, `a`, `s`, `t` and `m`. So `p0stmaster` and `no_reply` are reserved too.
 
-Mail operation, service and project names and slurs are public rules: anyone can read them in a post office's code, and a name they reserve is answered with `409 name-reserved` at any step of a registration. Other names a post office keeps, such as the mailboxes on a mail server in front of it or names its operator holds for people, are private. A post office answers them only to a request that is signed in and attested, exactly as it answers an issued name (`409 name-taken`: the same status, body and headers, after the same work). The answer does not tell a kept name from an issued one, but a lookup does ([section 9.3](#93-look-up-an-address)): an issued address is found, a kept name is not. So whoever has the genuine app and an account can learn of one name at a time whether it is kept. What protects the list of kept names is the cost of each such answer: a request attested by the app on a real device, an Apple or Google account, and the few refused names each account gets a day ([section 9.1](#91-registration)). The operator lets the person a name is kept for register it with a one-time grant ([section 9.1](#91-registration)).
+Mail operation, service, test and project names and slurs are public rules: anyone can read them in a post office's code, and a name they reserve is answered with `409 name-reserved` at any step of a registration. Other names a post office keeps, such as the mailboxes on a mail server in front of it or names its operator holds for people, are private. A post office answers them only to a request that is signed in and attested, exactly as it answers an issued name (`409 name-taken`: the same status, body and headers, after the same work). The answer does not tell a kept name from an issued one, but a lookup does ([section 9.3](#93-look-up-an-address)): an issued address is found, a kept name is not. So whoever has the genuine app and an account can learn of one name at a time whether it is kept. What protects the list of kept names is the cost of each such answer: a request attested by the app on a real device, an Apple or Google account, and the few refused names each account gets a day ([section 9.1](#91-registration)). The operator lets the person a name is kept for register it with a one-time grant ([section 9.1](#91-registration)).
 
 ### 4.3. No reuse
 
@@ -1365,7 +1366,7 @@ A post office decides on every recipient at the SMTP `RCPT` stage, or when a fro
 5. **Old email turned off.** If the settings say `"old_email": false`, the recipient is refused with `550 5.7.1` and the refusal text: in the owner's language (the exact tag, then its primary subtag, then English), naming the address and ending with an invitation link ([section 7.5](#75-invitations)) without a token, which carries the address and the fingerprint of its identity key. For example:
 
    ```
-   550 5.7.1 anna@writeme.here receives letters only through DearPost, calm mail for the people you care about, where only the recipient can read a letter. Write there, it is free: https://dearpost.app/invite#o2dhZGRyZXNz...
+   550 5.7.1 anna@example.org receives letters only through DearPost, calm mail for the people you care about, where only the recipient can read a letter. Write there, it is free: https://dearpost.app/invite#o2dhZGRyZXNz...
    ```
 
    SMTP replies are US-ASCII ([RFC 5321, section 4.2](https://www.rfc-editor.org/rfc/rfc5321#section-4.2); [RFC 6531, section 3.7.4.2](https://www.rfc-editor.org/rfc/rfc6531#section-3.7.4.2)), so languages in other scripts are written in a common Latin transliteration.
