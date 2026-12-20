@@ -540,7 +540,8 @@ A letter is shown when the device holds its head and content, it is not deleted,
 
 | Type | Section |
 |---|---|
-| `old-email` | Old Email |
+| `old-email`, from an address the owner blocked | not shown: the post office's block list covers envelopes, not old email |
+| `old-email`, otherwise | Old Email |
 | `returned` | Returned, with photos and its `earlier_copy` and `may_have_arrived` marks |
 | `letter`, sender is a blocked contact, or not trusted and signed by a blocked key (section 6.8) | not shown |
 | `letter`, trusted, sender is a contact | Mailbox, with photos |

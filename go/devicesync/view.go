@@ -583,7 +583,13 @@ func ViewOf(state *State, vis Visible) View {
 		lv := LetterView{ID: hex.EncodeToString(id[:]), Opened: l.Opened, EarlierCopy: l.EarlierCopy, MayHaveArrived: l.MayHaveArrived}
 		switch l.Head.Type {
 		case TypeOldEmail:
-			lv.Section = SectionOldEmail
+			// Old email from an address the owner blocked is not shown:
+			// the post office cannot refuse it by the block list.
+			if a := analyses[l.Head.From]; a != nil && a.view.Relation == RelationBlocked {
+				lv.Section = SectionHidden
+			} else {
+				lv.Section = SectionOldEmail
+			}
 		case TypeReturned:
 			lv.Section, lv.Photos = SectionReturned, true
 		case TypeLetter:
