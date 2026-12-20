@@ -21,7 +21,7 @@ The Go packages and commands in `go/`:
 | `dearpost` | Protocol objects and cryptography: letters and envelopes, old email sealed by a post office, acceptances that tell replies from first letters, reports, address settings and the post office directory. |
 | `kt` | Key transparency ([PROTOCOL.md, section 16](PROTOCOL.md#16-key-transparency)): the sparse Merkle tree and its proofs, head rules, the sender's verifier, the owner's monitor, the witness's audit of an epoch, gossip checks and evidence. |
 | `vrf` | ECVRF-EDWARDS25519-SHA512-TAI (RFC 9381), tested against the RFC's vectors. |
-| `devicesync` | The state a person's devices share and merge, its encoding and the local network transport (SYNC.md). |
+| `devicesync` | The state a person's devices share and merge, and its encoding (SYNC.md). It has no I/O; the clients implement the transport, and the package holds only its key schedule, for the transport vectors. |
 | `client` | A simple client that verifies every lookup against the log before it seals a letter, and keeps what it verified in a file (`LoadKT`). `DirectoryKeeper` fetches and keeps the post office directory as apps do. |
 | `conformance` | The checks that `dearpost-conformance` runs against a post office (below). |
 | `cmd/dearpost-directory` | Builds, signs, verifies and shows the post office directory, and checks its source. |
@@ -59,7 +59,7 @@ cd go && go test ./...
 cd go && go run ./cmd/dearpost-smoke -a http://localhost:8081 -a-domain a.test -b http://localhost:8082 -b-domain b.test
 ```
 
-`dearpost-conformance` checks a running post office against the specification ([PROTOCOL.md, section 17](PROTOCOL.md#17-versioning-and-conformance)). The maintainers check every post office that applies to the directory with it. By default it only reads. With `-write` and the operator's grants of two test names it also registers them, exchanges letters (with another post office too, if `-reference` names one) and asks for their deletion:
+`dearpost-conformance` checks a running post office against the specification ([PROTOCOL.md, section 17](PROTOCOL.md#17-versioning-and-conformance)). The maintainers check every post office that applies to the directory with it. By default it only reads. With `-write` and the operator's grants of two test names, or on a post office with open registration, it also registers them, exchanges letters (with another post office too, if `-reference` names one) and asks for their deletion:
 
 ```bash
 cd go && go run ./cmd/dearpost-conformance -domain example.org
