@@ -2825,7 +2825,7 @@ A log can lose its state, for example when a post office is restored from an old
 
   It also keeps the generation, epoch, time and chain of the latest head it signed outside the store it could restore from a backup (the reference post office: a file next to its database, written durably before the head leaves it), and publishes nothing while its log lacks that head or has another one at its epoch; this holds without witnesses, too. A new generation starts no earlier than that head.
 
-  A post office that lost its store but kept its keys MUST NOT start generation 0 again: its log published heads under those keys, and it starts the generation above the last one it published, which the kept head names (or, without it, the heads its witnesses report). A new generation is started only by the operator ([the postoffice README](https://github.com/DearPost/postoffice#key-transparency)); giving the post office a new domain key in place of a lost one is such a decision too.
+  A post office that lost its store but kept its keys MUST NOT start generation 0 again: its log published heads under those keys, and it starts the generation above the last one it published, which the kept head names (or, without it, the heads its witnesses report). A new generation is started only by the operator ([the postoffice documentation](https://github.com/DearPost/postoffice/blob/main/docs/key-transparency.md#losing-the-database)); giving the post office a new domain key in place of a lost one is such a decision too.
 
 Starting a generation is visible to every client and witness: it costs the post office the continuity of all its addresses in the eyes of their contacts, so it cannot hide a single change cheaply.
 
