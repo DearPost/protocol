@@ -17,6 +17,5 @@
   "witnesses": [
     "calmletters.net"
   ],
-  "independent_witnesses": false,
   "note": "One post office serves writeme.here, dearpost.org and fruity.email. Its API is https://dearpost.org and its key transparency log is writeme.here. Its witness, calmletters.net, is a post office of the same operator, run apart from it with a domain key of its own: it protects against a break-in on one post office, not against the operator."
 }

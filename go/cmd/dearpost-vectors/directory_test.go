@@ -91,8 +91,7 @@ func TestDirectoryVectors(t *testing.T) {
 		}
 		for i, o := range d.Offices {
 			want := v.Directory.Offices[i]
-			got := dirOfficeVec{Domain: o.Domains[0], Quorum: kt.Majority(len(o.Witnesses)), IndependentWitnesses: o.IndependentWitnesses,
-				WitnessesIndependent: d.WitnessesIndependent(o), ShowIndependent: d.Independent(o)}
+			got := dirOfficeVec{Domain: o.Domains[0], Quorum: kt.Majority(len(o.Witnesses))}
 			if got != want {
 				t.Errorf("office %s: %+v, want %+v", o.Domains[0], got, want)
 			}

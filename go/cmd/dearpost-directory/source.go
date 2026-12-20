@@ -27,7 +27,6 @@ type sourceOffice struct {
 	Limits               string   `json:"limits"`
 	AbuseContacts        []string `json:"abuse_contacts"`
 	Witnesses            []string `json:"witnesses"`
-	IndependentWitnesses *bool    `json:"independent_witnesses"`
 	// Note is for the people who read the source; the directory leaves it
 	// out.
 	Note string `json:"note,omitempty"`
@@ -43,9 +42,7 @@ type sourceWitness struct {
 
 // loadSource reads the source of a directory and checks it: each file as
 // written, the directory it makes (without its times) by the rules of
-// section 15.1, and that the maintainers call witnesses independent only
-// where the operators agree. It returns warnings about what is allowed but
-// unusual.
+// section 15.1. It returns warnings about what is allowed but unusual.
 func loadSource(dir string) (dearpost.Directory, []string, error) {
 	d := dearpost.Directory{V: dearpost.Version}
 	var warnings []string
@@ -67,7 +64,6 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 	if err != nil {
 		return d, nil, err
 	}
-	declared := map[string]bool{}
 	err = readFiles(filepath.Join(dir, "offices"), func(name string, data []byte) error {
 		var s sourceOffice
 		if err := decodeJSON(data, &s); err != nil {
@@ -76,9 +72,6 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 		if len(s.Domains) == 0 || name != s.Domains[0]+".json" {
 			return errors.New("the file of a post office must be named after its first domain")
 		}
-		if s.IndependentWitnesses == nil {
-			return errors.New("independent_witnesses is missing: say plainly whether the witnesses are independent")
-		}
 		fp, err := hexFingerprint(s.DomainKeyFingerprint)
 		if err != nil {
 			return fmt.Errorf("domain_key_fingerprint: %v", err)
@@ -86,9 +79,8 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 		d.Offices = append(d.Offices, dearpost.DirectoryOffice{
 			Domains: s.Domains, DomainKeyFingerprint: fp, Country: s.Country, Operator: s.Operator,
 			PrivacyPolicy: s.PrivacyPolicy, Limits: s.Limits, AbuseContacts: s.AbuseContacts,
-			Witnesses: s.Witnesses, IndependentWitnesses: *s.IndependentWitnesses,
+			Witnesses: s.Witnesses,
 		})
-		declared[s.Domains[0]] = *s.IndependentWitnesses
 		return nil
 	})
 	if err != nil {
@@ -108,12 +100,6 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 	for _, o := range d.Offices {
 		for _, w := range o.Witnesses {
 			used[w] = true
-		}
-		if o.IndependentWitnesses && !d.WitnessesIndependent(o) {
-			return d, nil, fmt.Errorf("%s: independent_witnesses is true, but fewer than 3 of its witnesses are run by at least 2 operators other than its own, or its own operator runs more of them than the others", o.Domains[0])
-		}
-		if !o.IndependentWitnesses && d.WitnessesIndependent(o) {
-			warnings = append(warnings, fmt.Sprintf("%s: the operators of its witnesses look independent, but independent_witnesses is false", o.Domains[0]))
 		}
 		if len(o.Witnesses) < 3 {
 			warnings = append(warnings, fmt.Sprintf("%s: %d witnesses; with fewer than 3, one witness that is away stops clients from accepting its new heads", o.Domains[0], len(o.Witnesses)))

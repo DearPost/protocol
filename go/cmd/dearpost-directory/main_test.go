@@ -72,7 +72,6 @@ func (w *world) office(primary string, fields map[string]any) {
 		"operator":               "Example Mail",
 		"privacy_policy":         "https://" + primary + "/privacy/",
 		"limits":                 "https://" + primary + "/limits/",
-		"independent_witnesses":  false,
 		"note":                   "A post office for tests.",
 	}
 	for k, v := range fields {
@@ -183,7 +182,7 @@ func TestBuildSignVerify(t *testing.T) {
 		t.Fatalf("verify: %s", out)
 	}
 	out = w.must("show", w.path("dir2.cbor"))
-	for _, s := range []string{"a.test, a2.test", "abuse@a2.test", "a head needs 1 of 1", "independent    no", "Example Mail"} {
+	for _, s := range []string{"a.test, a2.test", "abuse@a2.test", "a head needs 1 of 1", "Example Mail"} {
 		if !strings.Contains(out, s) {
 			t.Fatalf("show lacks %q:\n%s", s, out)
 		}
@@ -217,10 +216,7 @@ func TestCheckSource(t *testing.T) {
 			w.witness("c.test", "Other", w.offices["b.test"].Public())
 			w.office("b.test", map[string]any{"witnesses": []string{"c.test"}})
 		},
-		"independent claimed": func() {
-			w.office("b.test", map[string]any{"witnesses": []string{"a.test"}, "independent_witnesses": true})
-		},
-		"independent missing": func() {
+		"fields missing": func() {
 			w.write(filepath.Join("offices", "b.test.json"), map[string]any{"domains": []string{"b.test"}})
 		},
 		"file name": func() {
@@ -324,13 +320,7 @@ func TestDomainKey(t *testing.T) {
 
 // The source in this repository builds a valid directory.
 func TestRepositorySource(t *testing.T) {
-	d, _, err := loadSource(filepath.Join("..", "..", "..", "directory"))
-	if err != nil {
+	if _, _, err := loadSource(filepath.Join("..", "..", "..", "directory")); err != nil {
 		t.Fatal(err)
-	}
-	for _, o := range d.Offices {
-		if o.IndependentWitnesses {
-			t.Errorf("%s: independent witnesses", o.Domains[0])
-		}
 	}
 }

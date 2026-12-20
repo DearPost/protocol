@@ -38,12 +38,11 @@ func newDirFixture(t *testing.T) *dirFixture {
 }
 
 // directory returns the fixture's directory: a.test and b.test are run by
-// one operator and witness each other; c.test has three witnesses of two
-// other operators.
+// one operator and witness each other; c.test has three witnesses.
 func (f *dirFixture) directory() Directory {
-	office := func(domains []string, operator string, witnesses []string, independent bool) DirectoryOffice {
+	office := func(domains []string, operator string, witnesses []string) DirectoryOffice {
 		o := DirectoryOffice{Domains: domains, DomainKeyFingerprint: f.offices[domains[0]].Public().Fingerprint(), Country: "SK", Operator: operator,
-			PrivacyPolicy: "https://" + domains[0] + "/privacy/", Limits: "https://" + domains[0] + "/limits/", Witnesses: witnesses, IndependentWitnesses: independent}
+			PrivacyPolicy: "https://" + domains[0] + "/privacy/", Limits: "https://" + domains[0] + "/limits/", Witnesses: witnesses}
 		for _, d := range domains {
 			o.AbuseContacts = append(o.AbuseContacts, "abuse@"+d)
 		}
@@ -52,9 +51,9 @@ func (f *dirFixture) directory() Directory {
 	return Directory{
 		V: Version, Issued: uint64(f.now.Unix()), ValidUntil: uint64(f.now.Add(MaxDirectoryValidity).Unix()),
 		Offices: []DirectoryOffice{
-			office([]string{"a.test", "a2.test"}, "Example Mail", []string{"b.test"}, false),
-			office([]string{"b.test"}, "Example Mail", []string{"a.test"}, false),
-			office([]string{"c.test"}, "Other Mail", []string{"w1.test", "w2.test", "w3.test"}, true),
+			office([]string{"a.test", "a2.test"}, "Example Mail", []string{"b.test"}),
+			office([]string{"b.test"}, "Example Mail", []string{"a.test"}),
+			office([]string{"c.test"}, "Other Mail", []string{"w1.test", "w2.test", "w3.test"}),
 		},
 		Witnesses: []DirectoryWitness{
 			{Domain: "a.test", Operator: "Example Mail", Key: f.offices["a.test"].Public()},
@@ -359,48 +358,5 @@ func TestDirectoryRules(t *testing.T) {
 	d.Offices[0].Witnesses = []string{"a.test"}
 	if _, err := AcceptDirectory(signGeneric(t, generic(t, d), f.keys[0], f.keys[1]), f.public, f.now, nil); !errors.Is(err, ErrDirectoryInvalid) {
 		t.Fatalf("signed directory with an office that witnesses itself: %v", err)
-	}
-}
-
-func TestDirectoryIndependent(t *testing.T) {
-	f := newDirFixture(t)
-	data := f.signed(t, f.directory(), 0, 1)
-	d, _ := ParseDirectory(data)
-	a, _ := d.Office("a.test")
-	c, _ := d.Office("c.test")
-	if d.WitnessesIndependent(a) || d.Independent(a) {
-		t.Fatal("a witness of the same operator is not independent")
-	}
-	if !d.WitnessesIndependent(c) || !d.Independent(c) {
-		t.Fatal("three witnesses of two other operators")
-	}
-	c.IndependentWitnesses = false
-	if d.Independent(c) {
-		t.Fatal("shown independent though the maintainers do not say so")
-	}
-
-	// Witnesses by operator, for an office run by "Own".
-	w := &Directory{}
-	for _, n := range []struct{ domain, operator string }{
-		{"o1.test", "Own"}, {"o2.test", "Own"}, {"o3.test", "Own"}, {"o4.test", "Own"},
-		{"x1.test", "X"}, {"x2.test", "X"}, {"y1.test", "Y"},
-	} {
-		w.Witnesses = append(w.Witnesses, DirectoryWitness{Domain: n.domain, Operator: n.operator})
-	}
-	for _, c := range []struct {
-		witnesses []string
-		want      bool
-	}{
-		{[]string{"x1.test", "x2.test", "y1.test"}, true},
-		{[]string{"x1.test", "y1.test"}, false},
-		{[]string{"x1.test", "x2.test"}, false},
-		{[]string{"x1.test", "x2.test", "y1.test", "o1.test", "o2.test", "o3.test"}, true},
-		{[]string{"x1.test", "x2.test", "y1.test", "o1.test", "o2.test", "o3.test", "o4.test"}, false},
-		{[]string{"x1.test", "x2.test", "y1.test", "z1.test"}, false},
-	} {
-		o := DirectoryOffice{Operator: "Own", Witnesses: c.witnesses, IndependentWitnesses: true}
-		if got := w.Independent(o); got != c.want {
-			t.Errorf("%v: %v", c.witnesses, got)
-		}
 	}
 }

@@ -416,7 +416,6 @@ func (e env) show(args []string) error {
 		fmt.Fprintf(w, "    limits         %s\n", o.Limits)
 		fmt.Fprintf(w, "    abuse          %s\n", strings.Join(o.AbuseContacts, ", "))
 		fmt.Fprintf(w, "    witnesses      %s (a head needs %d of %d)\n", strings.Join(o.Witnesses, ", "), kt.Majority(len(o.Witnesses)), len(o.Witnesses))
-		fmt.Fprintf(w, "    independent    %s (the maintainers say %s; by operators %s)\n", yesNo(d.Independent(o)), yesNo(o.IndependentWitnesses), yesNo(d.WitnessesIndependent(o)))
 	}
 	fmt.Fprintf(w, "\nWitnesses (%d)\n", len(d.Witnesses))
 	for _, wt := range d.Witnesses {
@@ -513,13 +512,6 @@ func validity(d *dearpost.Directory, now time.Time, err error) string {
 	}
 	left := time.Unix(int64(d.ValidUntil), 0).Sub(now)
 	return fmt.Sprintf("valid, %d days %d hours left", int(left.Hours())/24, int(left.Hours())%24)
-}
-
-func yesNo(b bool) string {
-	if b {
-		return "yes"
-	}
-	return "no"
 }
 
 // writeFile writes a file whole or not at all.

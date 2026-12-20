@@ -13,6 +13,5 @@
   "witnesses": [
     "writeme.here"
   ],
-  "independent_witnesses": false,
   "note": "A post office of the same operator as writeme.here, run apart from it, with a domain key of its own. Its API is https://calmletters.net and its key transparency log is calmletters.net. Its witness, writeme.here, is run by the same operator: it protects against a break-in on one post office, not against the operator."
 }

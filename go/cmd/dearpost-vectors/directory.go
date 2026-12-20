@@ -58,11 +58,6 @@ type dirOfficeVec struct {
 	Domain string `json:"domain"` // first domain
 	// Quorum is how many of its listed witnesses must cosign its heads.
 	Quorum int `json:"quorum"`
-	// IndependentWitnesses is the field as listed; WitnessesIndependent is
-	// computed from the operators; ShowIndependent is what apps show: both.
-	IndependentWitnesses bool `json:"independent_witnesses"`
-	WitnessesIndependent bool `json:"witnesses_independent"`
-	ShowIndependent      bool `json:"show_independent"`
 }
 
 // dirCase is a directory a client fetches at check_time while it holds a
@@ -167,9 +162,9 @@ func genDirectory(w io.Writer) {
 		out.Keys.Witnesses = append(out.Keys.Witnesses, v)
 	}
 
-	office := func(domains []string, operator string, witnesses []string, independent bool) dearpost.DirectoryOffice {
+	office := func(domains []string, operator string, witnesses []string) dearpost.DirectoryOffice {
 		o := dearpost.DirectoryOffice{Domains: domains, DomainKeyFingerprint: offices[domains[0]].Public().Fingerprint(), Country: "SK", Operator: operator,
-			PrivacyPolicy: "https://" + domains[0] + "/privacy/", Limits: "https://" + domains[0] + "/limits/", Witnesses: witnesses, IndependentWitnesses: independent}
+			PrivacyPolicy: "https://" + domains[0] + "/privacy/", Limits: "https://" + domains[0] + "/limits/", Witnesses: witnesses}
 		for _, d := range domains {
 			o.AbuseContacts = append(o.AbuseContacts, "abuse@"+d)
 		}
@@ -180,14 +175,13 @@ func genDirectory(w io.Writer) {
 			V: dearpost.Version, Issued: issued, ValidUntil: validUntil,
 			Offices: []dearpost.DirectoryOffice{
 				// a.test and b.test are run by one operator and witness
-				// each other.
-				office([]string{"a.test", "a2.test"}, "Example Mail", []string{"b.test"}, false),
-				office([]string{"b.test"}, "Example Mail", []string{"a.test"}, false),
-				// c.test has three witnesses of two other operators.
-				office([]string{"c.test"}, "Other Mail", []string{"w1.test", "w2.test", "w3.test"}, true),
-				// d.test claims independent witnesses, but both are of one
-				// operator: apps do not show them as independent.
-				office([]string{"d.test"}, "Fourth Mail", []string{"w1.test", "w3.test"}, true),
+				// each other: a head needs 1 of 1.
+				office([]string{"a.test", "a2.test"}, "Example Mail", []string{"b.test"}),
+				office([]string{"b.test"}, "Example Mail", []string{"a.test"}),
+				// c.test has three witnesses: a head needs 2 of 3.
+				office([]string{"c.test"}, "Other Mail", []string{"w1.test", "w2.test", "w3.test"}),
+				// d.test has two: a head needs both.
+				office([]string{"d.test"}, "Fourth Mail", []string{"w1.test", "w3.test"}),
 			},
 			Witnesses: []dearpost.DirectoryWitness{
 				{Domain: "a.test", Operator: "Example Mail", Key: offices["a.test"].Public()},
@@ -217,8 +211,7 @@ func genDirectory(w io.Writer) {
 		out.Directory.Signers = append(out.Directory.Signers, out.Keys.Directory[i].Name)
 	}
 	for _, o := range d.Offices {
-		out.Directory.Offices = append(out.Directory.Offices, dirOfficeVec{Domain: o.Domains[0], Quorum: kt.Majority(len(o.Witnesses)),
-			IndependentWitnesses: o.IndependentWitnesses, WitnessesIndependent: d.WitnessesIndependent(o), ShowIndependent: d.Independent(o)})
+		out.Directory.Offices = append(out.Directory.Offices, dirOfficeVec{Domain: o.Domains[0], Quorum: kt.Majority(len(o.Witnesses))})
 	}
 
 	add := func(name, desc string, doc []byte, held uint64, want string) {

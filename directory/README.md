@@ -13,7 +13,7 @@ A post office is listed when it:
 3. **Names its country and operator.** The country is where the operator is responsible for the post office (ISO 3166-1 alpha-2, such as `SK`). The operator is an organisation or a role, such as "Example Mail Association", never a person's name.
 4. **Reaches a human at `abuse@`** of each of its domains ([section 4.2](../PROTOCOL.md#42-reserved-names)), and lists those addresses. It may list more.
 5. **Publishes its limits** on registration and on sending at an `https` URL: how many addresses one person or account can register, and how many letters an address can send, per hour and per day.
-6. **Runs key transparency with witnesses** ([sections 15.4 and 16.9](../PROTOCOL.md#154-witnesses)). At least one witness, which is never the post office itself. Use at least 3 witnesses of at least 2 operators other than your own: with fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back. A witness of your own operator, on another server with its own domain key, still protects against a break-in on one of the two servers; it does not protect against your operator. Give such servers separate credentials (hosting accounts, SSH keys, administrators' machines). Say plainly whether your witnesses are independent: apps show it to people.
+6. **Runs key transparency with witnesses** ([sections 15.4 and 16.9](../PROTOCOL.md#154-witnesses)). At least one witness, which is never the post office itself. Use at least 3 witnesses, each on a server of its own: with fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back. Witnesses guard against a break-in on your post office, so give their servers credentials of their own (hosting accounts, SSH keys, administrators' machines).
 7. **Registers new addresses**: its descriptor does not say `"registration": "closed"`.
 
 ## What to write
@@ -30,7 +30,6 @@ One file for your post office, `offices/<first domain>.json`:
   "limits": "https://example.org/limits/",
   "abuse_contacts": ["abuse@example.org", "abuse@example.net"],
   "witnesses": ["witness.example.com", "post.example.info", "audit.example.edu"],
-  "independent_witnesses": true,
   "note": "Anything people who read this file should know. The directory leaves it out."
 }
 ```
@@ -38,7 +37,6 @@ One file for your post office, `offices/<first domain>.json`:
 - `domains`: the domains apps offer at registration, in the order they show them. Every domain of the post office in the directory is held to its domain key and witnesses.
 - `domain_key_fingerprint`: SHA-256 of the domain key in your descriptors ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)). Get it with `dearpost-directory domain-key <domain>` (below); never type it by hand.
 - `witnesses`: the names your witnesses cosign under, each with a file in `witnesses/`. Apps require on your heads cosignatures from a strict majority of them: 1 of 1, 2 of 2 or 3, 3 of 4 or 5.
-- `independent_witnesses`: `true` only if at least 3 of your witnesses are run by operators other than yours, by at least 2 different ones, and your own operator runs no more of them than the others do. Apps check this against the operators and show independent witnesses only if both agree.
 
 One file for each witness that is not listed yet, `witnesses/<domain>.json`:
 

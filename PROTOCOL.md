@@ -1848,8 +1848,7 @@ directory-office = {
   "privacy_policy": tstr,             ; https URL
   "limits": tstr,                     ; https URL of its published limits on registration and sending
   "abuse_contacts": [+ tstr],         ; addresses, at least abuse@ of each of its domains (4.2); at most 64
-  "witnesses": [+ tstr],              ; domains from "witnesses" below; at most 32
-  "independent_witnesses": bool       ; section 15.4
+  "witnesses": [+ tstr]               ; domains from "witnesses" below; at most 32
 }
 
 directory-witness = {
@@ -1910,9 +1909,9 @@ Otherwise it keeps the one it holds. The copy shipped in the app is checked for 
 
 On heads of a listed post office, clients require valid cosignatures from a strict majority of the witnesses the directory lists for it: `floor(n / 2) + 1` of `n` ([section 16.9](#169-witnesses)). Cosignatures of other witnesses, listed for other offices or not at all, do not count.
 
-A listed post office SHOULD use at least 3 witnesses of at least 2 operators other than its own. With fewer, one witness that is away leaves its new heads without a quorum: clients accept the last head that has one for at most 2 hours 10 minutes ([section 16.7](#167-proofs-for-senders)), and then refuse the office's lookups until the witness is back. A witness run by the same operator, on another server with a domain key of its own, still protects against a break-in on one server: whoever breaks into one cannot forge the other's cosignature. It does not protect against the operator itself, nor against credentials both servers share, such as one hosting account, one SSH key or one administrator's computer; such servers SHOULD have separate credentials.
+A listed post office SHOULD use at least 3 witnesses, each on a server of its own. With fewer, one witness that is away leaves its new heads without a quorum: clients accept the last head that has one for at most 2 hours 10 minutes ([section 16.7](#167-proofs-for-senders)), and then refuse the office's lookups until the witness is back.
 
-`independent_witnesses` is true only if at least 3 of the office's witnesses are run by operators other than its own, by at least 2 different ones, and its own operator runs no more of them than the others do, so that its operator alone never has a quorum. Clients compute the same from the operators of the listed witnesses, compared byte for byte, and show an office's witnesses as independent only if both agree. Otherwise they say plainly that the office's key log is checked by servers of its own operator, or by too few others.
+Witnesses guard against a break-in: whoever steals a post office's domain key cannot get its heads accepted without cosignatures from servers they do not hold. This holds only while the servers share no credentials, such as one hosting account, one SSH key or one administrator's computer; they SHOULD have separate ones. Against a post office that lies, its signed heads, the gossip in letters and its users' own checks are the guard ([sections 16.1](#161-guarantees), [16.8](#168-monitoring-by-the-owner) and [16.10](#1610-gossip-in-letters)); they need no third party.
 
 ### 15.5. Approval and delisting
 
@@ -2190,7 +2189,7 @@ A real outage raises no alarm: a log that publishes nothing has no fresh signed 
 
 ### 16.9. Witnesses
 
-A **witness** is another server, for example another post office or a volunteer, that audits every epoch of a log and cosigns its heads; how independent a listed post office's witnesses are is in [section 15.4](#154-witnesses). Any post office can act as a witness; a volunteer runs the post office software with witnessing only. A witness is identified by its domain and signs with the domain key of its office descriptor.
+A **witness** is another server, for example another post office or a volunteer, that audits every epoch of a log and cosigns its heads; how many a listed post office should use is in [section 15.4](#154-witnesses). Any post office can act as a witness; a volunteer runs the post office software with witnessing only. A witness is identified by its domain and signs with the domain key of its office descriptor.
 
 ```
 cosignature = {
@@ -2257,7 +2256,7 @@ A report is the witness's word, signed by it. Only some of it proves something b
 
 Because every witness checks every change, versions only grow, no leaf disappears, and nobody can rewrite history or fork the log without every witness seeing it.
 
-**Quorum.** The post office directory ([section 15](#15-post-office-directory)) lists approved witnesses with their keys and, for each listed post office, at least one witness it uses. Clients require on heads of a directory-listed post office valid cosignatures from a strict majority of the witnesses listed for it: `floor(n / 2) + 1` of `n`. Two majorities always share a witness, and a witness never cosigns two heads of one epoch. Cosignatures of witnesses not listed for that post office do not count. A listed post office SHOULD use at least 3 witnesses of at least 2 operators other than its own ([section 15.4](#154-witnesses)): with fewer, one witness that is away leaves its heads without a quorum. For other post offices no cosignature is required in v0.1, but a head that carries an invalid cosignature of a witness the client knows is rejected.
+**Quorum.** The post office directory ([section 15](#15-post-office-directory)) lists approved witnesses with their keys and, for each listed post office, at least one witness it uses. Clients require on heads of a directory-listed post office valid cosignatures from a strict majority of the witnesses listed for it: `floor(n / 2) + 1` of `n`. Two majorities always share a witness, and a witness never cosigns two heads of one epoch. Cosignatures of witnesses not listed for that post office do not count. A listed post office SHOULD use at least 3 witnesses, each on a server of its own ([section 15.4](#154-witnesses)): with fewer, one witness that is away leaves its heads without a quorum. For other post offices no cosignature is required in v0.1, but a head that carries an invalid cosignature of a witness the client knows is rejected.
 
 ### 16.10. Gossip in letters
 

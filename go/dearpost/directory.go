@@ -82,10 +82,6 @@ type DirectoryOffice struct {
 	// Witnesses are the domains of the witnesses whose cosignatures
 	// clients require on the office's heads, a strict majority of them.
 	Witnesses []string `cbor:"witnesses"`
-	// IndependentWitnesses is the maintainers' word that the witnesses
-	// are independent of the office's operator. Show it with
-	// Directory.Independent, which also checks the operators.
-	IndependentWitnesses bool `cbor:"independent_witnesses"`
 }
 
 // DirectoryWitness is an approved key transparency witness (section 16.9).
@@ -309,37 +305,6 @@ func (d *Directory) Witness(domain string) (DirectoryWitness, bool) {
 		}
 	}
 	return DirectoryWitness{}, false
-}
-
-// WitnessesIndependent computes from the operators whether an office's
-// witnesses are independent of its operator (section 15.4): at least 3 of
-// them are run by operators other than its own, by at least 2 different
-// ones, and no more of them by its own operator than by others, so that
-// its operator alone never has a quorum. Operators compare byte for byte.
-func (d *Directory) WitnessesIndependent(o DirectoryOffice) bool {
-	own, others := 0, map[string]int{}
-	for _, name := range o.Witnesses {
-		w, ok := d.Witness(name)
-		switch {
-		case !ok:
-			return false
-		case w.Operator == o.Operator:
-			own++
-		default:
-			others[w.Operator]++
-		}
-	}
-	n := 0
-	for _, c := range others {
-		n += c
-	}
-	return n >= 3 && len(others) >= 2 && own <= n
-}
-
-// Independent reports whether an app shows an office's witnesses as
-// independent: only if the maintainers say so and the operators agree.
-func (d *Directory) Independent(o DirectoryOffice) bool {
-	return o.IndependentWitnesses && d.WitnessesIndependent(o)
 }
 
 // check checks the rules of section 15.1 that do not depend on time or
