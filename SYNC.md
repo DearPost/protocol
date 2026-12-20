@@ -311,7 +311,7 @@ letter-content = {
 
 - The head holds what never changes about a letter. It is written by the device that first stores the letter, with `received`, the stamp at which it did. `head` and `received` come together.
 - A letter of type `letter` whose `from` is not the address of its sender certificate is discarded on opening ([PROTOCOL.md section 7.3](PROTOCOL.md#73-opening)), so `from` of such a head is always a normalised address; a decoder rejects any other.
-- The content travels apart from the item (section 4.5, section 4.7) and is taken only if it matches the head's `content`.
+- The content travels apart from the item (section 4.5, section 4.7) and is taken only if it matches the head's `content`. A device that serves a content it rebuilt from its own storage must produce the same bytes, so `cbor(letter-content)` has one form: deterministic CBOR (PROTOCOL.md section 3.2); `subject` and `raw` only when the letter has them, `unreadable_photos` only when it is above 0, and each photo with exactly `media_type` and `data`. A device that cannot rebuild the bytes of the head does not serve the content.
 - `revoked_device`: the device that opened the envelope found the signing device revoked in the sender's record. `earlier_copy`: a returned letter of which an earlier copy may have reached a key the owner replaced. `may_have_arrived`: a returned letter whose upload got no answer, so it may have reached the person after all.
 - The envelope's `seen_heads` ([PROTOCOL.md section 16.10](PROTOCOL.md#1610-gossip-in-letters)) are not synchronised. Only the device that opened the envelope processes them, and only once the letter may show on it (after its delivery hour), never for a letter hidden because its sender is blocked (section 7.3), and only after verifying each head's signature with that post office's domain key, before any comparison or alarm.
 
@@ -388,9 +388,9 @@ Every operation takes one stamp `t` (section 5.1) and joins the facts below into
 | Owner trusts key K | every | K: `verdict = accept@t`; every other visible key: if current, `retire@t`, if pending, `refuse@t`, each with *against* (below) |
 | Owner keeps the current key | every | the same, for the current key |
 | Owner refuses key K | every | K: `refuse@t` with *against* |
-| Owner compares key K in person (below) | every | as trusting K; and only at the own address K: `person = t` |
-| Owner opens an invitation link naming key K (below) | own | K: `invite = t`, and `accept@t` if K has no verdict at any address of the contact or the verdict is `accept`; `answer_token = [t, token]` |
-| Owner's first letter to the person leaves | home | `answer_token = [t, empty]` |
+| Owner compares key K in person (below) | every | as trusting K; and only at the own address K: `person = t`; at home, `relation = contact@t` unless the contact is blocked or already a contact |
+| Owner opens an invitation link naming key K (below) | own | K: `invite = t`, and `accept@t` if K has no verdict at any address of the contact or the verdict is `accept`; `answer_token = [t, token]`; at home, `relation = contact@t` unless the contact is blocked or already a contact |
+| Owner's letter to the person leaves | home | `relation = contact@t` unless the contact is blocked or already a contact: a person one writes to is a contact, so the answer comes to the Mailbox; with the first letter also `answer_token = [t, empty]` |
 | Owner accepts, declines or unblocks | home | `relation`: `contact@t`, `declined@t`, `declined@t`; and at every address the device holds as blocked, also one that only a held letter connects with the contact, and every address of a contact whose block blocks this one by its keys (section 6.8): `unblocked` = its `blocked` |
 | Owner blocks | every | `blocked = t` |
 | Owner says an address is not the contact's | own, every | at that address: every key seen there or with a status at the contact, `refuse@t` with *against*; if it has a name or a relation, `name = [t, ""]` and `declined@t`. At every other address of the contact: the current key's `accept` as the contact has it, or `accept@t` if it has none, so they stay one contact; at the first of them, the name and the relation the contact shows, at `t` (section 6.8) |
