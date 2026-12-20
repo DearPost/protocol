@@ -1,6 +1,8 @@
 # Post office directory
 
-DearPost apps offer the post offices of this directory when someone registers an address, and hold each listed post office to what the directory says about its keys ([PROTOCOL.md, section 15](../PROTOCOL.md#15-post-office-directory)). This folder is the source of the directory. The maintainers build it from here, sign it with their keys and publish it at `https://dearpost.org/directory/v0.1.cbor`.
+This folder is the source of the post office directory. This page tells the operator of a post office how to apply to be listed, and the maintainers how to sign the directory.
+
+DearPost apps offer the post offices of this directory when someone registers an address, and hold each listed post office to what the directory says about its keys ([PROTOCOL.md, section 15](../PROTOCOL.md#15-post-office-directory)). The maintainers build the directory from this folder, sign it with their keys and publish it at `https://dearpost.org/directory/v0.1.cbor`.
 
 Being listed is approval for registration only. Any post office, listed or not, exchanges letters with every other one.
 
@@ -13,7 +15,10 @@ A post office is listed when it:
 3. **Names its country and operator.** The country is where the operator is responsible for the post office (ISO 3166-1 alpha-2, such as `SK`). The operator is an organisation or a role, such as "Example Mail Association", never a person's name.
 4. **Reaches a human at `abuse@`** of each of its domains ([section 4.2](../PROTOCOL.md#42-reserved-names)), and lists those addresses. It may list more.
 5. **Publishes its limits** on registration and on sending at an `https` URL: how many addresses one person or account can register, and how many letters an address can send, per hour and per day.
-6. **Runs key transparency with witnesses** ([sections 15.4 and 16.9](../PROTOCOL.md#154-witnesses)). At least one witness, which is never the post office itself. Use at least 3 witnesses, each on a server of its own: with fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back. Witnesses guard against a break-in on your post office, so give their servers credentials of their own (hosting accounts, SSH keys, administrators' machines).
+6. **Runs key transparency with witnesses** ([sections 15.4 and 16.9](../PROTOCOL.md#154-witnesses)):
+   - At least one witness, which is never the post office itself.
+   - Use at least 3 witnesses, each on a server of its own. With fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back.
+   - Witnesses guard against a break-in on your post office, so give their servers credentials of their own (hosting accounts, SSH keys, administrators' machines).
 7. **Registers new addresses**: its descriptor does not say `"registration": "closed"`.
 
 ## What to write
@@ -71,7 +76,9 @@ The maintainers check the request, run the conformance suite against your post o
 
 The maintainers sign a new directory at least every 14 days and after every change of this folder. Tell us before you change your domain key: apps accept a new key at once only if your old key signed it ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)), and a witness's cosignatures under a new key count only once the directory lists that key.
 
-The maintainers read the reports of every listed post office's witnesses. A post office whose log withholds updates, restarts while stalled, or leaves evidence of misbehaviour is delisted. They act on evidence that verifies by itself, or on a stall reported by a majority of the post office's listed witnesses; one witness alone cannot have a post office delisted. A post office that stops meeting the conditions above is delisted too.
+The maintainers read the reports of every listed post office's witnesses. A post office whose log withholds updates, restarts while stalled, or leaves evidence of misbehaviour is delisted. The maintainers act on evidence that verifies by itself, or on a stall reported by a majority of the post office's listed witnesses. One witness alone cannot have a post office delisted.
+
+A post office that stops meeting the conditions above is delisted too.
 
 ## For maintainers
 

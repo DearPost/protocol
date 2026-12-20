@@ -5,7 +5,7 @@
 
 A person's devices pass letters, contacts and decisions to each other without the post office. This document specifies what they share, how two versions of it merge, how a device derives what it shows, and the two ways the devices talk: directly on the local network, and through an end-to-end encrypted copy in the person's own cloud storage.
 
-Every client follows this document, so an iPhone and an Android tablet of one person synchronise directly, and every device of a person reaches the same state whatever the order in which changes arrive.
+It is written for implementers of DearPost clients. Every client follows it, so an iPhone and an Android tablet of one person synchronise directly, and every device of a person reaches the same state whatever the order in which changes arrive.
 
 - Reference implementation of the state, the merge and the view: [go/devicesync](go/devicesync) (no I/O).
 - Conformance vectors: [testvectors/sync](testvectors/sync), checked with `go run ./cmd/dearpost-sync-vectors` (section 11).
@@ -18,10 +18,36 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be int
 2. [Terms](#2-terms)
 3. [Overview](#3-overview)
 4. [Transport](#4-transport)
+   - 4.1. [Keys](#41-keys)
+   - 4.2. [Discovery on the local network](#42-discovery-on-the-local-network)
+   - 4.3. [Where and when a device listens](#43-where-and-when-a-device-listens)
+   - 4.4. [Handshake](#44-handshake)
+   - 4.5. [Session](#45-session)
+   - 4.6. [Store versions and cursors](#46-store-versions-and-cursors)
+   - 4.7. [Cloud copy](#47-cloud-copy)
 5. [Clocks and registers](#5-clocks-and-registers)
+   - 5.1. [Hybrid logical clock](#51-hybrid-logical-clock)
+   - 5.2. [Last-writer-wins register](#52-last-writer-wins-register)
+   - 5.3. [Decisions](#53-decisions)
+   - 5.4. [Other joins](#54-other-joins)
 6. [Data model and operations](#6-data-model-and-operations)
+   - 6.1. [Letters](#61-letters)
+   - 6.2. [Contacts](#62-contacts)
+   - 6.3. [Key entries](#63-key-entries)
+   - 6.4. [Recording keys](#64-recording-keys)
+   - 6.5. [Invitations](#65-invitations)
+   - 6.6. [Operations](#66-operations)
+   - 6.7. [Devices and settings](#67-devices-and-settings)
+   - 6.8. [A contact who changes the address](#68-a-contact-who-changes-the-address)
+   - 6.9. [The owner changes the address](#69-the-owner-changes-the-address)
 7. [View](#7-view)
+   - 7.1. [Delivery hour](#71-delivery-hour)
+   - 7.2. [Contact view](#72-contact-view)
+   - 7.3. [Letters](#73-letters)
+   - 7.4. [Safety invariants](#74-safety-invariants)
 8. [Encoding](#8-encoding)
+   - 8.1. [State and items](#81-state-and-items)
+   - 8.2. [Fields of later versions](#82-fields-of-later-versions)
 9. [Versions and compatibility](#9-versions-and-compatibility)
 10. [Bounds](#10-bounds)
 11. [Conformance vectors](#11-conformance-vectors)
@@ -38,7 +64,15 @@ Synchronised between the owner's devices:
 - **Device names** and the **delivery hour**.
 - **The owner's own addresses**, once the owner changed the address.
 
-Not synchronised: drafts, letters in transit (the sender's copy "in transit" stays on the device that sent it), prekeys and their private parts, device keys, the identity key and the recovery root (they travel through the platform keychain, [PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)), push tokens, and anything a device can fetch again from a post office (address records, the owner's own included, and lookup results).
+Not synchronised:
+
+- Drafts.
+- Letters in transit (the sender's copy "in transit" stays on the device that sent it).
+- Prekeys and their private parts.
+- Device keys.
+- The identity key and the recovery root (they travel through the platform keychain, [PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)).
+- Push tokens.
+- Anything a device can fetch again from a post office (address records, the owner's own included, and lookup results).
 
 The order in which a post office hands out prekeys ([PROTOCOL.md section 9.4](PROTOCOL.md#94-claim-prekeys)) is a matter between a device and its post office and is not part of synchronisation.
 
@@ -86,7 +120,14 @@ C = HKDF-SHA256(ikm = recovery root, salt = "DearPost-v0.1:recovery-root", info 
 
 `L` is the local network key, `C` the cloud key. They do not change when a device is revoked: changing them means a new recovery root, which is a new identity. A revoked device that kept them can still read the cloud copy and open handshake boxes. It cannot take part: section 4.4 stops its handshakes and section 4.7 ignores its files, because both check its certificate against the owner's current address record.
 
-Notation in this section: `||` concatenates byte strings, `sha(x)` is SHA-256, `HKDF(ikm, salt, info)` is HKDF-SHA256 with 32 bytes of output and the ASCII bytes of `info`, `AEAD(k, n, aad, p)` is AES-256-GCM with the 12-byte nonce `nonce(n)` = 4 zero bytes followed by `n` as a 64-bit big-endian integer, `sign_D(m)` is the hybrid signature of the raw message `m` by the sending device's device key ([PROTOCOL.md section 3.1](PROTOCOL.md#31-algorithms)), and `cbor(x)` is deterministic CBOR.
+Notation in this section:
+
+- `||` concatenates byte strings.
+- `sha(x)` is SHA-256.
+- `HKDF(ikm, salt, info)` is HKDF-SHA256 with 32 bytes of output and the ASCII bytes of `info`.
+- `AEAD(k, n, aad, p)` is AES-256-GCM with the 12-byte nonce `nonce(n)` = 4 zero bytes followed by `n` as a 64-bit big-endian integer.
+- `sign_D(m)` is the hybrid signature of the raw message `m` by the sending device's device key ([PROTOCOL.md section 3.1](PROTOCOL.md#31-algorithms)).
+- `cbor(x)` is deterministic CBOR.
 
 ### 4.2. Discovery on the local network
 
@@ -133,14 +174,27 @@ k_r2i = HKDF(ikm = ss || L, salt = th3, info = "DearPost-sync-v3 r2i")
 - `cert` is the sender's device certificate ([PROTOCOL.md section 6.2](PROTOCOL.md#62-device-certificate)); `store` the sender's store id.
 - `transport.json` (section 11) fixes the keys, the names and one handshake, so two clients can check they derive the same bytes.
 - A box that does not open means the other side does not have `L` and is not one of the person's devices.
-- **Certificate acceptance.** A device accepts the other side's certificate only if the very same certificate (byte-equal encoding) is listed in its own address record, that device is not revoked there, the certificate verifies under the record's identity key and is active, and it is not the receiving device's own. If the certificate is unknown, the device MAY first fetch its own address record from its post office, at most once every 5 minutes. After the owner changed the address, two devices can hold records of different addresses: section 6.9 says which certificate is accepted then.
+- **Certificate acceptance.** A device accepts the other side's certificate only if:
+  - the very same certificate (byte-equal encoding) is listed in its own address record;
+  - that device is not revoked there;
+  - the certificate verifies under the record's identity key and is active;
+  - it is not the receiving device's own.
+
+  If the certificate is unknown, the device MAY first fetch its own address record from its post office, at most once every 5 minutes. After the owner changed the address, two devices can hold records of different addresses: section 6.9 says which certificate is accepted then.
 - **What this proves.** The keys derive from `ss` and `L`, so both sides hold `L`. The signatures cover the transcript, which binds the fresh key exchange, so both hold a device key of the same address record. A stolen certificate without `L` does not connect, nor does `L` without a device key. Nothing that identifies the person or the device travels in clear.
 - **Replay.** The initiator's ephemeral key and the responder's encapsulation are fresh in every session and both are in the signed transcript, so a recorded `m2` or `m3` fails against a new `m1`, and a recorded `m1` yields keys the attacker cannot use. After the handshake, the frame counters of section 4.5 reject a replayed, reordered, changed or dropped frame.
 - Both sides wipe `ss` and `k_hs` after the handshake.
 - **Versions.** The handshake has version 3; there is no version 1 or 2 to support. A device rejects any other `v` and never falls back to an older version. A later version that changes the handshake raises `v`.
 
-**Strangers on the network.** A connection is unauthenticated until it completes the handshake. A responder holds at most 8 unauthenticated connections at once (2 per remote address), each must complete the handshake within 10 seconds, and it takes at most 20 connections a minute (5 per remote address). Authenticated sessions are counted apart (3 at once), so strangers never take their place.
-- The per-address limits count each remote address on its own. A device with several addresses (IPv4 and IPv6, or IPv6 privacy addresses) therefore gets a budget for each, and a stranger who cycles addresses can use up the 20 a minute. That only delays the owner's devices, which try again (section 4.2).
+**Strangers on the network.** A connection is unauthenticated until it completes the handshake. A responder:
+
+- holds at most 8 unauthenticated connections at once (2 per remote address);
+- requires each to complete the handshake within 10 seconds;
+- takes at most 20 connections a minute (5 per remote address).
+
+Authenticated sessions are counted apart (3 at once), so strangers never take their place.
+
+The per-address limits count each remote address on its own. A device with several addresses (IPv4 and IPv6, or IPv6 privacy addresses) therefore gets a budget for each, and a stranger who cycles addresses can use up the 20 a minute. That only delays the owner's devices, which try again (section 4.2).
 
 ### 4.5. Session
 
@@ -188,12 +242,17 @@ The reference implementation is `devicesync.Store`.
 
 ### 4.7. Cloud copy
 
-The cloud copy is a flat set of named files in the person's own cloud storage: on Apple platforms a custom zone of the app's CloudKit private database, one record per file with the file name as record name and the file's bytes in one field; on Android Google Drive's hidden `appDataFolder`. Devices on different platforms do not share a cloud copy; they synchronise directly (section 4.2).
+The cloud copy is a flat set of named files in the person's own cloud storage:
+
+- on Apple platforms, a custom zone of the app's CloudKit private database, one record per file with the file name as record name and the file's bytes in one field;
+- on Android, Google Drive's hidden `appDataFolder`.
+
+Devices on different platforms do not share a cloud copy; they synchronise directly (section 4.2).
 
 - With one device the copy is optional. With several devices it is always on, because the devices pass letters to each other through it. If the person's cloud storage is off, the app says that letters between devices will only pass directly, when the devices are near each other.
 - When the person turns the copy off on their only device, the device deletes every file of the copy.
 
-**Keys and names.**
+#### Keys and names
 
 ```
 S = HKDF(ikm = C, salt = empty, info = "DearPost-cloud-v1 seal")
@@ -210,7 +269,9 @@ h(label, data) = first 16 bytes of HMAC-SHA256(N, label || 0x00 || data), in low
 
 `space = h("space", empty)`, `tag = h("device", device id)`, `seq` is 16 lowercase hex digits, `part` and `count` 4 each. The space keeps one identity's files apart from another identity's on the same cloud account.
 
-**File format.** `"DPC1" || nonce (12 random bytes) || AES-256-GCM(S, nonce, cbor(object), aad = "DPC1" || UTF-8 file name)`, so a file cannot be passed off under another name.
+#### File format
+
+`"DPC1" || nonce (12 random bytes) || AES-256-GCM(S, nonce, cbor(object), aad = "DPC1" || UTF-8 file name)`, so a file cannot be passed off under another name.
 
 Segments and snapshot parts are signed by the writing device:
 
@@ -222,31 +283,47 @@ sig     = sign_D("DearPost-cloud-v1 file" || 0x00 || UTF-8 file name || 0x00 || 
 
 The file name says which device wrote the file and which segment or part it is, and both the encryption and the signature cover the name.
 
-**Duplicate names.** Google Drive allows several files with one name. A writer lists a name before it creates a file and does not create one that exists; a reader applies every file with a name it reads.
+#### Duplicate names
 
-**Writing.** A device writes only its own segments and snapshots, so devices never overwrite each other and the copy needs no locking.
+Google Drive allows several files with one name. A writer lists a name before it creates a file and does not create one that exists; a reader applies every file with a name it reads.
+
+#### Writing
+
+A device writes only its own segments and snapshots, so devices never overwrite each other and the copy needs no locking.
+
 - A device keeps `seq` (its last segment) and `written` (the highest store version it has put in a segment), both persisted.
 - A device never reuses a segment `seq` whose file exists: it persists the new `seq` before it uploads the segment, and if a file with that name exists already, it takes the next `seq`. If the upload did not finish (an error, or the app was stopped), no file has that name, and the device writes its next segment under the same `seq`: a `seq` it skipped would stop every reader (below).
 - After changes, and when the app goes to the background, it uploads the content file of every letter it is about to write and that is not in the copy yet, then writes segment `seq + 1` with its items of version above `written`, at most 4 MiB of items per segment, and then advances `written`. A segment never refers to content that is not uploaded.
 - A device that lost its state continues after the highest `seq` of its own tag it finds in the copy.
 
-**Reading.** For every own device in its current address record other than itself, a device computes the tag, lists that tag's files, and keeps a cursor: the highest `seq` it has applied.
+#### Reading
+
+For every own device in its current address record other than itself, a device computes the tag, lists that tag's files, and keeps a cursor: the highest `seq` it has applied.
+
 - If that device's newest complete snapshot (all `count` parts present) has a `seq` above the cursor, the reader applies the snapshot, then every segment above the snapshot's `seq`, in order; otherwise every segment above the cursor.
 - It applies a file only if the signature verifies with the device key of that tag's certificate in the reader's current record, and the device is active and not revoked. A gap in `seq` that no snapshot covers stops the reader at the gap until the missing file appears.
 - Items are joined as in a session (section 4.5: an item that does not decode is skipped) and held as in section 7.1. The content of every letter the device holds without content is fetched from its content file and checked against the head's `content`; a content file that is not there yet is tried again at every read.
 
-**Revoking a device.** Before a device revokes another own device ([PROTOCOL.md section 6.6](PROTOCOL.md#66-revoking-a-device)), it applies every file of that device it can read and writes a segment of its own. After the revocation every device ignores the revoked device's files, so the revoking device's files then carry what only the revoked device had, such as letters it alone fetched.
+#### Revoking a device
 
-**Compaction.** When a device has written more than 256 segments since its newest snapshot, it writes a snapshot of its whole store at its current `seq`, in parts of at most 4 MiB, and once every part is up deletes its older snapshots and every segment up to that `seq`. A reader that was behind reads the snapshot and loses nothing. When a letter is deleted, a device that applies the deletion deletes its content file.
+Before a device revokes another own device ([PROTOCOL.md section 6.6](PROTOCOL.md#66-revoking-a-device)), it applies every file of that device it can read and writes a segment of its own. After the revocation every device ignores the revoked device's files, so the revoking device's files then carry what only the revoked device had, such as letters it alone fetched.
 
-**What the storage provider sees.** File names (keyed hashes and counters), sizes, and the times files are written and deleted. It does not see addresses, names, which letter a change concerns, or any content. The key never leaves the keychain.
+#### Compaction
+
+When a device has written more than 256 segments since its newest snapshot, it writes a snapshot of its whole store at its current `seq`, in parts of at most 4 MiB, and once every part is up deletes its older snapshots and every segment up to that `seq`. A reader that was behind reads the snapshot and loses nothing. When a letter is deleted, a device that applies the deletion deletes its content file.
+
+#### What the storage provider sees
+
+File names (keyed hashes and counters), sizes, and the times files are written and deleted. It does not see addresses, names, which letter a change concerns, or any content. The key never leaves the keychain.
 
 ## 5. Clocks and registers
 
 ### 5.1. Hybrid logical clock
 
 Each device keeps a persisted clock value `h`.
-- To write a fact it takes the stamp `h = min(max(h + 1, now_ms), MaxStamp)`. `now_ms` = min(the device's clock corrected by its offset to its post office's time, the device's own clock + 24 hours). Every response of the post office carries its time ([PROTOCOL.md section 9.2](PROTOCOL.md#92-authentication)), and it rejects requests more than 5 minutes off, so the stamps of the owner's devices are within minutes of each other. The 24 hours keep a post office whose time is wrong, for example after 2100, from pushing the stamps to `MaxStamp`: there a later decision would tie with an earlier one and could no longer change it, and one synchronisation would carry that to every device.
+- To write a fact it takes the stamp `h = min(max(h + 1, now_ms), MaxStamp)`. `now_ms` = min(the device's clock corrected by its offset to its post office's time, the device's own clock + 24 hours).
+  - Every response of the post office carries its time ([PROTOCOL.md section 9.2](PROTOCOL.md#92-authentication)), and it rejects requests more than 5 minutes off, so the stamps of the owner's devices are within minutes of each other.
+  - The 24 hours keep a post office whose time is wrong, for example after 2100, from pushing the stamps to `MaxStamp`: there a later decision would tie with an earlier one and could no longer change it, and one synchronisation would carry that to every device.
 - After joining a state it sets `h = max(h, the largest stamp in that state)`.
 - `MaxStamp` is 4,102,444,800,000 (2100-01-01T00:00:00Z). A stamp above it is malformed.
 
@@ -332,7 +409,10 @@ contact = {
 
 - `id` is the address in normalised form ([PROTOCOL.md section 4.1](PROTOCOL.md#41-syntax)). The item holds the facts of this address alone, also when the person has others: the view puts the addresses of one person together (section 6.8).
 - `relation` is the owner's decision: `contact` (accepted) or `declined`.
-- **Blocks.** Blocking writes `blocked = t`. An address is **blocked** while it has `blocked` and either no `unblocked` or `blocked` later than `unblocked`. Accepting or declining a blocked address, which is how the owner unblocks it, also writes `unblocked` = the `blocked` the device holds: the block the owner saw. A block therefore holds against every decision that did not see it, whatever the clocks say, and a later block is a new block. Unblocking writes `declined`, so letters go to Requests until the owner accepts the person again.
+- **Blocks.**
+  - Blocking writes `blocked = t`. An address is **blocked** while it has `blocked` and either no `unblocked` or `blocked` later than `unblocked`.
+  - Accepting or declining a blocked address, which is how the owner unblocks it, also writes `unblocked` = the `blocked` the device holds: the block the owner saw. A block therefore holds against every decision that did not see it, whatever the clocks say, and a later block is a new block.
+  - Unblocking writes `declined`, so letters go to Requests until the owner accepts the person again.
 - When an address becomes blocked or stops being blocked on a device, that device brings the post office's block list in line ([PROTOCOL.md section 9.8](PROTOCOL.md#98-block-and-report)); the calls are idempotent.
 - `answer_token` is the token of the person's own invitation, sent with the owner's first letter to them; an empty value means it was used.
 
@@ -353,7 +433,12 @@ key-entry = {
 }
 ```
 
-Every entry has `mail`, `look` or `verdict`. `found` comes only with `look` and is never earlier than it. `person` and `invite` come only with a verdict. `overruled` comes only with `person` and is never later than it. The joins of section 5.4 keep these properties.
+A key entry has these properties, and the joins of section 5.4 keep them:
+
+- Every entry has `mail`, `look` or `verdict`.
+- `found` comes only with `look` and is never earlier than it.
+- `person` and `invite` come only with a verdict.
+- `overruled` comes only with `person` and is never later than it.
 
 Only a lookup the owner started (writing to the address, adding it as a contact) writes `look`. A fetch of the sender's record to open or check a letter writes nothing: it would show the letter's key on the other devices before their delivery hour (section 7.1). The check that finds where a contact is now writes `look` and `found`, at the time section 6.8 says.
 
@@ -378,7 +463,15 @@ invitation = {
 
 ### 6.6. Operations
 
-Every operation takes one stamp `t` (section 5.1) and joins the facts below into the device's state. "Visible" means in the device's view (section 7). A contact can have several addresses (section 6.8); the second column says at which of them the facts are written. "Own" is the address the letter, lookup, code or link names. "Every" is every address the contact has in the device's view. "Home" is the first one of section 6.8; with one address all of these are the same.
+Every operation takes one stamp `t` (section 5.1) and joins the facts below into the device's state. "Visible" means in the device's view (section 7).
+
+A contact can have several addresses (section 6.8). The second column of the table says at which of them the facts are written:
+
+- **own**: the address the letter, lookup, code or link names;
+- **every**: every address the contact has in the device's view;
+- **home**: the first one of section 6.8.
+
+With one address all of these are the same.
 
 | Operation | Address | Writes |
 |---|---|---|
@@ -418,15 +511,25 @@ minute        = 360..1320                     ; minute of the local day: 6:00 to
 
 The delivery hour is the person's choice, so every device follows it; it never reaches a post office. The format says exactly what the owner can choose, and nothing else: letters come in the daytime, at most once an hour.
 
-**Invalid schedules.** A schedule of another kind, with a time out of range, with equal, reversed or too close times, or with more or fewer times is malformed (section 8.1): the settings item is skipped like any item that does not decode (section 4.5), and the device keeps the schedule it has. Nothing is corrected, so all devices keep the same one. A device never writes such a schedule; the app does not let the owner confirm one. A device puts two times the owner picked in the wrong order into order itself.
+#### Invalid schedules
 
-**No schedule.** While the settings have none, a device uses `["twice", 480, 1140]`, 8:00 and 19:00, and does not write it: only a choice of the owner is written.
+A schedule of another kind, with a time out of range, with equal, reversed or too close times, or with more or fewer times is malformed (section 8.1): the settings item is skipped like any item that does not decode (section 4.5), and the device keeps the schedule it has. Nothing is corrected, so all devices keep the same one. A device never writes such a schedule; the app does not let the owner confirm one. A device puts two times the owner picked in the wrong order into order itself.
 
-**Merge.** A schedule is one register: of two, the one with the later stamp holds as a whole, of the same stamp the larger encoding. Two schedules are never mixed, and a schedule chosen after seeing another one always wins over it.
+#### No schedule
 
-**Several addresses.** Each address of a person synchronises on its own, with keys from its own recovery root. An app that holds several addresses has one schedule for all of them: of the schedules in their settings the one that wins by the rule of any register. Whenever this changes, or an address is added, the app writes the winner, with its stamp, to the settings of every address it holds. When the owner chooses a schedule, its stamp is later than the clock (section 5.1) of every address the app holds, and each address's clock moves past it. So the app's addresses always agree, and a choice made on another device that holds only one of them reaches the others.
+While the settings have none, a device uses `["twice", 480, 1140]`, 8:00 and 19:00, and does not write it: only a choice of the owner is written.
 
-**When a delivery hour comes.** Each device computes its delivery hours itself, from the schedule and its own clock and time zone, and keeps three local values: the schedule it follows, the moment it took that schedule (`since`), and the moment it last carried out a delivery hour (`last`). An app that holds several addresses keeps them once for all. A new device sets `since` when it is set up.
+#### Merge
+
+A schedule is one register: of two, the one with the later stamp holds as a whole, of the same stamp the larger encoding. Two schedules are never mixed, and a schedule chosen after seeing another one always wins over it.
+
+#### Several addresses
+
+Each address of a person synchronises on its own, with keys from its own recovery root. An app that holds several addresses has one schedule for all of them: of the schedules in their settings the one that wins by the rule of any register. Whenever this changes, or an address is added, the app writes the winner, with its stamp, to the settings of every address it holds. When the owner chooses a schedule, its stamp is later than the clock (section 5.1) of every address the app holds, and each address's clock moves past it. So the app's addresses always agree, and a choice made on another device that holds only one of them reaches the others.
+
+#### When a delivery hour comes
+
+Each device computes its delivery hours itself, from the schedule and its own clock and time zone, and keeps three local values: the schedule it follows, the moment it took that schedule (`since`), and the moment it last carried out a delivery hour (`last`). An app that holds several addresses keeps them once for all. A new device sets `since` when it is set up.
 
 1. The times are local times where the device is now. A local time that a change of the clocks skips does not come that day, and one that comes twice comes the first time; clocks change at night, so this hardly ever matters.
 2. A time of the schedule is a delivery hour if it is later than `since` and later than `last`. It comes at that time, or 60 minutes after `last` if that is later. So two delivery hours are never less than an hour apart, whether the owner travels, changes the schedule or the app runs late, and a time that comes too soon waits instead of being skipped.
@@ -441,7 +544,9 @@ Devices in different time zones therefore deliver at different moments, each at 
 
 A person is their identity key, and the address only says where letters go ([PROTOCOL.md section 6.8](PROTOCOL.md#68-changing-the-address)). Facts are stored for the address they were learned at, and nothing is ever moved from one address to another. The view puts the addresses of one person together, from the facts alone.
 
-**One contact.** A key was **trusted at an address** if one of these holds:
+#### One contact
+
+A key was **trusted at an address** if one of these holds:
 - The owner decided about it there: its verdict there, joined with `accept@created` of every valid claim (section 7.2) that names it there, is `accept` or `retire`. A key that an invitation link or an in-person comparison names at an address, and that was never seen there (`mail`, `look` or a valid claim), was not trusted there, whatever the owner decided about it: anyone can make a link or show a code that names their own address together with the key of another person (section 6.6).
 - The owner did not decide about it there, and it was the first key seen there (ties: the smaller fingerprint). Keys the owner refused or retired there do not count as earlier ones. A key is **barred** at an address if the owner had refused or retired it at another address where it was seen, before it was first seen here; a barred key is never trusted by this rule and does not count as an earlier one either.
 
@@ -449,15 +554,34 @@ Two addresses belong to one contact if the same key was trusted at both, and it 
 
 So the same person is one contact wherever the key was seen. A key that only waits at an address, behind another that came first, joins nothing: a post office that shows a false key at one address cannot attach a contact of the owner to it, nor attach itself to a contact, and a key of a lost phone that the owner has replaced brings no new address with it. When the owner settles the waiting key, the addresses join or stay apart by that decision, on every device.
 
-**Its facts.** The contact's facts are the joins of the facts of its addresses, and its claims are those of all of them, so section 7.2 derives the contact as if everything had happened at one address. Two things are not joined:
+#### The contact's facts
+
+The contact's facts are the joins of the facts of its addresses, and its claims are those of all of them, so section 7.2 derives the contact as if everything had happened at one address. Two things are not joined:
 - the contact is blocked if any of its addresses is blocked (section 6.2) by that address's own facts;
 - if a key was first seen at this contact later than the owner refused or retired it at an address of another contact where it was seen, that verdict joins the key's verdict here.
 
+#### Home
+
 **Home** is the address of the contact where any key was first seen earliest (ties: the smaller encoding). The name and the relation are written there, so they stay with the person the owner gave them to if the addresses ever come apart.
 
-**Present address.** Letters go to the address that is first by these, in this order: the latest `found` of the current key; the earliest first sight of the current key; the latest `person` or `invite` of it; the latest `found` of any key not refused; the earliest first sight of any such key. Ties: the larger encoding. Without any of these, it is the home. So the contact moves only when a check finds the person elsewhere: a letter from another address, whatever it says, moves nothing by itself. The contact's other addresses are its **former addresses**. Drafts, letters in transit and letters the owner writes again name the contact, so the address is chosen when the letter is sealed.
+#### Present address
 
-**Finding the person.** A device checks where a contact is now
+Letters go to the address that is first by these, in this order:
+
+1. the latest `found` of the current key;
+2. the earliest first sight of the current key;
+3. the latest `person` or `invite` of the current key;
+4. the latest `found` of any key not refused;
+5. the earliest first sight of any such key.
+
+Ties: the larger encoding. Without any of these, it is the home.
+
+So the contact moves only when a check finds the person elsewhere: a letter from another address, whatever it says, moves nothing by itself. The contact's other addresses are its **former addresses**. Drafts, letters in transit and letters the owner writes again name the contact, so the address is chosen when the letter is sealed.
+
+#### Finding the person
+
+A device checks where a contact is now:
+
 - when a lookup the owner started, a prekey claim or an upload for the present address is answered `410`;
 - when a letter or a move notice signed by the contact's current key comes from an address where the device had not seen that key before. The device checks only once the letter may show on it (section 7.1), so the contact does not move before the letter arrives; a letter that does not show (section 7.3) causes no check. A move notice is held until the delivery hour like a letter; it is not synchronised.
 
@@ -470,13 +594,32 @@ If the present address gives neither a record nor a pointer (`address-closed`, `
 
 A check that came too late, or met a post office that does not know better, can name an address the person has left. That costs a detour, never a letter: the next lookup there is answered with a pointer, and the check it causes has a later stamp.
 
-**A stolen key.** Whoever holds the person's identity key is the person for every contact, until the person replaces it. If a thief writes from another address with it while the owner still trusts it, that address joins the contact, but letters still go to the person: their own address still serves the key. When the person tells the owner, the owner says that the address is not theirs (section 6.6): every key seen or decided there is refused there, so nothing links it to the contact any more, and the current key is accepted at each other address, so they stay together even if the thief's address was their only link. The app then blocks it, and the owner trusts the person's new key. A key the owner refused or retired brings no address it is seen at later: it is barred there. Refusing replaces what was decided at the thief's address: if only that decision barred the key at another address the thief wrote from while the owner still trusted the key, that address joins the contact in its turn, and the owner separates it the same way.
+#### A stolen key
 
-**Another key at the end.** If no address of the contact leads to the current key, but one leads to a live address `L` with another identity key, no letter is sealed for it. The device writes `look` for that key both at the present address and at `L`, so it waits at the contact like any key the owner has not decided about, with the warning. Trusting it makes `L` an address of the contact; refusing it leaves the contact as it was. In the same way the owner can say that two contacts are one person, for example after comparing the code of someone who lost everything and came back under another address: the app writes the owner's trust in the key of one at the other.
+Whoever holds the person's identity key is the person for every contact, until the person replaces it. If a thief writes from another address with it while the owner still trusts it, that address joins the contact, but letters still go to the person: their own address still serves the key.
 
-**Blocks.** The **blocked keys** are the keys of blocked contacts: each key that signed a letter from one of their addresses, whatever the owner decided about it later, and each current or retired key that a lookup or an answer showed. A key that only a lookup showed and that the contact does not trust is not one. A letter signed by a blocked key does not show, whatever address it comes from, unless the contact it comes from trusts it (section 7.3). A contact that has no current key, and whose letters were all signed by blocked keys, is blocked too: refusing the key of a blocked person splits the addresses, but does not unblock any of them. Unblocking such a contact lifts the blocks that block it (section 6.6). A device puts every address of a blocked contact on the block list of the owner's post office, and takes them off when the contact is no longer blocked.
+When the person tells the owner, the owner says that the address is not theirs (section 6.6): every key seen or decided there is refused there, so nothing links it to the contact any more, and the current key is accepted at each other address, so they stay together even if the thief's address was their only link. The app then blocks it, and the owner trusts the person's new key.
 
-**Why the devices agree.** The only new fact, `found`, joins by the maximum, so states converge as before. The grouping, the home and the present address are a function of the joined state that does not depend on any order, so devices that hold the same facts show the same contact with the same addresses, however late each learned of the change and through which path. Two devices that found the person at different addresses agree on the later check, and a check made after seeing another always has the later stamp (section 5.1).
+A key the owner refused or retired brings no address it is seen at later: it is barred there. Refusing replaces what was decided at the thief's address: if only that decision barred the key at another address the thief wrote from while the owner still trusted the key, that address joins the contact in its turn, and the owner separates it the same way.
+
+#### Another key at the end
+
+If no address of the contact leads to the current key, but one leads to a live address `L` with another identity key, no letter is sealed for it. The device writes `look` for that key both at the present address and at `L`, so it waits at the contact like any key the owner has not decided about, with the warning. Trusting it makes `L` an address of the contact; refusing it leaves the contact as it was. In the same way the owner can say that two contacts are one person, for example after comparing the code of someone who lost everything and came back under another address: the app writes the owner's trust in the key of one at the other.
+
+#### Blocks
+
+The **blocked keys** are the keys of blocked contacts:
+
+- each key that signed a letter from one of their addresses, whatever the owner decided about it later;
+- each current or retired key that a lookup or an answer showed. A key that only a lookup showed and that the contact does not trust is not one.
+
+A letter signed by a blocked key does not show, whatever address it comes from, unless the contact it comes from trusts it (section 7.3). A contact that has no current key, and whose letters were all signed by blocked keys, is blocked too: refusing the key of a blocked person splits the addresses, but does not unblock any of them. Unblocking such a contact lifts the blocks that block it (section 6.6).
+
+A device puts every address of a blocked contact on the block list of the owner's post office, and takes them off when the contact is no longer blocked.
+
+#### Why the devices agree
+
+The only new fact, `found`, joins by the maximum, so states converge as before. The grouping, the home and the present address are a function of the joined state that does not depend on any order, so devices that hold the same facts show the same contact with the same addresses, however late each learned of the change and through which path. Two devices that found the person at different addresses agree on the later check, and a check made after seeing another always has the later stamp (section 5.1).
 
 ### 6.9. The owner changes the address
 
@@ -581,7 +724,28 @@ fingerprint = bstr .size 32
 address     = tstr                  ; normalised
 ```
 
-Everything is deterministic CBOR (RFC 8949, section 4.2.1): shortest integers, map keys sorted by their encoding (length first, so `"letter"` sorts before `"contact"`), definite lengths. A decoder MUST reject: any other encoding, duplicate map keys, tags, floating-point numbers, invalid UTF-8, nesting deeper than 32, a field of the wrong type or size, a map key that is not text (except fingerprints in `keys`), a stamp of 0, an address that is not normalised, a relation other than `contact` or `declined`, a verdict other than `accept`, `retire` or `refuse`, a schedule not in one of the three forms of section 6.7, an `unblocked` without `blocked` or later than it, a `found` without `look` or earlier than it, and a decision, key entry, claim or letter not in the form above. After decoding, encoding the result MUST give the input byte for byte; a state with the same item twice fails this.
+Everything is deterministic CBOR (RFC 8949, section 4.2.1): shortest integers, map keys sorted by their encoding (length first, so `"letter"` sorts before `"contact"`), definite lengths.
+
+A decoder MUST reject:
+
+- any other encoding;
+- duplicate map keys;
+- tags;
+- floating-point numbers;
+- invalid UTF-8;
+- nesting deeper than 32;
+- a field of the wrong type or size;
+- a map key that is not text (except fingerprints in `keys`);
+- a stamp of 0;
+- an address that is not normalised;
+- a relation other than `contact` or `declined`;
+- a verdict other than `accept`, `retire` or `refuse`;
+- a schedule not in one of the three forms of section 6.7;
+- an `unblocked` without `blocked` or later than it;
+- a `found` without `look` or earlier than it;
+- a decision, key entry, claim or letter not in the form above.
+
+After decoding, encoding the result MUST give the input byte for byte; a state with the same item twice fails this.
 
 A decoder does not bound how many entries a map has: the join of two valid items must stay valid. A device bounds what it writes (section 10), and an item is at most 1 MiB.
 
@@ -643,10 +807,21 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | File | An implementation must |
 |---|---|
 | `merge.json` | decode `a` and `b`, join them, encode the result to exactly `merged`, and derive `view` with the `hidden` letters held. |
-| `scenarios.json` | replay the steps on fresh devices (operations of section 6.6, `found` = a check finds a contact at `address`, `take_address` = the owner changes the address from `left` to `address`, `separate` = the owner says `address` is not the contact's, `sync` = join another device's state and hold, only the items of `kinds` when given, `deliver` = the delivery hour; a step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours)); at every `expect` step the device's encoded state and view must equal the recorded ones. In cases marked `converge`, every device ends with the same state. |
+| `scenarios.json` | replay the steps on fresh devices (below); at every `expect` step the device's encoded state and view must equal the recorded ones. In cases marked `converge`, every device ends with the same state. |
 | `decoding.json` | accept exactly the inputs marked valid, as a whole state or as one item. |
 | `schedule.json` | `clock`: give `due` and `next` at every step, for a device that starts with `schedule` taken at `since` and no `last`; a step with `take` takes that schedule. `newest`: choose `schedule` for an app whose addresses have the `states`. |
 | `transport.json` | derive every output from the inputs above it: the keys of section 4.1, the service name, the cloud copy's names, and one handshake with fixed randomness. `sig2` and `sig3` are given, because hybrid signatures are randomized: verify them, then use them. |
+
+The steps of `scenarios.json` are:
+
+- the operations of section 6.6;
+- `found`: a check finds a contact at `address`;
+- `take_address`: the owner changes the address from `left` to `address`;
+- `separate`: the owner says `address` is not the contact's;
+- `sync`: join another device's state and hold, only the items of `kinds` when given;
+- `deliver`: the delivery hour.
+
+A step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours).
 
 The cases cover every join, every rule of section 7, the places where a design that merges whole contacts goes wrong, and runs a random search found to break such a design (`random-*`). A view is compared as JSON: fingerprints and ids in lowercase hex, keys as `{fingerprint: status}`.
 
@@ -692,16 +867,21 @@ To check another implementation, write its outputs as `results.json` (format in 
 
 ## 13. Open items and future work
 
+Open items:
+
 - Wired Ethernet on computers (section 4.3).
 - Integer map keys to save space, together with PROTOCOL.md.
-- Future: pad cloud files to fixed sizes, so the storage provider does not see letter sizes.
-- Future: delete the cloud files of revoked devices.
-- Future: a shorter interval to devices already found after a local change.
-- Future: compaction by size as well as by count.
-- Future: limits for strangers that do not depend on the remote address.
-- Future: a tag in `m1` keyed with `L`, so that a responder drops strangers before the key encapsulation and they cannot use up its connection slots.
-- Future: stamps reach `MaxStamp` in 2100; a later state version must widen them before then.
-- Future: a key's first sight counted from when its letter first showed, not from when it was fetched.
-- Future: a restored device announces at its first delivery hour only the letters the owner has not opened.
-- Future: Android before API 34 cannot tie a DNS-SD registration to the Wi-Fi network; there the system chooses where to advertise, and the filter of section 4.3 still applies.
-- Future: synchronise before an in-person comparison where possible, so that a key only another device showed is retired like on that device, not refused, and an honest person's earlier letters stay in the Mailbox.
+
+Future work:
+
+- Pad cloud files to fixed sizes, so the storage provider does not see letter sizes.
+- Delete the cloud files of revoked devices.
+- A shorter interval to devices already found after a local change.
+- Compaction by size as well as by count.
+- Limits for strangers that do not depend on the remote address.
+- A tag in `m1` keyed with `L`, so that a responder drops strangers before the key encapsulation and they cannot use up its connection slots.
+- Stamps reach `MaxStamp` in 2100; a later state version must widen them before then.
+- A key's first sight counted from when its letter first showed, not from when it was fetched.
+- A restored device announces at its first delivery hour only the letters the owner has not opened.
+- Android before API 34 cannot tie a DNS-SD registration to the Wi-Fi network; there the system chooses where to advertise, and the filter of section 4.3 still applies.
+- Synchronise before an in-person comparison where possible, so that a key only another device showed is retired like on that device, not refused, and an honest person's earlier letters stay in the Mailbox.
