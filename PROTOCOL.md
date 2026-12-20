@@ -40,7 +40,7 @@ The protocol exists to connect people who are far from each other through real l
 4. **The server cannot read.** Letters are end-to-end encrypted with post-quantum hybrid cryptography. A fully compromised post office cannot read letters. It cannot silently impersonate a user either: every key it hands out is in a public log that the owner's own devices check every day ([section 16](#16-key-transparency)), and from the second letter on a changed key raises a warning ([section 7.3](#73-opening)). An invitation link, a QR code or a compared safety code proves the key before the first letter.
 5. **Forward secrecy.** A letter is sealed to a one-time prekey of each device of the recipient, which the device deletes after opening it: a device key stolen later opens no old letter. Only when a device's one-time prekeys have run out is a letter sealed to its last-resort prekey, which the device replaces every week and deletes 16 days later ([section 6.3](#63-prekeys)), so until then whoever gets that key can open it.
 6. **The user owns their identity.** An identity is a key on the user's devices. An address only says where to deliver. A user can change the address, also to another post office, and keep their contacts.
-7. **Bounded servers.** A post office has a fixed amount of storage. It never grows with the number of users or undelivered letters.
+7. **Bounded servers.** Letters never pile up at a post office: its envelope cache has a fixed size that does not grow with the number of users or undelivered letters, and what it keeps for each address and device is small and bounded.
 8. **Federation without permission.** Anyone can run a post office. Any post office can exchange letters with any other.
 
 ## 2. Terminology
@@ -2428,5 +2428,5 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 - Complete CDDL schemas and published test vectors. Field names are the CBOR text keys shown in this document.
 - Confirm the HPKE KEM identifier for X-Wing (`0x647a`) when the draft is final.
 - Format of the recovery code.
-- Tune the reference values of [section 13](#13-abuse-resistance) with real traffic.
+- Review the reference values of [section 13](#13-abuse-resistance) against measured traffic.
 - Post-quantum VRF once standardised.
