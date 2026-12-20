@@ -797,7 +797,7 @@ The item a letter comes in carries no record of the sender and no proof, and the
 
 An envelope MUST NOT exceed 32 MiB (33,554,432 bytes) in its deterministic CBOR encoding. Clients compress photos so that normal letters stay far below this limit. The limit exists so that a single envelope cannot fill a post office's cache. A post office answers a larger envelope with 413 `too-large`, from a device or from another post office.
 
-A post office reads an envelope as a stream, without holding it in memory, and accepts only its deterministic encoding ([section 3.2](#32-encoding)), that is with its fields in the order `v`, `to`, `keys`, `nonce`, `ciphertext`, `envelope_id`. Anything else is answered 400 `bad-request`.
+A post office reads an envelope as a stream, without holding it in memory, and accepts only its deterministic encoding ([section 3.2](#32-encoding)), that is with its fields in the order `v`, `to`, `keys`, `kind` (only in old email, [section 12.5](#125-sealing)), `nonce`, `ciphertext`, `envelope_id`. Anything else is answered 400 `bad-request`.
 
 ### 7.5. Invitations
 
@@ -936,7 +936,7 @@ An envelope does not always reach every device of the recipient. The post office
 
 - Synchronisation between the owner's devices is not part of the post office protocol. A post office MUST NOT take part in it and never stores letters for it.
 - A client SHOULD synchronise directly over the local network when the devices are near each other.
-- A client SHOULD also synchronise through an end-to-end encrypted copy in the user's own cloud storage (for example iCloud or Google Drive) when the user has more than one device. The key for this copy is kept in the platform's end-to-end encrypted keychain, next to the identity key ([section 6.1](#61-identity-key)). The storage provider sees only sizes and times.
+- A client SHOULD also synchronise through an end-to-end encrypted copy in the user's own cloud storage (for example iCloud or Google Drive) when the user has more than one device. The key for this copy is kept in the platform's end-to-end encrypted keychain, next to the identity key ([section 6.1](#61-identity-key)). The storage provider sees only encrypted files under names that reveal nothing (keyed hashes and counters), their sizes and when they are written and deleted ([SYNC.md, section 4.7](SYNC.md#47-cloud-copy)).
 - A letter that arrives by synchronisation is shown at the device's next delivery hour, like any other letter.
 - What the devices share, how they merge it, the local network protocol and the format of the encrypted copy are specified in [SYNC.md](SYNC.md). Clients MUST follow it, so devices of different platforms and vendors of one person synchronise with each other.
 
@@ -1302,7 +1302,7 @@ The `acceptances` of a letter are the post offices' statements that its sender w
 
 - `PUT /v0/address-record?kt_since=<version>` uploads a new signed address record (add or revoke a device) and answers with a `lookup-response`. Its proof carries the pending binding of the new version ([section 16.6](#166-pending-bindings)), with the steps from `kt_since`, the last version the device has verified (the previous version if absent). When 4 versions of the address already wait for the tree, it answers `rate-limited`. The post office MUST refuse with `403 forbidden` every record that breaks the rules of [section 6.4](#64-address-record) for device ids, whoever uploads it, and with `409 conflict` one that lists a `device_id` of another address.
 - `GET /v0/kt/history/{address}?since=<version>` returns the versions of the device owner's address record from the last 30 days, with proofs ([section 16.8](#168-monitoring-by-the-owner)).
-- `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole with `409 conflict`.
+- `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole, with `409 conflict` or, for a request that is wrong by itself, `400 bad-request` ([section 6.3](#63-prekeys)).
 - `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.10](#910-replace-the-prekey-stock)).
 - A new device that has the identity key but no confirmation from an existing device may upload a record that adds only itself, with `active_from` at least 24 hours ahead, every other certificate unchanged byte for byte and the same `revoked` ([section 6.5](#65-adding-a-device)). The post office MUST refuse any other record from it with `403 forbidden`. Once in the record, until its `active_from` has passed, any record it uploads is refused with `403 device-waiting`.
 - `GET /v0/push/gateways` returns `{ "gateways": [* push-gateway-descriptor] }`, the push gateways this post office signals through ([section 11.3](#113-gateway-descriptor)). It answers 503 `push-unavailable` when it uses gateways but holds no valid descriptor of any of them, and an empty list when it uses none.
@@ -1600,7 +1600,7 @@ Every request except the descriptor is signed by a post office as in [section 10
   | `gone` | The handle is dead: not issued to this post office, malformed, expired, or the push service no longer knows the token. | Forgets the handle. |
   | `later` | Nothing was sent: the device was woken by this post office within the window, the push service asked to wait or is failing, the gateway is busy, the post office is over its limit of pushes to tokens no push was accepted for yet, or the gateway is misconfigured at the moment (not set up for the device's platform or app, or running with another master secret than the one that made the handle). | Signals again after `retry_after`. |
 
-For any request: 401 `unauthorized` for a bad or replayed signature or a domain without a post office (a post office signs every attempt anew, with a new nonce: a gateway may record the nonce of a request whose signature verified even when it answers it `busy` or `rate-limited`), 403 `forbidden` for a refused post office, 413 `bad-request` for a body larger than the gateway takes (the reference gateway: 4 KiB for `register`, 100 handles of the largest size for `signal`), 429 `rate-limited`, and 503 `busy`, the gateway is at capacity, with `Retry-After`. The post office then retries the whole request later. Devices never see `busy`.
+For any request: 401 `unauthorized` for a bad or replayed signature or a domain without a post office (a post office signs every attempt anew, with a new nonce: a gateway may record the nonce of a request whose signature verified even when it answers it `busy` or `rate-limited`), 403 `forbidden` for a refused post office, 413 `bad-request` for a body larger than the gateway takes (the reference gateway: 4 KiB for `register`, 100 handles of the largest size for `signal`), 429 `rate-limited`, and 503 `busy` when the gateway is at capacity, both with `Retry-After`. The post office then retries the whole request later. Devices never see `busy`.
 
 The reference gateway answers a signal at once and keeps no queue: the post office holds every signal until it is answered, so a restart of the gateway loses nothing.
 
@@ -2455,7 +2455,7 @@ The `chain` links every head to all previous ones of its generation. A head of e
 
 Epochs are at most 2^63 − 1, so that clients with signed 64-bit integers hold every one. A post office never publishes a later epoch, and a client refuses a head, checkpoint or pending binding ([section 16.6](#166-pending-bindings)) of a later one as one whose signature does not verify. In a letter such a seen head is ignored ([section 16.10](#1610-gossip-in-letters)); the letter itself is kept.
 
-The post office keeps the content of every head of the current generation, which is enough to recompute the chain: about 80 bytes per hour, 700 KB per year. It keeps head signatures and cosignatures for 30 days.
+The post office keeps the content of every head of the current generation, which is enough to recompute the chain: about 80 bytes of content per hour, 700 KB per year ([section 16.13](#1613-storage) gives the size measured in a database, with indexes). It keeps head signatures and cosignatures for 30 days.
 
 ### 16.6. Pending bindings
 
@@ -2726,7 +2726,7 @@ A report is the witness's word, signed by it. Only some of it proves something b
 
 Because every witness checks every change, versions only grow, no leaf disappears, and nobody can rewrite history or fork the log without every witness seeing it.
 
-**Quorum.** The post office directory ([section 15](#15-post-office-directory)) lists approved witnesses with their keys and, for each listed post office, at least one witness it uses. Clients require on heads of a directory-listed post office valid cosignatures from a strict majority of the witnesses listed for it: `floor(n / 2) + 1` of `n`. Two majorities always share a witness, and a witness never cosigns two heads of one epoch. Cosignatures of witnesses not listed for that post office do not count. A listed post office SHOULD use at least 3 witnesses, each on a server of its own ([section 15.4](#154-witnesses)): with fewer, one witness that is away leaves its heads without a quorum. For other post offices no cosignature is required in v0.1, but a head that carries an invalid cosignature of a witness the client knows is rejected.
+**Quorum.** The post office directory ([section 15](#15-post-office-directory)) lists approved witnesses with their keys and, for each listed post office, at least one witness it uses. Clients require on heads of a directory-listed post office valid cosignatures from a strict majority of the witnesses listed for it: `floor(n / 2) + 1` of `n`. Two majorities always share a witness, and a witness never cosigns two heads of one epoch. Cosignatures of witnesses not listed for that post office do not count. [Section 15.4](#154-witnesses) asks a listed post office for at least 3 witnesses, each on a server of its own, so that one witness that is away does not leave its heads without a quorum. For other post offices no cosignature is required in v0.1, but a head that carries an invalid cosignature of a witness the client knows is rejected.
 
 ### 16.10. Gossip in letters
 
