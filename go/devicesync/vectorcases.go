@@ -340,6 +340,18 @@ func scenarios() []ScenarioCase {
 		add(b)
 	}
 	{
+		b := scenario("a-name-in-another-script-then-taken-away", "6.2; 6.6",
+			"The owner names a contact in Arabic with a family emoji of several code points and a Latin word. The other device shows the very same text. A rename to nothing on that device takes the name away on both: an empty name is no name, and the contact stays.", 2)
+		b.rel(0, vX, RelationContact)
+		b.rename(0, vX, "سارة 👩‍👧‍👦 Sara")
+		b.sync(0, 1)
+		b.expectAll(contactMust(MustContact{Address: vX, Relation: RelationContact, Name: ptrS("سارة 👩‍👧‍👦 Sara")}))
+		b.rename(1, vX, "")
+		b.sync(1, 0)
+		b.expectAll(contactMust(MustContact{Address: vX, Relation: RelationContact, Name: ptrS("")}))
+		add(b)
+	}
+	{
 		b := scenario("refused-key-later-scanned", "7.2 rule S",
 			"The owner refused a key and later compares it in person. The scan brings it back as current and verified, and retires the key it replaces.", 2)
 		b.receive(0, "L1", vX, "K1", false)

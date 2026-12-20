@@ -2192,6 +2192,212 @@
       ]
     },
     {
+      "name": "a-name-in-another-script-then-taken-away",
+      "covers": "6.2; 6.6",
+      "notes": "The owner names a contact in Arabic with a family emoji of several code points and a Latin word. The other device shows the very same text. A rename to nothing on that device takes the name away on both: an empty name is no name, and the contact stays.",
+      "devices": 2,
+      "steps": [
+        {
+          "op": "relation",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "relation": "contact"
+        },
+        {
+          "op": "rename",
+          "device": 0,
+          "now": 1800000060000,
+          "address": "xenia@mail.example",
+          "name": "سارة 👩‍👧‍👦 Sara"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "name": "سارة 👩‍👧‍👦 Sara"
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646e616d65821b000001a3185d3a607820d8b3d8a7d8b1d8a920f09f91a9e2808df09f91a7e2808df09f91a620536172616872656c6174696f6e821b000001a3185c500067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "سارة 👩‍👧‍👦 Sara",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {},
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "name": "سارة 👩‍👧‍👦 Sara"
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646e616d65821b000001a3185d3a607820d8b3d8a7d8b1d8a920f09f91a9e2808df09f91a7e2808df09f91a620536172616872656c6174696f6e821b000001a3185c500067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "سارة 👩‍👧‍👦 Sara",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {},
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "rename",
+          "device": 1,
+          "now": 1800000120000,
+          "address": "xenia@mail.example"
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "name": ""
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646e616d65821b000001a3185e24c0606872656c6174696f6e821b000001a3185c500067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {},
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "name": ""
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646e616d65821b000001a3185e24c0606872656c6174696f6e821b000001a3185c500067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {},
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
       "name": "refused-key-later-scanned",
       "covers": "7.2 rule S",
       "notes": "The owner refused a key and later compares it in person. The scan brings it back as current and verified, and retires the key it replaces.",
