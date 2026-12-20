@@ -226,7 +226,7 @@ The file name says which device wrote the file and which segment or part it is, 
 
 **Writing.** A device writes only its own segments and snapshots, so devices never overwrite each other and the copy needs no locking.
 - A device keeps `seq` (its last segment) and `written` (the highest store version it has put in a segment), both persisted.
-- A device never reuses a segment `seq`: it persists the new `seq` before it uploads the segment, and if a file with that name exists already, it takes the next `seq`.
+- A device never reuses a segment `seq` whose file exists: it persists the new `seq` before it uploads the segment, and if a file with that name exists already, it takes the next `seq`. If the upload did not finish (an error, or the app was stopped), no file has that name, and the device writes its next segment under the same `seq`: a `seq` it skipped would stop every reader (below).
 - After changes, and when the app goes to the background, it uploads the content file of every letter it is about to write and that is not in the copy yet, then writes segment `seq + 1` with its items of version above `written`, at most 4 MiB of items per segment, and then advances `written`. A segment never refers to content that is not uploaded.
 - A device that lost its state continues after the highest `seq` of its own tag it finds in the copy.
 
