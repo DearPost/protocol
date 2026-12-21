@@ -1858,7 +1858,7 @@ A post office decides on every recipient at the SMTP `RCPT` stage, or when a fro
 5. **Old email turned off.** If the settings say `"old_email": false`, the recipient is refused with `550 5.7.1` and a refusal text in English that names the address and ends with an invitation link ([section 7.5](#75-invitations)) without a token. The link carries the address and the fingerprint of its identity key, and the owner's `language` as `lang`. For example:
 
    ```
-   550 5.7.1 anna@example.org receives letters only through DearPost, calm mail for the people you care about, where only the recipient can read a letter. Write there, it is free: https://dearpost.app/invite?lang=de#o2dhZGRyZXNz...
+   550 5.7.1 anna@example.org receives letters only through DearPost, calm mail for the people you care about, where only the recipient can read a letter. You can write to this address for free in DearPost: https://dearpost.app/invite?lang=de#o2dhZGRyZXNz...
    ```
 
    SMTP replies are US-ASCII ([RFC 5321, section 4.2](https://www.rfc-editor.org/rfc/rfc5321#section-4.2); [RFC 6531, section 3.7.4.2](https://www.rfc-editor.org/rfc/rfc6531#section-3.7.4.2)), which no language but English can be written in without changing its letters. So the reply stays a short English sentence, and the page the link opens holds the full text in the owner's language (the exact tag, then its primary subtag, then English), with English beside it. A post office that serves its own page names it in place of `https://dearpost.app/invite`. A text that would not fit on one reply line with the whole link gives way to a shorter one, and at last to the link alone: the link is never cut.
