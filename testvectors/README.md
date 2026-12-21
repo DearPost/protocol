@@ -14,6 +14,7 @@ These files let an implementation of a DearPost client or post office check that
 | [Push gateway](#push-gateway) | `push-v0.1.json` |
 | [Prekey stock](#prekey-stock) | `prekeys-v0.1.json` |
 | [Service addresses](#service-addresses) | `service-v0.1.json` |
+| [The writer's name](#the-writers-name) | `name-v0.1.json` |
 | [Changing and deleting an address](#changing-and-deleting-an-address) | `change-v0.1.json` |
 | [Key transparency](#key-transparency) | `kt-v0.1.json` |
 | [Old email, settings, acceptances and reports](#old-email-settings-acceptances-and-reports) | `oldmail-v0.1.json` |
@@ -72,6 +73,17 @@ These files let an implementation of a DearPost client or post office check that
 3. For each of `redirects`, a descriptor of `b.test` with that `service_address` and an `address` that does not exist: send to `to`, or, if `to` is empty, treat the address as ordinary email.
 4. Decode `letter` and encode it again to the same bytes, and open `envelope` with Bob's prekey seed: its letter is `letter`.
 5. For each of `labels`, show `shown` for a letter with that `written_to`, and nothing if it is empty.
+
+## The writer's name
+
+`name-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-name`. It covers the writer's name in a letter ([PROTOCOL.md, section 7.1.1](../PROTOCOL.md#711-the-writers-name)) and uses Alice, Bob and Bob's prekey from `v0.1.json`. Names are hex of their UTF-8, because some of them hold invisible or bidirectional characters, or are not valid UTF-8. Every client must:
+
+1. Decode `letter` and encode it again to the same bytes, and open `envelope` with Bob's prekey seed: its letter is `letter`, and the writer's name it shows is `name`.
+2. For each of `writer`, prepare `typed` as a writer does: refuse it if `ok` is false, and otherwise put `clean` in the letter, or no name if `clean` is empty.
+3. For each of `reader`, show the name of a letter of type `letter` that carries `name` if `valid` is true, and otherwise show the letter without a name.
+4. Discard each letter of `discarded`: a move notice and a device setup that carry a name.
+
+A client that seals a letter with a name can check it with `go run ./cmd/dearpost-vectors open <file>`, which prints the name too.
 
 ## Changing and deleting an address
 
