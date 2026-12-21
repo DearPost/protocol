@@ -227,6 +227,9 @@ func genChange() {
 	keep("a letter to an address that was never Bob's", nil, []dearpost.Acceptance{acc(sender, "bobby@b.test", "b.test", now+300*day)}, []string{sender}, []string{recipient})
 
 	left := uint64(2)
+	// Changes to the person's own hosted domains are counted apart: none
+	// left of the others, 9 left of those.
+	noneLeft, ownLeft := uint64(0), uint64(9)
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
@@ -257,7 +260,7 @@ func genChange() {
 		"move_notice":      map[string]any{"letter": hex(letter), "envelope": hex(env)},
 		"discarded":        letters,
 		"acceptances":      keeps,
-		"settings_answers": []string{hex(dearpost.SettingsResponse{OldEmailHere: true, ChangesLeft: &left, Left: []dearpost.LeftAddress{{Address: bobNew, Show: true}, {Address: recipient}}, DeletesAt: now + 7*86400}), hex(dearpost.SettingsResponse{})},
+		"settings_answers": []string{hex(dearpost.SettingsResponse{OldEmailHere: true, ChangesLeft: &left, Left: []dearpost.LeftAddress{{Address: bobNew, Show: true}, {Address: recipient}}, DeletesAt: now + 7*86400}), hex(dearpost.SettingsResponse{}), hex(dearpost.SettingsResponse{OldEmailHere: true, ChangesLeft: &noneLeft, OwnDomainChangesLeft: &ownLeft})},
 	}))
 }
 

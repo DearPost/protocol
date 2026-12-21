@@ -153,6 +153,12 @@ type SettingsResponse struct {
 	// name (section 6.8); nil at a post office without a limit. Taking back
 	// an address the person left is not counted.
 	ChangesLeft *uint64 `cbor:"changes_left,omitempty"`
+	// OwnDomainChangesLeft is how often the address may still be changed
+	// to a new name on a domain the person hosts at this post office
+	// (sections 5.3 and 6.8), which ChangesLeft does not count; nil without
+	// a limit. A post office that sends ChangesLeft without it counts those
+	// changes with the others.
+	OwnDomainChangesLeft *uint64 `cbor:"own_domain_changes_left,omitempty"`
 	// Left are the addresses the person left, newest first; absent if
 	// there are none.
 	Left []LeftAddress `cbor:"left,omitempty"`
