@@ -9,6 +9,7 @@ require (
 	github.com/cloudflare/circl v1.6.5
 	github.com/coder/websocket v1.8.17
 	github.com/fxamacker/cbor/v2 v2.10.0
+	golang.org/x/text v0.45.0
 )
 
 require (

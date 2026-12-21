@@ -400,6 +400,10 @@ func (c *Client) claim(ctx context.Context, address string, acceptances []dearpo
 type SendOptions struct {
 	Photos      []dearpost.Photo
 	InviteToken []byte
+	// Name is the writer's own name for this address, as the person typed
+	// it (section 7.1.1). Send prepares it with dearpost.CleanWriterName;
+	// empty: the letter carries no name.
+	Name string
 	// ExpectedIdentity, if set, must match the recipient's identity key
 	// (from a remembered contact, an invitation or a QR code).
 	ExpectedIdentity *dearpost.HybridPublicKey
@@ -510,9 +514,14 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 	if err != nil {
 		return dearpost.Envelope{}, err
 	}
+	name, ok := dearpost.CleanWriterName(opt.Name)
+	if !ok {
+		return dearpost.Envelope{}, dearpost.ErrInvalidWriterName
+	}
 	letter := dearpost.Letter{
 		Type:        dearpost.LetterTypeLetter,
 		From:        c.Device.Address,
+		Name:        name,
 		To:          to,
 		Written:     uint64(c.Now().Unix()) / 60 * 60,
 		Body:        body,

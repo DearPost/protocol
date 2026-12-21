@@ -126,3 +126,37 @@ func TestSendAfterStaleRecord(t *testing.T) {
 		t.Fatalf("expected identity: %v, posted %d", err, len(o.posted))
 	}
 }
+
+// TestSendWithName: Send prepares the writer's name and seals it inside the
+// letter; a name that breaks the rules is never sent.
+func TestSendWithName(t *testing.T) {
+	now := time.Now()
+	sender, err := dearpost.NewDevice("anna@a.test", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boris, _ := dearpost.NewDevice("boris@b.test", nil, now)
+	o := &recipientOffice{t: t, now: now, log: newTestLog(t, "b.test", now), bundles: []*dearpost.Device{boris}, accept: boris}
+	srv := httptest.NewServer(o)
+	defer srv.Close()
+	c := New(srv.URL, sender)
+
+	env, err := c.Send(context.Background(), "boris@b.test", "hello", SendOptions{Name: " Аня Петрова\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := boris.Open(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Letter.Name != "Аня Петрова" || got.Letter.WriterName() != "Аня Петрова" {
+		t.Fatalf("name %q", got.Letter.Name)
+	}
+
+	if _, err := c.Send(context.Background(), "boris@b.test", "hello", SendOptions{Name: "Anna\u202e"}); !errors.Is(err, dearpost.ErrInvalidWriterName) {
+		t.Fatalf("a name that breaks the rules: %v", err)
+	}
+	if len(o.posted) != 1 {
+		t.Fatalf("posted %d envelopes", len(o.posted))
+	}
+}

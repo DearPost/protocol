@@ -710,6 +710,7 @@ letter = {
   "v": "0.1",
   "type": "letter" / "move" / "device-setup",
   "from": tstr,                      ; sender address
+  ? "name": tstr,                    ; the writer's name, for display only; type "letter" only (section 7.1.1)
   "to": tstr,                        ; exactly one recipient address
   "written": uint,                   ; Unix time, rounded to the minute
   "body": tstr,                      ; UTF-8 plain text
@@ -732,6 +733,29 @@ photo = {
 - A letter of type `move` has an empty `body`, no `photos` and none of the other optional fields. Clients discard one that breaks this rule, and any other letter that has `moved_from`.
 - Old email is not a letter. A post office seals it as a separate object ([section 12.5](#125-sealing)).
 - A client keeps a letter as the sender signed it, the bytes of `signed-letter`, fields it does not know included ([section 3.2](#32-encoding)), and shows what it knows of it. A later version adds to letters only what a reader may leave out without missing what the writer wrote, such as a hint for display; anything else comes with a new `type`.
+
+#### 7.1.1. The writer's name
+
+As in ordinary email, a person may show a name with their address: one name, in any script, if they want one. It travels only inside the sealed letter. A post office never sees or stores it, and it goes into no address record, no key transparency log and no other object a post office keeps or serves. Nobody verifies it: it is what the writer chose to be called.
+
+**Writing.** A writer MAY put `name` in a letter of type `letter`, and in no other type. Each address of a person has a name of its own, which the person sets for that address: clients never carry it from one address to another, so that it does not link them. Before sealing, the writer's client normalises the name to NFC ([UAX #15](https://www.unicode.org/reports/tr15/)), removes white space (the characters with the Unicode property `White_Space`) at both ends, and leaves `name` out if nothing is left. A name is **valid** when it then:
+
+- is in NFC, not empty, and neither starts nor ends with white space;
+- has at most 64 Unicode scalar values;
+- contains no character of general category Cc, Zl or Zp;
+- contains none of the bidirectional formatting characters U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+
+Other format characters (general category Cf) are allowed: names in Persian, in the Indic scripts and in emoji need the zero width non-joiner and joiner (U+200C, U+200D). A writer MUST NOT send a name that is not valid.
+
+**Reading.** A reader treats a text `name` that is not valid as absent and shows the letter as usual, so a name the writer's client got wrong never costs the letter. A letter of type `move` or `device-setup` that carries `name` is discarded, like a move notice with any other optional field.
+
+**Showing.** The name is the writer's claim, so clients SHOULD show it this way:
+
+- **Strangers.** For a writer who is not among the owner's contacts, the name of each letter shows next to the address, never in place of it.
+- **Contacts.** The name the owner gave a contact comes first. A contact who has no name yet takes one from their letters, once: from a letter the client shows that is signed by the key it trusts for them ([section 7.3](#73-opening)), or, when the owner accepts a stranger as a contact, from the latest letter of theirs that carries one. After that only the owner changes it: a later letter with another name does not rename the contact, whether the owner typed the name or it came from an earlier letter, as messengers keep a contact under the name the owner saved.
+- **Direction.** Clients isolate the name for display (bidirectional isolation, [UAX #9](https://www.unicode.org/reports/tr9/)), and the address next to it too, so that a right-to-left name cannot reorder the address or anything else shown with it.
+
+The person's own devices keep the name of each address in step, end-to-end encrypted ([SYNC.md, section 6.7](SYNC.md#67-devices-and-settings)).
 
 ### 7.2. Sealing
 
@@ -2151,7 +2175,7 @@ This table is complete for the reference post office: everything its database an
 
 | Data | Seen | Stored |
 |---|---|---|
-| Letter content, photos, subject | Never | Never |
+| Letter content, photos, subject, the writer's name ([section 7.1.1](#711-the-writers-name)) | Never | Never |
 | Old email in plain text ([section 12](#12-old-email)) | In memory while it is sealed | Never |
 | Sender address of an envelope | Yes | Until the envelope is delivered or expires |
 | Charges of the shares: per own sender address, per bucket of another post office's senders, per sender domain or other post office, under a keyed hash, the bytes accepted, summed per hour | Yes | Until the envelopes' 7 days have passed (to the full hour), whether they were picked up or not. Never with an envelope id or a recipient ([section 13.4](#134-cache-fairness)) |

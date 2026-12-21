@@ -370,9 +370,13 @@ type Photo struct {
 
 // Letter is the plaintext a person writes (section 7.1).
 type Letter struct {
-	V           string  `cbor:"v"`
-	Type        string  `cbor:"type"`
-	From        string  `cbor:"from"`
+	V    string `cbor:"v"`
+	Type string `cbor:"type"`
+	From string `cbor:"from"`
+	// Name is the writer's name, in a letter of type letter only (section
+	// 7.1.1): a hint for display, never verified. Write it with
+	// CleanWriterName and read it with WriterName.
+	Name        string  `cbor:"name,omitempty"`
 	To          string  `cbor:"to"`
 	Written     uint64  `cbor:"written"`
 	Body        string  `cbor:"body"`

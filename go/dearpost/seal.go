@@ -99,6 +99,9 @@ func Seal(o SealOptions) (Envelope, error) {
 	if err := o.Letter.checkMove(); err != nil {
 		return Envelope{}, err
 	}
+	if err := o.Letter.checkName(true); err != nil {
+		return Envelope{}, err
+	}
 	o.Letter.V = Version
 	signed := SignedLetter{
 		Letter:     o.Letter,
@@ -244,6 +247,9 @@ func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup
 		return Opened{}, errors.New("dearpost: letter is not for this address")
 	}
 	if err := signed.Letter.checkMove(); err != nil {
+		return Opened{}, err
+	}
+	if err := signed.Letter.checkName(false); err != nil {
 		return Opened{}, err
 	}
 	if err := verifySigned(signed.SenderCert.DeviceKey, TypeSignedLetter, signed.rcv.raw, "sig", signed.unsigned, signed.Sig); err != nil {
