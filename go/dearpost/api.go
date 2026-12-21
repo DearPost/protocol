@@ -207,6 +207,7 @@ type AckRequest struct {
 const (
 	StreamItem       = "item"        // office -> device
 	StreamPrekeysLow = "prekeys-low" // office -> device: upload more prekeys
+	StreamRecord     = "record"      // office -> device: the address record changed
 	StreamAck        = "ack"         // device -> office
 )
 
@@ -220,10 +221,11 @@ const StreamFragments = "dearpost.1"
 
 // StreamMessage is one WebSocket message.
 type StreamMessage struct {
-	T     string     `cbor:"t"`
-	Item  *InboxItem `cbor:"item,omitempty"`
-	Ack   *Ack       `cbor:"ack,omitempty"`
-	Count int        `cbor:"count,omitempty"`
+	T       string     `cbor:"t"`
+	Item    *InboxItem `cbor:"item,omitempty"`
+	Ack     *Ack       `cbor:"ack,omitempty"`
+	Count   int        `cbor:"count,omitempty"`
+	Version uint64     `cbor:"version,omitempty"` // StreamRecord: the new version of the address record
 }
 
 // UploadRequest opens a resumable upload of an envelope (POST

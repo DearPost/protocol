@@ -1265,9 +1265,10 @@ Each WebSocket message is binary and holds one CBOR map:
 
 ```
 stream-message = {
-  "t": "item" / "prekeys-low" / "ack",
+  "t": "item" / "prekeys-low" / "record" / "ack",
   "item": inbox-item,                ; "item", office to device
   "count": uint,                     ; "prekeys-low": one-time prekeys left
+  "version": uint,                   ; "record": the new version of the address record
   "ack": ack                         ; "ack", device to office
 }
 inbox-item = {
@@ -1294,6 +1295,8 @@ ack = { "kind": "envelope" / "return" / "rebind" / "domain" / "address", "id": b
 ```
 
 Clients MUST skip items of a kind they do not know.
+
+When the record of the address changes ([section 6.4](#64-address-record)), for example when a device is added, confirmed or revoked, the post office sends a `record` message with the new `version` on every open stream of the address. The message is a hint and is not kept. A device whose record is older looks the address up ([section 9.3](#93-look-up-an-address)) and checks the answer as it checks any lookup; a device that was not connected looks it up when its stream opens. So a new device learns at once that another device confirmed it, and the other devices learn at once of a new device. Clients MUST skip messages of a type they do not know.
 
 The post office reads the record and proof of `changed` when it hands the item out, so a device that was away gets a proof that is still fresh, and after several changes the last address. Such a message is larger than others, with about 7.5 KB per device of the person: a device takes messages up to 1 MiB.
 
