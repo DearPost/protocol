@@ -36,7 +36,8 @@ const (
 	MaxExtValue = 4096
 	// MaxAddress bounds addresses, including old email addresses.
 	MaxAddress = 320
-	// MaxName bounds contact and device names, in bytes of UTF-8.
+	// MaxName bounds contact and device names, the owner's own name and
+	// the name in a letter head, in bytes of UTF-8.
 	MaxName = 1024
 	// MaxShortText bounds enumerations: relation, verdict, letter type, return reason.
 	MaxShortText = 64

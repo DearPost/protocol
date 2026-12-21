@@ -59,9 +59,9 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be int
 Synchronised between the owner's devices:
 
 - **Letters** the owner received, letters of the owner that came back (Returned), old email, and the owner's marks on them: opened, deleted.
-- **Contacts**: the owner's relation to each address (contact, declined, blocked), the name the owner gave, every identity key seen for the address and the owner's decision about it, when the person was last found there, and the token for the owner's first letter to a person who invited them.
+- **Contacts**: the owner's relation to each address (contact, declined, blocked), the name the owner gave or the contact took from a letter, every identity key seen for the address and the owner's decision about it, when the person was last found there, and the token for the owner's first letter to a person who invited them.
 - **The owner's invitations** and the first answer to each.
-- **Device names** and the **delivery hour**.
+- **Device names**, the **delivery hour** and the **owner's own name** for the address, which the owner's letters carry ([PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name)).
 - **The owner's own addresses**, once the owner changed the address.
 
 Not synchronised:
@@ -371,6 +371,7 @@ letter-head = {
   "to": tstr,                    ; the recipient ("returned": the person it was for)
   "written": uint,               ; Unix seconds, as the sender wrote it
   ? "sender": fingerprint,       ; "letter": the identity fingerprint that signed it
+  ? "name": tstr,                ; "letter": the writer's name it carried, if valid (PROTOCOL.md 7.1.1)
   ? "token": bstr .size 16,      ; "letter": the invitation token it carried (PROTOCOL.md 7.5)
   ? "reason": tstr,              ; "returned": why it came back
   * tstr => any                  ; fields of later versions, kept as they are
@@ -389,6 +390,7 @@ letter-content = {
 - The head holds what never changes about a letter. It is written by the device that first stores the letter, with `received`, the stamp at which it did. `head` and `received` come together.
 - A letter of type `letter` whose `from` is not the address of its sender certificate is discarded on opening ([PROTOCOL.md section 7.3](PROTOCOL.md#73-opening)), so `from` of such a head is always a normalised address; a decoder rejects any other.
 - The content travels apart from the item (section 4.5, section 4.7) and is taken only if it matches the head's `content`. A device that serves a content it rebuilt from its own storage must produce the same bytes, so `cbor(letter-content)` has one form: deterministic CBOR (PROTOCOL.md section 3.2); `subject` and `raw` only when the letter has them, `unreadable_photos` only when it is above 0, and each photo with exactly `media_type` and `data`. A device that cannot rebuild the bytes of the head does not serve the content.
+- `name` is the writer's name of a letter of type `letter` ([PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name)). The device that stores the letter writes it only if it is valid, so every device writes the same head. It shows next to the address of a writer who is not a contact, and a contact may take it (section 6.2). A device of an earlier version writes the head without it; where the two heads meet, the one without the name is the smaller and holds (section 5.4), and the letter shows without the name.
 - `revoked_device`: the device that opened the envelope found the signing device revoked in the sender's record. `earlier_copy`: a returned letter of which an earlier copy may have reached a key the owner replaced. `may_have_arrived`: a returned letter whose upload got no answer, so it may have reached the person after all.
 - The envelope's `seen_heads` ([PROTOCOL.md section 16.10](PROTOCOL.md#1610-gossip-in-letters)) are not synchronised. Only the device that opened the envelope processes them, and only once the letter may show on it (after its delivery hour), never for a letter hidden because its sender is blocked (section 7.3), and only after verifying each head's signature with that post office's domain key, before any comparison or alarm.
 
@@ -409,6 +411,7 @@ contact = {
 
 - `id` is the address in normalised form ([PROTOCOL.md section 4.1](PROTOCOL.md#41-syntax)). The item holds the facts of this address alone, also when the person has others: the view puts the addresses of one person together (section 6.8).
 - `relation` is the owner's decision: `contact` (accepted) or `declined`.
+- `name` is the name the contact shows: the one the owner gave, or the writer's name of a letter of theirs, which the contact takes once, while it shows no name (section 6.6, [PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name)). After that only the owner changes it: a later letter with another name changes nothing.
 - **Blocks.**
   - Blocking writes `blocked = t`. An address is **blocked** while it has `blocked` and either no `unblocked` or `blocked` later than `unblocked`.
   - Accepting or declining a blocked address, which is how the owner unblocks it, also writes `unblocked` = the `blocked` the device holds: the block the owner saw. A block therefore holds against every decision that did not see it, whatever the clocks say, and a later block is a new block.
@@ -488,6 +491,8 @@ With one address all of these are the same.
 | Owner blocks | every | `blocked = t` |
 | Owner says an address is not the contact's | own, every | at that address: every key seen there or with a status at the contact, `refuse@t` with *against*; if it has a name or a relation, `name = [t, ""]` and `declined@t`. At every other address of the contact: the current key's `accept` as the contact has it, or `accept@t` if it has none, so they stay one contact; at the first of them, the name and the relation the contact shows, at `t` (section 6.8) |
 | Owner renames a contact or a device | home | `name = [t, text]` |
+| A contact takes the writer's name | home | `name = [t, text]` from the `name` of a letter's head, only while the contact shows no name, and only from a letter the device shows in the Mailbox (section 7.3). The device does it when such a letter shows (section 7.1), and when the owner accepts a person, with the latest letter of theirs that carries a name |
+| Owner sets their own name | | `name = [t, text]` in the settings, prepared as [PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name) says, or `[t, ""]` for none (section 6.7) |
 | Owner makes an invitation | | `created = t`, `old_email` if sent to an old email address |
 | Owner opens or deletes a letter | | `opened`, or the deletion |
 | Owner chooses the delivery hour | | `schedule = [t, schedule]` (section 6.7) |
@@ -501,7 +506,7 @@ With one address all of these are the same.
 
 ```
 device-item   = { "kind": "device", "id": device-id, "value": { ? "name": lww<tstr>, * ext } }
-settings-item = { "kind": "settings", "id": "", "value": { ? "schedule": lww<schedule>, * ext } }
+settings-item = { "kind": "settings", "id": "", "value": { ? "schedule": lww<schedule>, ? "name": lww<tstr>, * ext } }
 schedule      = ["hourly", hour, hour]        ; from the first hour to the last, on the hour; first < last
               / ["twice", minute, minute]     ; the second at least 60 after the first
               / ["daily", minute]
@@ -526,6 +531,14 @@ A schedule is one register: of two, the one with the later stamp holds as a whol
 #### Several addresses
 
 Each address of a person synchronises on its own, with keys from its own recovery root. An app that holds several addresses has one schedule for all of them: of the schedules in their settings the one that wins by the rule of any register. Whenever this changes, or an address is added, the app writes the winner, with its stamp, to the settings of every address it holds. When the owner chooses a schedule, its stamp is later than the clock (section 5.1) of every address the app holds, and each address's clock moves past it. So the app's addresses always agree, and a choice made on another device that holds only one of them reaches the others.
+
+#### The owner's name
+
+`name` is the name the owner's letters from this address carry ([PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name)). A device writes only a valid name, prepared as that section says, or `""` when the owner removes it. It puts the name in letters only if it is valid, so a name a faulty device wrote counts as none. Like the schedule it is one register and never reaches a post office.
+
+Unlike the schedule, the name belongs to one address. Each address synchronises its own, and an app that holds several addresses never copies the name of one to another, so that the name does not link them.
+
+A device of an earlier version of this document keeps `name` as a field it does not know (section 8.2) and passes it on. It joins as a register either way, so the field needs no new state version.
 
 #### When a delivery hour comes
 
@@ -783,7 +796,7 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | Addresses at which a device records one key from letters and lookups | 32 (section 6.4) |
 | Extension fields a device writes per map; value; nesting; name | 32; 4,096 bytes; 8; 64 bytes |
 | Address, old email address | 320 bytes |
-| Contact or device name | 1,024 bytes |
+| Contact, device or own name; the name in a letter head | 1,024 bytes |
 | Letter type, return reason | 64 bytes |
 | Letter head | 8 KiB |
 | Letter content | 32 MiB |
@@ -840,6 +853,8 @@ To check another implementation, write its outputs as `results.json` (format in 
 **Refusals are never dropped.** A dropped refusal lets the refused key come back on the next merge. Here every refusal is a verdict in its key entry, and section 6.4 bounds how many keys a stranger can add.
 
 **Blocks.** A block is kept apart from the relation, as the latest block and the latest block the owner lifted after seeing it. A block therefore holds against every decision that did not see it, also one stamped later by a device whose clock ran ahead, and an invitation answer, which never sees anything, cannot lift it.
+
+**Names from letters.** A contact takes the writer's name into the same register as a name the owner types, so every device shows the same name, a later letter cannot change it, and the owner renames the contact as before. The device that shows the letter writes it; like any name, it reaches the other devices at once (section 7.1), at about the time they show the letter themselves, since they share the delivery hour. A stranger never gets a name this way: a name would make the address show as a contact (section 7.2), so a stranger's name stays in the heads of their letters.
 
 **Retired keys and new letters.** A retired key's letters from before stay trusted, but a letter it signs after the owner moved away from it goes to Requests with a warning: an earlier key may be a lost or stolen phone.
 

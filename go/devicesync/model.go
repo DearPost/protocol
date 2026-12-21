@@ -419,6 +419,9 @@ type LetterHead struct {
 	Sender  *Fingerprint
 	Token   *Token
 	Reason  string
+	// Name is the writer's name a letter of type letter carried, valid
+	// by PROTOCOL.md 7.1.1, or "".
+	Name string
 }
 
 // Letter is the synchronised state of one letter (SYNC.md 6.1). A deleted
@@ -494,17 +497,23 @@ func (d *Device) maxStamp() Stamp {
 type Settings struct {
 	// Schedule is the delivery hour (Schedule).
 	Schedule *LWW
-	Ext      Ext
+	// Name is the owner's own name for this address, which their letters
+	// carry (SYNC.md 6.7); "" for none.
+	Name *LWW
+	Ext  Ext
 }
 
 func joinSettings(a, b *Settings) *Settings {
-	return &Settings{Schedule: joinLWW(a.Schedule, b.Schedule), Ext: joinExt(a.Ext, b.Ext)}
+	return &Settings{Schedule: joinLWW(a.Schedule, b.Schedule), Name: joinLWW(a.Name, b.Name), Ext: joinExt(a.Ext, b.Ext)}
 }
 
 func (s *Settings) maxStamp() Stamp {
 	m := s.Ext.maxStamp()
 	if s.Schedule != nil {
 		m = max(m, s.Schedule.T)
+	}
+	if s.Name != nil {
+		m = max(m, s.Name.T)
 	}
 	return m
 }

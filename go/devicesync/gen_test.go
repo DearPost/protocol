@@ -215,6 +215,9 @@ func randState(r *rand.Rand) *State {
 	if r.IntN(3) == 0 {
 		x := NewState()
 		x.Settings = &Settings{Schedule: &LWW{T: randStamp(r), V: randSchedule(r).Encode()}}
+		if r.IntN(2) == 0 {
+			x.Settings.Name = &LWW{T: randStamp(r), V: enc(pick(r, poolNames))}
+		}
 		s = Join(s, x)
 	}
 	if r.IntN(4) == 0 {

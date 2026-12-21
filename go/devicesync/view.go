@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/DearPost/protocol/go/dearpost"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -88,6 +89,9 @@ type View struct {
 	// Schedule is the owner's choice of the delivery hour, or nil: the
 	// device uses DefaultSchedule.
 	Schedule *Schedule `json:"schedule"`
+	// OwnName is the name the owner's letters from this address carry, or
+	// "": none, or one that breaks the rules of PROTOCOL.md 7.1.1.
+	OwnName string `json:"own_name,omitempty"`
 	// OwnAddresses are the owner's addresses, the present one first, if
 	// the owner ever changed the address (SYNC.md 6.9).
 	OwnAddresses []string `json:"own_addresses"`
@@ -625,6 +629,11 @@ func ViewOf(state *State, vis Visible) View {
 	if s.Settings != nil && s.Settings.Schedule != nil {
 		if sch, err := ParseSchedule(s.Settings.Schedule.V); err == nil {
 			out.Schedule = &sch
+		}
+	}
+	if s.Settings != nil {
+		if name := textOf(s.Settings.Name); dearpost.ValidWriterName(name) {
+			out.OwnName = name
 		}
 	}
 	out.OwnAddresses = ownAddresses(s)

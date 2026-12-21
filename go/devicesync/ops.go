@@ -3,6 +3,8 @@ package devicesync
 import (
 	"errors"
 	"slices"
+
+	"github.com/DearPost/protocol/go/dearpost"
 )
 
 // Replica is one device: its state, its hybrid logical clock, and which
@@ -494,6 +496,47 @@ func (r *Replica) SetSchedule(now Stamp, sch Schedule) {
 	s := NewState()
 	s.Settings = &Settings{Schedule: &LWW{T: t, V: sch.Encode()}}
 	r.apply(s)
+}
+
+// SetOwnName is the owner setting the name their letters from this
+// address carry (SYNC.md 6.7), as they typed it: it is prepared as
+// PROTOCOL.md 7.1.1 says, and "" removes it. A name that breaks the rules
+// is never written; SetOwnName returns false for it.
+func (r *Replica) SetOwnName(now Stamp, name string) bool {
+	name, ok := dearpost.CleanWriterName(name)
+	if !ok {
+		return false
+	}
+	t := r.Stamp(now)
+	s := NewState()
+	s.Settings = &Settings{Name: &LWW{T: t, V: enc(name)}}
+	r.apply(s)
+	return true
+}
+
+// TakeWriterName gives the contact who wrote a letter the writer's name
+// the letter carries, if the contact shows no name (SYNC.md 6.6): the
+// contact takes a name from a letter once, and after that only the owner
+// renames it. The app calls it when the letter shows on this device, and
+// when the owner accepts a person, with the latest letter of theirs that
+// carries a name. Only a letter this device shows in the Mailbox names a
+// contact: a letter of a stranger, one signed by a key the owner does not
+// trust, or one still held, names nobody. It reports whether it wrote.
+func (r *Replica) TakeWriterName(now Stamp, id EnvelopeID) bool {
+	l := r.State.Letters[id]
+	if l == nil || l.Head == nil || l.Head.Type != TypeLetter || !dearpost.ValidWriterName(l.Head.Name) {
+		return false
+	}
+	if lv, ok := r.View().Letter(id); !ok || lv.Section != SectionMailbox {
+		return false
+	}
+	a := r.contact(l.Head.From)
+	if a.view.Name != "" {
+		return false
+	}
+	t := r.Stamp(now)
+	r.apply(one(a.who.home(), &Contact{Name: &LWW{T: t, V: enc(l.Head.Name)}}))
+	return true
 }
 
 // SetExt writes an extension field, as a later version of this package

@@ -484,7 +484,7 @@ func parseInvitation(v any) (*Invitation, error) {
 	return inv, nil
 }
 
-var headFields = map[string]bool{"type": true, "content": true, "size": true, "from": true, "to": true, "written": true, "sender": true, "token": true, "reason": true}
+var headFields = map[string]bool{"type": true, "content": true, "size": true, "from": true, "to": true, "written": true, "sender": true, "token": true, "reason": true, "name": true}
 
 func parseHead(v any) (*LetterHead, error) {
 	m, err := asFields(v, "letter.head")
@@ -566,6 +566,11 @@ func parseHead(v any) (*LetterHead, error) {
 	}
 	if x, ok := m["reason"]; ok {
 		if h.Reason, err = asText(x, "letter.head.reason", MaxShortText); err != nil {
+			return nil, err
+		}
+	}
+	if x, ok := m["name"]; ok {
+		if h.Name, err = asText(x, "letter.head.name", MaxName); err != nil {
 			return nil, err
 		}
 	}
@@ -660,7 +665,12 @@ func parseSettings(v any) (*Settings, error) {
 		}
 		s.Schedule = &LWW{T: t, V: enc(a[1])}
 	}
-	if s.Ext, err = parseExt(m, map[string]bool{"schedule": true}, "settings"); err != nil {
+	if x, ok := m["name"]; ok {
+		if s.Name, err = parseLWWText(x, "settings.name", MaxName); err != nil {
+			return nil, err
+		}
+	}
+	if s.Ext, err = parseExt(m, map[string]bool{"schedule": true, "name": true}, "settings"); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -1020,6 +1030,9 @@ func (s *State) items() []encodedItem {
 		v := extValue(s.Settings.Ext)
 		if s.Settings.Schedule != nil {
 			v["schedule"] = lwwValue(s.Settings.Schedule)
+		}
+		if s.Settings.Name != nil {
+			v["name"] = lwwValue(s.Settings.Name)
 		}
 		out = append(out, item(KindSettings, "", v))
 	}
