@@ -293,14 +293,14 @@ func (c *Clock) Take(now Stamp, loc *time.Location, sch Schedule, chosen Stamp) 
 // ShowsBefore is the moment before which a letter that reached the owner
 // shows at once on this device, without waiting for its next delivery
 // hour (SYNC.md 6.7 step 7, 7.1): the last delivery hour it carried out,
-// or the latest time of the schedule after the owner chose it that has
-// passed, if that is later. 0: none. It counts from Chosen, not Since: a
-// device set up after a delivery hour shows what that hour showed on the
-// owner's other devices.
+// or, if later, the latest time of the schedule that came after the owner
+// chose it but not after Since. That is a time this device was not set up
+// for, or followed another schedule at, so it delivered nothing then while
+// the owner's other devices did. 0: none.
 func (c Clock) ShowsBefore(now Stamp, loc *time.Location) Stamp {
-	chosen, at := min(c.Chosen, now), stored(c.Last, now)
+	chosen, until, at := min(c.Chosen, now), min(stored(c.Since, now), now), stored(c.Last, now)
 	for _, h := range c.Schedule.hours(now, loc) {
-		if h > chosen && h <= now {
+		if h > chosen && h <= until {
 			at = max(at, h)
 		}
 	}

@@ -58,7 +58,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780316400000,
-          "shows_before": 1780315200000,
+          "shows_before": 1780312800000,
           "due_local": "",
           "next_local": "2026-06-01 14:20"
         },
@@ -457,7 +457,7 @@
           "zone": "Asia/Kolkata",
           "due": 0,
           "next": 1780304400000,
-          "shows_before": 1780302600000,
+          "shows_before": 1780300800000,
           "due_local": "",
           "next_local": "2026-06-01 14:30"
         },
@@ -650,7 +650,7 @@
     {
       "name": "a-schedule-received-late",
       "covers": "6.7",
-      "notes": "The owner chose hourly on the phone at 14:30, while the Mac was closed. The Mac opens at 15:08 and receives it: it counts the new times from 14:30, as the phone does, so 15:00 came and is carried out at once, and every letter that reached the owner before 15:00 shows. At 16:03 the next delivery hour is 16:08, an hour after the last one, but letters that came before 16:00 show already, as on the phone.",
+      "notes": "The owner chose hourly on the phone at 14:30, while the Mac was closed. The Mac opens at 15:08 and receives it: it counts the new times from 14:30, as the phone does, so 15:00 came, and the Mac carries it out when it runs, at once: every letter it holds shows, and from then on one that reached the owner before 15:08. The next delivery hour is 16:08, an hour after it.",
       "schedule": [
         "twice",
         480,
@@ -682,10 +682,10 @@
           "chosen_local": "2026-06-01 14:30",
           "due": 0,
           "next": 1780322400000,
-          "shows_before": 1780318800000,
+          "shows_before": 1780312740000,
           "due_local": "",
           "next_local": "2026-06-01 16:00",
-          "shows_before_local": "2026-06-01 15:00"
+          "shows_before_local": "2026-06-01 13:19"
         },
         {
           "local": "2026-06-01 15:08",
@@ -704,17 +704,17 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780322880000,
-          "shows_before": 1780322400000,
+          "shows_before": 1780319280000,
           "due_local": "",
           "next_local": "2026-06-01 16:08",
-          "shows_before_local": "2026-06-01 16:00"
+          "shows_before_local": "2026-06-01 15:08"
         }
       ]
     },
     {
       "name": "a-schedule-chosen-long-ago",
       "covers": "6.7",
-      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once.",
+      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once and no notification comes. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once.",
       "schedule": [
         "twice",
         480,
