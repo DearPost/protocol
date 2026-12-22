@@ -714,7 +714,7 @@
     {
       "name": "a-schedule-chosen-long-ago",
       "covers": "6.7",
-      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: it counts from 15:30, when it was set up, so nothing is due at once.",
+      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once.",
       "schedule": [
         "twice",
         480,
@@ -735,10 +735,10 @@
           "chosen_local": "2026-05-25 10:00",
           "due": 0,
           "next": 1780322400000,
-          "shows_before": 0,
+          "shows_before": 1780318800000,
           "due_local": "",
           "next_local": "2026-06-01 16:00",
-          "shows_before_local": ""
+          "shows_before_local": "2026-06-01 15:00"
         }
       ]
     },

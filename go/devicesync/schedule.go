@@ -220,6 +220,9 @@ type Clock struct {
 	// the minute: when it found the hour due, before it fetched. 0 before
 	// the first.
 	Last Stamp
+	// Chosen is when the owner chose Schedule, the stamp of its register,
+	// on any device; 0 if the owner never chose one.
+	Chosen Stamp
 }
 
 // stored is a moment the clock keeps, as it counts at now. One up to an
@@ -282,20 +285,22 @@ func (c *Clock) Run(now Stamp, loc *time.Location) Stamp {
 func (c *Clock) Take(now Stamp, loc *time.Location, sch Schedule, chosen Stamp) Stamp {
 	due := c.Run(now, loc)
 	if !c.Schedule.Equal(sch) {
-		c.Schedule, c.Since = sch, max(stored(c.Since, now), min(chosen, now))
+		c.Schedule, c.Since, c.Chosen = sch, max(stored(c.Since, now), min(chosen, now)), min(chosen, now)
 	}
 	return due
 }
 
 // ShowsBefore is the moment before which a letter that reached the owner
 // shows at once on this device, without waiting for its next delivery
-// hour (SYNC.md 7.1): the last delivery hour it carried out, or the latest
-// time of the schedule after Since that has passed, if that is later. 0:
-// none.
+// hour (SYNC.md 6.7 step 7, 7.1): the last delivery hour it carried out,
+// or the latest time of the schedule after the owner chose it that has
+// passed, if that is later. 0: none. It counts from Chosen, not Since: a
+// device set up after a delivery hour shows what that hour showed on the
+// owner's other devices.
 func (c Clock) ShowsBefore(now Stamp, loc *time.Location) Stamp {
-	since, at := stored(c.Since, now), stored(c.Last, now)
+	chosen, at := min(c.Chosen, now), stored(c.Last, now)
 	for _, h := range c.Schedule.hours(now, loc) {
-		if h > since && h <= now {
+		if h > chosen && h <= now {
 			at = max(at, h)
 		}
 	}

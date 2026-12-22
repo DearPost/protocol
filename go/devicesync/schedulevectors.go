@@ -18,7 +18,7 @@ type ClockCase struct {
 	Name   string `json:"name"`
 	Covers string `json:"covers"`
 	Notes  string `json:"notes"`
-	// The device starts with this schedule, taken at Since.
+	// The device starts with this schedule, chosen and taken at Since.
 	Schedule Schedule    `json:"schedule"`
 	Since    Stamp       `json:"since"`
 	Steps    []ClockStep `json:"steps"`
@@ -81,7 +81,7 @@ func localTime(t Stamp, loc *time.Location) string {
 }
 
 func runClock(c ClockCase) ([]DeliveryHours, error) {
-	clock := Clock{Schedule: c.Schedule, Since: c.Since}
+	clock := Clock{Schedule: c.Schedule, Since: c.Since, Chosen: c.Since}
 	var out []DeliveryHours
 	for i, s := range c.Steps {
 		loc, err := time.LoadLocation(s.Zone)
@@ -314,9 +314,9 @@ func scheduleVectors() ScheduleVectors {
 			clockStep(vienna, "2026-06-01 15:08", "", "2026-06-01 16:00").take(Hourly(8, 21)).chosenAt("2026-06-01 14:30").shows("2026-06-01 15:00"),
 			clockStep(vienna, "2026-06-01 15:08", "2026-06-01 15:00", "2026-06-01 16:08").shows("2026-06-01 15:08"),
 			clockStep(vienna, "2026-06-01 16:03", "", "2026-06-01 16:08").shows("2026-06-01 16:00")),
-		clockCase("a-schedule-chosen-long-ago", "A new device set up at 15:30 receives a schedule the owner chose a week ago: it counts from 15:30, when it was set up, so nothing is due at once.",
+		clockCase("a-schedule-chosen-long-ago", "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once.",
 			Twice(8*60, 19*60), "2026-06-01 15:30",
-			clockStep(vienna, "2026-06-01 15:31", "", "2026-06-01 16:00").take(Hourly(8, 21)).chosenAt("2026-05-25 10:00").shows("")),
+			clockStep(vienna, "2026-06-01 15:31", "", "2026-06-01 16:00").take(Hourly(8, 21)).chosenAt("2026-05-25 10:00").shows("2026-06-01 15:00")),
 		clockCase("a-clock-set-back-a-little", "The clock was three minutes fast at the delivery hour and was then set right: the moment stored is in the future by less than an hour and still counts, so 8:00 does not come again.",
 			Twice(8*60, 19*60), "2026-05-30 12:00",
 			clockStep(vienna, "2026-06-01 08:03", "2026-06-01 08:00", "2026-06-01 19:00"),
