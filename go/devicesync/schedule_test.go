@@ -123,7 +123,7 @@ func TestLateDeviceAgrees(t *testing.T) {
 				x.d.Fetched(id, letters[x.fetched])
 				x.d.Hold(id)
 			}
-			x.d.ShowArrivedBefore(x.c.ShowsBefore(now, loc))
+			x.d.ShowArrivedBefore(now, x.c.ShowsBefore(now, loc))
 			s, at := schedule(now)
 			// Take, then run: a time of the new schedule that came since
 			// the owner chose it is carried out at once.
@@ -132,7 +132,7 @@ func TestLateDeviceAgrees(t *testing.T) {
 					x.d.Deliver(now, due)
 				}
 			}
-			x.d.ShowArrivedBefore(x.c.ShowsBefore(now, loc))
+			x.d.ShowArrivedBefore(now, x.c.ShowsBefore(now, loc))
 		}
 		onTime := &device{c: Clock{Schedule: sch, Since: start, Chosen: start}, d: NewReplica()}
 		late := &device{c: Clock{Schedule: sch, Since: start, Chosen: start}, d: NewReplica()}
@@ -268,7 +268,8 @@ func TestLateRunShowsTheNight(t *testing.T) {
 
 // A letter the device got after it carried out the delivery hour that
 // shows it, such as one that reached the post office at 7:55 and came by
-// sync at 8:40, shows at once, unmarked; one that came after 8:00 is held.
+// sync at 8:40, shows at once and is marked shown, so that every other
+// own device shows it at once too; one that came after 8:00 is held.
 // What the device holds without the letter it cannot date: the delivery
 // hour shows it.
 func TestHeldLettersByTheirArrival(t *testing.T) {
@@ -282,12 +283,21 @@ func TestHeldLettersByTheirArrival(t *testing.T) {
 	a.ReceiveLetter(localAt(loc, 3, 2, 8, 10, 0), vEnv("E2"), letterHead(t, alice, kA, 2, "E2"))
 	b := NewReplica()
 	b.SyncFrom(a.State)
-	b.ShowArrivedBefore(c.ShowsBefore(localAt(loc, 3, 2, 8, 40, 0), loc))
+	at := localAt(loc, 3, 2, 8, 40, 0)
+	b.ShowArrivedBefore(at, c.ShowsBefore(at, loc))
 	if b.Hidden[vEnv("E1")] || !b.Hidden[vEnv("E2")] {
 		t.Fatalf("held: E1 %v, E2 %v", b.Hidden[vEnv("E1")], b.Hidden[vEnv("E2")])
 	}
-	if b.State.Letters[vEnv("E1")].Shown {
-		t.Fatal("a letter shown at once is marked shown")
+	if !b.State.Letters[vEnv("E1")].Shown || b.State.Letters[vEnv("E2")].Shown {
+		t.Fatalf("marked shown: E1 %v, E2 %v", b.State.Letters[vEnv("E1")].Shown, b.State.Letters[vEnv("E2")].Shown)
+	}
+	// The mark reaches a device that dates the letter later, by its
+	// received: a third device that got E1 only from b after 8:00
+	// shows it at once.
+	late := NewReplica()
+	late.SyncFrom(b.State)
+	if late.Hidden[vEnv("E1")] {
+		t.Fatal("a letter shown at once on another device is held")
 	}
 	b.Hidden[vEnv("X")] = true // a claim whose letter has not arrived
 	if got := b.Deliver(eight+60*minute, eight+60*minute); !slices.Equal(got, []EnvelopeID{vEnv("E2")}) || b.Hidden[vEnv("X")] {

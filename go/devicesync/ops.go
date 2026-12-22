@@ -171,13 +171,23 @@ func (r *Replica) Deliver(now, hour Stamp) []EnvelopeID {
 // ShowArrivedBefore shows at once every letter this device holds that
 // reached the owner before at (Clock.ShowsBefore): the delivery hour that
 // shows it has passed on this device, which got the letter only after
-// it, or the device was not set up for that hour. Such a letter is not
-// marked shown: every device finds the same by itself.
-func (r *Replica) ShowArrivedBefore(at Stamp) {
+// it, or the device was not set up for that hour. It marks each such
+// letter shown, as a delivery hour does: a device that has the letter
+// only from another own device dates it later, by its received, and
+// would otherwise hold it until its own next delivery hour.
+func (r *Replica) ShowArrivedBefore(now, at Stamp) {
+	s := NewState()
 	for id := range r.Hidden {
 		if t, ok := r.reached(id); ok && t < at {
 			delete(r.Hidden, id)
+			if l := r.State.Letters[id]; l != nil && l.Head != nil && !l.Shown && !l.Opened {
+				s.Letters[id] = &Letter{Shown: true}
+			}
 		}
+	}
+	if len(s.Letters) > 0 {
+		r.Stamp(now)
+		r.apply(s)
 	}
 }
 

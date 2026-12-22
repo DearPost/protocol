@@ -137,7 +137,7 @@ func runClock(c ClockCase) ([]DeliveryHours, error) {
 			d.Fetched(id, l.Accepted)
 			d.Hold(id)
 		}
-		d.ShowArrivedBefore(clock.ShowsBefore(s.Now, loc))
+		d.ShowArrivedBefore(s.Now, clock.ShowsBefore(s.Now, loc))
 		sch := clock.Schedule
 		if s.Take != nil {
 			sch = *s.Take
@@ -152,7 +152,7 @@ func runClock(c ClockCase) ([]DeliveryHours, error) {
 				got.Delivered = append(got.Delivered, names[id])
 			}
 		}
-		d.ShowArrivedBefore(clock.ShowsBefore(s.Now, loc))
+		d.ShowArrivedBefore(s.Now, clock.ShowsBefore(s.Now, loc))
 		for id, n := range names {
 			if !d.Hidden[id] {
 				got.Shown = append(got.Shown, n)
