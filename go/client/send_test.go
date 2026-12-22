@@ -127,6 +127,42 @@ func TestSendAfterStaleRecord(t *testing.T) {
 	}
 }
 
+// TestSendWithFormat: Send seals the formatting inside the letter;
+// formatting that breaks the rules is never sent.
+func TestSendWithFormat(t *testing.T) {
+	now := time.Now()
+	sender, err := dearpost.NewDevice("anna@a.test", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boris, _ := dearpost.NewDevice("boris@b.test", nil, now)
+	o := &recipientOffice{t: t, now: now, log: newTestLog(t, "b.test", now), bundles: []*dearpost.Device{boris}, accept: boris}
+	srv := httptest.NewServer(o)
+	defer srv.Close()
+	c := New(srv.URL, sender)
+
+	format := dearpost.Format{{Start: 0, End: 5, Style: dearpost.StyleBold}, {Start: 7, End: 14, Style: dearpost.StyleBullet}}
+	env, err := c.Send(context.Background(), "boris@b.test", "hello,\n• bread", SendOptions{Format: format})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := boris.Open(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Letter.ShownFormat(), []dearpost.Span(format)) {
+		t.Fatalf("format %v", got.Letter.Format)
+	}
+
+	bad := dearpost.Format{{Start: 2, End: 14, Style: dearpost.StyleBullet}}
+	if _, err := c.Send(context.Background(), "boris@b.test", "hello,\n• bread", SendOptions{Format: bad}); !errors.Is(err, dearpost.ErrInvalidFormat) {
+		t.Fatalf("formatting that breaks the rules: %v", err)
+	}
+	if len(o.posted) != 1 {
+		t.Fatalf("posted %d envelopes", len(o.posted))
+	}
+}
+
 // TestSendWithName: Send prepares the writer's name and seals it inside the
 // letter; a name that breaks the rules is never sent.
 func TestSendWithName(t *testing.T) {

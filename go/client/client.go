@@ -404,6 +404,9 @@ type SendOptions struct {
 	// it (section 7.1.1). Send prepares it with dearpost.CleanWriterName;
 	// empty: the letter carries no name.
 	Name string
+	// Format is the formatting of the body (section 7.1.2). Send checks it
+	// with dearpost.CheckFormat before it looks anything up.
+	Format dearpost.Format
 	// ExpectedIdentity, if set, must match the recipient's identity key
 	// (from a remembered contact, an invitation or a QR code).
 	ExpectedIdentity *dearpost.HybridPublicKey
@@ -518,6 +521,9 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 	if !ok {
 		return dearpost.Envelope{}, dearpost.ErrInvalidWriterName
 	}
+	if err := dearpost.CheckFormat(body, opt.Format); err != nil {
+		return dearpost.Envelope{}, err
+	}
 	letter := dearpost.Letter{
 		Type:        dearpost.LetterTypeLetter,
 		From:        c.Device.Address,
@@ -526,6 +532,7 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 		Written:     uint64(c.Now().Unix()) / 60 * 60,
 		Body:        body,
 		Photos:      opt.Photos,
+		Format:      opt.Format,
 		InviteToken: opt.InviteToken,
 	}
 	return c.sendOrWait(ctx, letter, opt)

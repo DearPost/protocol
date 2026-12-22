@@ -15,6 +15,7 @@ These files let an implementation of a DearPost client or post office check that
 | [Prekey stock](#prekey-stock) | `prekeys-v0.1.json` |
 | [Service addresses](#service-addresses) | `service-v0.1.json` |
 | [The writer's name](#the-writers-name) | `name-v0.1.json` |
+| [Formatting](#formatting) | `format-v0.1.json` |
 | [Changing and deleting an address](#changing-and-deleting-an-address) | `change-v0.1.json` |
 | [Key transparency](#key-transparency) | `kt-v0.1.json` |
 | [Old email, settings, acceptances and reports](#old-email-settings-acceptances-and-reports) | `oldmail-v0.1.json` |
@@ -84,6 +85,17 @@ These files let an implementation of a DearPost client or post office check that
 4. Discard each letter of `discarded`: a move notice and a device setup that carry a name.
 
 A client that seals a letter with a name can check it with `go run ./cmd/dearpost-vectors open <file>`, which prints the name too.
+
+## Formatting
+
+`format-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-format`. It covers the formatting of a letter ([PROTOCOL.md, section 7.1.2](../PROTOCOL.md#712-formatting)) and uses Alice, Bob and Bob's prekey from `v0.1.json`. A span is `[start, end, style]`. Positions count Unicode scalar values of the body, and the bodies hold emoji, combining marks, right-to-left text and CRLF line ends, where UTF-16 code units, UTF-8 bytes and grapheme clusters count otherwise. Every client must:
+
+1. Build a letter of type `letter` from the fields of `letter` (`from`, `to`, `written`, `body`, `format` and no photos) and encode it to exactly `letter.cbor`. Open `letter.envelope` with Bob's prekey seed: its plain text is `letter.signed_letter`, which decodes and encodes again to the same bytes. Produce `letter.signed` from it, and again from the fields with the sender certificate and the envelope id it holds, and verify its signature with Alice's device key. The letter shows exactly the spans of `letter.format`.
+2. For each of `reader`, decode `letter` and show exactly the spans of `shown`, listed in the order the letter has them; each covers the text at the same place in `covered`. `body` is the body of the letter and `scalars` its number of Unicode scalar values. Decoding never fails on formatting: some letters hold spans that are not two unsigned integers and a text string, a `format` that is not an array, positions of 2^63 and more, beyond a signed 64-bit integer, or more than 4096 spans.
+3. For each of `writer`, send the formatting of `letter` if `ok` is true, and refuse to send it otherwise.
+4. Discard each letter of `discarded`: move notices and device setups that carry `format`, whatever its value.
+
+A client that seals a letter with formatting can check it with `go run ./cmd/dearpost-vectors open <file>`, which prints the spans it shows.
 
 ## Changing and deleting an address
 

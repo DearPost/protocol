@@ -376,12 +376,16 @@ type Letter struct {
 	// Name is the writer's name, in a letter of type letter only (section
 	// 7.1.1): a hint for display, never verified. Write it with
 	// CleanWriterName and read it with WriterName.
-	Name        string  `cbor:"name,omitempty"`
-	To          string  `cbor:"to"`
-	Written     uint64  `cbor:"written"`
-	Body        string  `cbor:"body"`
-	Photos      []Photo `cbor:"photos"`
-	InviteToken []byte  `cbor:"invite_token,omitempty"`
+	Name    string  `cbor:"name,omitempty"`
+	To      string  `cbor:"to"`
+	Written uint64  `cbor:"written"`
+	Body    string  `cbor:"body"`
+	Photos  []Photo `cbor:"photos"`
+	// Format is the formatting of the body, in a letter of type letter
+	// only (section 7.1.2): a hint for display. Write it with CheckFormat
+	// and read it with ShownFormat.
+	Format      Format `cbor:"format,omitempty"`
+	InviteToken []byte `cbor:"invite_token,omitempty"`
 	// MovedFrom is the address the person left, in a letter of type move
 	// only (section 6.8).
 	MovedFrom string `cbor:"moved_from,omitempty"`
