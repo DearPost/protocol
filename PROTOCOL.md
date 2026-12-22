@@ -719,6 +719,7 @@ letter = {
   "written": uint,                   ; Unix time, rounded to the minute
   "body": tstr,                      ; UTF-8 plain text
   "photos": [* photo],
+  ? "format": [+ span],              ; type "letter" only: bold, italic, lists (section 7.1.2)
   "invite_token": bstr,              ; optional, see 7.5
   ? "written_to": tstr,              ; the service address the writer chose (section 5.4)
   ? "moved_from": tstr,              ; type "move", and only there: the address left (section 6.8)
@@ -760,6 +761,28 @@ Other format characters (general category Cf) are allowed: names in Persian, in 
 - **Direction.** Clients isolate the name for display (bidirectional isolation, [UAX #9](https://www.unicode.org/reports/tr9/)), and the address next to it too, so that a right-to-left name cannot reorder the address or anything else shown with it.
 
 The person's own devices keep the name of each address in step, end-to-end encrypted ([SYNC.md, section 6.7](SYNC.md#67-devices-and-settings)).
+
+#### 7.1.2. Formatting
+
+As in ordinary mail, a writer may set words in bold, italic, underline or strikethrough, and make lists. Formatting is a hint for display: the body is the letter. A reader that leaves `format` out, or does not know a style, shows the body as it is and misses nothing the writer wrote.
+
+```
+span = [
+  start: uint,                       ; the first Unicode scalar value of the body the span covers
+  end: uint,                         ; one past the last
+  style: tstr                        ; "bold" / "italic" / "underline" / "strike" / "bullet" / "number"
+]
+```
+
+**Positions.** `start` and `end` count Unicode scalar values from the start of `body`, so that every platform counts alike, and 0 <= `start` < `end` <= the number of Unicode scalar values in `body`.
+
+**Text styles.** `bold`, `italic`, `underline` and `strike` apply to the text they cover. Spans of different styles may cover the same text. A writer joins spans of one style that overlap or touch into one.
+
+**Lists.** `bullet` and `number` cover whole lines: `start` is 0 or follows a line feed (U+000A), and `end` is the number of Unicode scalar values in `body` or falls on a line feed. Each line in the span is one item. The body carries each item's marker as text at the start of its line, as the writer's client marks or numbers it (for example "• " or "1. "), so that the letter reads the same without formatting. A reader shows the lines as a list, with the marker hanging in front of the item's text. List spans do not overlap one another.
+
+**Writing.** A writer MAY put `format` in a letter of type `letter`, and in no other type, with at most 4096 spans. A writer MUST NOT send a span that breaks these rules. Old email ([section 12](#12-old-email)) has no formatting.
+
+**Reading.** A reader ignores each span that breaks a rule or names a style it does not know, and shows the letter with the rest, so a span the writer's client got wrong never costs the letter. A letter with more than 4096 spans is shown without formatting. A letter of type `move` or `device-setup` that carries `format` is discarded, like one that carries `name`. Later versions may add styles; readers ignore those they do not know.
 
 ### 7.2. Sealing
 
@@ -2184,7 +2207,7 @@ This table is complete for the reference post office: everything its database an
 
 | Data | Seen | Stored |
 |---|---|---|
-| Letter content, photos, subject, the writer's name ([section 7.1.1](#711-the-writers-name)) | Never | Never |
+| Letter content, photos, subject, the writer's name ([section 7.1.1](#711-the-writers-name)), formatting ([section 7.1.2](#712-formatting)) | Never | Never |
 | Old email in plain text ([section 12](#12-old-email)) | In memory while it is sealed | Never |
 | Sender address of an envelope | Yes | Until the envelope is delivered or expires |
 | Charges of the shares: per own sender address, per bucket of another post office's senders, per sender domain or other post office, under a keyed hash, the bytes accepted, summed per hour | Yes | Until the envelopes' 7 days have passed (to the full hour), whether they were picked up or not. Never with an envelope id or a recipient ([section 13.4](#134-cache-fairness)) |
