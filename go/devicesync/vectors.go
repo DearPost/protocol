@@ -297,6 +297,10 @@ func RunMerge(c MergeCase) (Checkpoint, error) {
 	return Checkpoint{State: EncodeState(m), View: ViewOf(m, hiddenSet(c.Hidden))}, nil
 }
 
+// afterEveryLetter is the time of a delivery hour later than when any
+// letter reached the owner: stamps end at MaxStamp.
+const afterEveryLetter = MaxStamp + 1
+
 // RunScenario replays a scenario and returns the checkpoint of every
 // expect step.
 func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
@@ -410,7 +414,9 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 			}
 			d.SyncFrom(in)
 		case "deliver":
-			d.Deliver(s.Now)
+			// The delivery hour of a scenario comes after every letter
+			// the device holds reached the owner.
+			d.Deliver(s.Now, afterEveryLetter)
 		case "expect":
 			out = append(out, Checkpoint{State: EncodeState(d.State), View: d.View()})
 		default:

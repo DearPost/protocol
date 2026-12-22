@@ -273,7 +273,7 @@ A post office that seals old email can check its envelopes with `go run ./cmd/de
 1. Join the two states of every case in `merge.json` to exactly the recorded bytes and derive the recorded view.
 2. Replay every scenario of `scenarios.json` and reach the recorded state and view at every `expect` step.
 3. Accept exactly the inputs of `decoding.json` marked valid.
-4. Give the delivery hours of every step of `schedule.json`, and the one schedule of several addresses.
+4. Give the delivery hours of every step of `schedule.json` and the letters each shows, and the one schedule of several addresses.
 5. Derive every output of `transport.json` from its inputs: the keys, the service name, the cloud copy's names and one handshake.
 6. Encode every letter content of `content.json` to exactly its `cbor`, carrying the letter's `format` byte for byte, and show the recorded spans; take exactly the contents marked valid, and serve one only if what it kept encodes to the same bytes.
 

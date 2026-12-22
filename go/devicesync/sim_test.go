@@ -271,7 +271,7 @@ func (s *sim) step() {
 		s.logf("d%d writes an extension field of %s", di, addr)
 	case 19:
 		// The delivery hour of this device comes.
-		d.Deliver(0)
+		d.Deliver(0, afterEveryLetter)
 		s.logf("d%d delivery hour", di)
 	case 20, 21, 22:
 		b := s.devs[r.IntN(len(s.devs))]

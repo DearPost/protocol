@@ -148,7 +148,7 @@ func TestTakeWriterName(t *testing.T) {
 	if c.TakeWriterName(VectorTime+3, l3) {
 		t.Fatal("a held letter named the contact")
 	}
-	c.Deliver(0)
+	c.Deliver(0, afterEveryLetter)
 	if !c.TakeWriterName(VectorTime+4, l3) {
 		t.Fatal("the contact took no name at the delivery hour")
 	}

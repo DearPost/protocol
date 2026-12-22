@@ -1,10 +1,10 @@
 {
-  "description": "SYNC.md 6.7: when letters show. clock: one device starts with schedule, taken at since, and no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone: it carries out the delivery hour that came since its last run (due: the moment it came, 0 for none), then takes the new schedule if there is one (take); next is the moment the next delivery hour comes. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses.",
+  "description": "SYNC.md 6.7 and 7.1: when letters show. clock: one device starts with schedule, taken at since, with last if given and otherwise no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone. It first fetches the letters of fetch, each of which reached the owner at accepted, and holds them. Then it carries out the delivery hour that came since its last run (due: its time of the schedule, which becomes last; 0 for none) and then takes the new schedule if there is one (take). A step that takes another schedule carries out only what came by the old one by the moment the owner chose the new one (chosen, or now); a time of the new one that came since comes at the next step. next is the moment the next delivery hour comes; a letter that reached the owner before shows_before shows at once. delivered: the letters the delivery hour of this step shows, with its notification, and marks shown; shown: every letter fetched so far that shows after the step. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses.",
   "clock": [
     {
       "name": "hourly-on-the-hour",
       "covers": "6.7",
-      "notes": "Every hour from 8:00 to 21:00. Letters of the night wait for 8:00. An app that did not run for hours carries out only the last delivery hour, at 13:20, and the next one comes an hour after that.",
+      "notes": "Every hour from 8:00 to 21:00. Letters of the night wait for 8:00. An app that did not run for hours carries out only the last delivery hour, 13:00, at 13:20; the next one comes at 14:00, as on the owner's other devices.",
       "schedule": [
         "hourly",
         8,
@@ -19,6 +19,8 @@
           "due": 0,
           "next": 1780293600000,
           "shows_before": 0,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 08:00"
         },
@@ -29,6 +31,8 @@
           "due": 1780293600000,
           "next": 1780297200000,
           "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 09:00"
         },
@@ -39,6 +43,8 @@
           "due": 0,
           "next": 1780297200000,
           "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 09:00"
         },
@@ -47,30 +53,36 @@
           "now": 1780312800000,
           "zone": "Europe/Vienna",
           "due": 1780311600000,
-          "next": 1780316400000,
-          "shows_before": 1780312800000,
+          "next": 1780315200000,
+          "shows_before": 1780311600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 13:00",
-          "next_local": "2026-06-01 14:20"
+          "next_local": "2026-06-01 14:00"
         },
         {
           "local": "2026-06-01 14:00",
           "now": 1780315200000,
           "zone": "Europe/Vienna",
-          "due": 0,
-          "next": 1780316400000,
-          "shows_before": 1780312800000,
-          "due_local": "",
-          "next_local": "2026-06-01 14:20"
+          "due": 1780315200000,
+          "next": 1780318800000,
+          "shows_before": 1780315200000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 14:00",
+          "next_local": "2026-06-01 15:00"
         },
         {
           "local": "2026-06-01 14:20",
           "now": 1780316400000,
           "zone": "Europe/Vienna",
-          "due": 1780316400000,
-          "next": 1780320000000,
-          "shows_before": 1780316400000,
-          "due_local": "2026-06-01 14:20",
-          "next_local": "2026-06-01 15:20"
+          "due": 0,
+          "next": 1780318800000,
+          "shows_before": 1780315200000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 15:00"
         },
         {
           "local": "2026-06-01 21:30",
@@ -78,7 +90,9 @@
           "zone": "Europe/Vienna",
           "due": 1780340400000,
           "next": 1780380000000,
-          "shows_before": 1780342200000,
+          "shows_before": 1780340400000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 21:00",
           "next_local": "2026-06-02 08:00"
         }
@@ -86,8 +100,8 @@
     },
     {
       "name": "twice-a-day",
-      "covers": "6.7",
-      "notes": "8:00 and 19:00, the schedule of a device whose owner has not chosen one.",
+      "covers": "6.7; 7.1",
+      "notes": "8:00 and 19:00, the schedule of a device whose owner has not chosen one. Run late at 9:15, the device carries out 8:00: it shows T2, which reached the post office in the night, while T3, which came at 8:30, waits for 19:00.",
       "schedule": [
         "twice",
         480,
@@ -102,6 +116,27 @@
           "due": 0,
           "next": 1780333200000,
           "shows_before": 0,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 18:10",
+          "now": 1780330200000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "T1",
+              "accepted": 1780330200000,
+              "accepted_local": "2026-06-01 18:10"
+            }
+          ],
+          "due": 0,
+          "next": 1780333200000,
+          "shows_before": 0,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
@@ -112,6 +147,12 @@
           "due": 1780333200000,
           "next": 1780380000000,
           "shows_before": 1780333200000,
+          "shown": [
+            "T1"
+          ],
+          "delivered": [
+            "T1"
+          ],
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         },
@@ -119,18 +160,55 @@
           "local": "2026-06-02 09:15",
           "now": 1780384500000,
           "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "T2",
+              "accepted": 1780349400000,
+              "accepted_local": "2026-06-01 23:30"
+            },
+            {
+              "id": "T3",
+              "accepted": 1780381800000,
+              "accepted_local": "2026-06-02 08:30"
+            }
+          ],
           "due": 1780380000000,
           "next": 1780419600000,
-          "shows_before": 1780384500000,
+          "shows_before": 1780380000000,
+          "shown": [
+            "T1",
+            "T2"
+          ],
+          "delivered": [
+            "T2"
+          ],
           "due_local": "2026-06-02 08:00",
           "next_local": "2026-06-02 19:00"
+        },
+        {
+          "local": "2026-06-02 19:00",
+          "now": 1780419600000,
+          "zone": "Europe/Vienna",
+          "due": 1780419600000,
+          "next": 1780466400000,
+          "shows_before": 1780419600000,
+          "shown": [
+            "T1",
+            "T2",
+            "T3"
+          ],
+          "delivered": [
+            "T3"
+          ],
+          "due_local": "2026-06-02 19:00",
+          "next_local": "2026-06-03 08:00"
         }
       ]
     },
     {
       "name": "daily",
-      "covers": "6.7",
-      "notes": "Once a day at 18:30. A phone that was off for a week has one delivery hour to carry out, not seven.",
+      "covers": "6.7; 7.1",
+      "notes": "Once a day at 18:30. A phone that was off for a week has one delivery hour to carry out, not seven: at 10:00 it carries out 18:30 of the day before, which shows D1. D2 reached the post office after that time and waits for 18:30 today.",
       "schedule": [
         "daily",
         1110
@@ -144,6 +222,8 @@
           "due": 0,
           "next": 1780417800000,
           "shows_before": 0,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-02 18:30"
         },
@@ -151,18 +231,53 @@
           "local": "2026-06-09 10:00",
           "now": 1780992000000,
           "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "D1",
+              "accepted": 1780480800000,
+              "accepted_local": "2026-06-03 12:00"
+            },
+            {
+              "id": "D2",
+              "accepted": 1780941600000,
+              "accepted_local": "2026-06-08 20:00"
+            }
+          ],
           "due": 1780936200000,
           "next": 1781022600000,
-          "shows_before": 1780992000000,
+          "shows_before": 1780936200000,
+          "shown": [
+            "D1"
+          ],
+          "delivered": [
+            "D1"
+          ],
           "due_local": "2026-06-08 18:30",
           "next_local": "2026-06-09 18:30"
+        },
+        {
+          "local": "2026-06-09 18:30",
+          "now": 1781022600000,
+          "zone": "Europe/Vienna",
+          "due": 1781022600000,
+          "next": 1781109000000,
+          "shows_before": 1781022600000,
+          "shown": [
+            "D1",
+            "D2"
+          ],
+          "delivered": [
+            "D2"
+          ],
+          "due_local": "2026-06-09 18:30",
+          "next_local": "2026-06-10 18:30"
         }
       ]
     },
     {
       "name": "a-new-schedule-applies-forward",
-      "covers": "6.7",
-      "notes": "The device takes a schedule whose time today has passed: nothing shows at once. The letters it holds wait for the first time of the new schedule that comes.",
+      "covers": "6.7; 7.1",
+      "notes": "The device takes a schedule whose time today has passed: nothing shows at once. The letter it holds waits for the first time of the new schedule that comes.",
       "schedule": [
         "twice",
         480,
@@ -177,7 +292,28 @@
           "due": 1780293600000,
           "next": 1780333200000,
           "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 10:00",
+          "now": 1780300800000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "N1",
+              "accepted": 1780300800000,
+              "accepted_local": "2026-06-01 10:00"
+            }
+          ],
+          "due": 0,
+          "next": 1780333200000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
         {
@@ -191,6 +327,8 @@
           "due": 0,
           "next": 1780394400000,
           "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-02 12:00"
         },
@@ -201,6 +339,8 @@
           "due": 0,
           "next": 1780394400000,
           "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-02 12:00"
         },
@@ -211,6 +351,12 @@
           "due": 1780394400000,
           "next": 1780480800000,
           "shows_before": 1780394400000,
+          "shown": [
+            "N1"
+          ],
+          "delivered": [
+            "N1"
+          ],
           "due_local": "2026-06-02 12:00",
           "next_local": "2026-06-03 12:00"
         }
@@ -219,7 +365,7 @@
     {
       "name": "what-was-due-comes-first",
       "covers": "6.7",
-      "notes": "The app was closed at 8:00 and receives the new schedule when it opens at 9:30: the letters that were due at 8:00 by the old schedule show now.",
+      "notes": "The app was closed at 8:00 and the owner chooses a new schedule on it when it opens at 9:30: the letters that were due at 8:00 by the old schedule show now.",
       "schedule": [
         "twice",
         480,
@@ -233,7 +379,9 @@
           "zone": "Europe/Vienna",
           "due": 1780246800000,
           "next": 1780293600000,
-          "shows_before": 1780250400000,
+          "shows_before": 1780246800000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-05-31 19:00",
           "next_local": "2026-06-01 08:00"
         },
@@ -247,16 +395,95 @@
           ],
           "due": 1780293600000,
           "next": 1780376400000,
-          "shows_before": 1780299000000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-02 07:00"
         }
       ]
     },
     {
+      "name": "what-was-due-when-the-owner-chose",
+      "covers": "6.7; 7.1",
+      "notes": "Hourly, until the owner chose 18:00 once a day on the phone at 14:30. The Mac was closed from 13:10 and receives the new schedule at 15:08. By the old schedule it carries out only what was due when the owner chose: 14:00, which shows A1, and not 15:00, which no device of the owner had. A2 reached the post office after 14:00 and waits for 18:00, as on the phone.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 13:10",
+          "now": 1780312200000,
+          "zone": "Europe/Vienna",
+          "due": 1780311600000,
+          "next": 1780315200000,
+          "shows_before": 1780311600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 13:00",
+          "next_local": "2026-06-01 14:00"
+        },
+        {
+          "local": "2026-06-01 15:08",
+          "now": 1780319280000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "A1",
+              "accepted": 1780314000000,
+              "accepted_local": "2026-06-01 13:40"
+            },
+            {
+              "id": "A2",
+              "accepted": 1780317600000,
+              "accepted_local": "2026-06-01 14:40"
+            }
+          ],
+          "take": [
+            "daily",
+            1080
+          ],
+          "chosen": 1780317000000,
+          "chosen_local": "2026-06-01 14:30",
+          "due": 1780315200000,
+          "next": 1780329600000,
+          "shows_before": 1780315200000,
+          "shown": [
+            "A1"
+          ],
+          "delivered": [
+            "A1"
+          ],
+          "due_local": "2026-06-01 14:00",
+          "next_local": "2026-06-01 18:00",
+          "shows_before_local": "2026-06-01 14:00"
+        },
+        {
+          "local": "2026-06-01 18:00",
+          "now": 1780329600000,
+          "zone": "Europe/Vienna",
+          "due": 1780329600000,
+          "next": 1780416000000,
+          "shows_before": 1780329600000,
+          "shown": [
+            "A1",
+            "A2"
+          ],
+          "delivered": [
+            "A2"
+          ],
+          "due_local": "2026-06-01 18:00",
+          "next_local": "2026-06-02 18:00"
+        }
+      ]
+    },
+    {
       "name": "an-hour-apart-after-a-new-schedule",
       "covers": "6.7",
-      "notes": "The delivery hour of 19:00 carried out at 19:05, then a new schedule with 19:30: less than an hour after that, so it comes an hour after it, at 20:05. Moving the time again and again never brings letters more often than hourly.",
+      "notes": "The delivery hour of 19:00 carried out at 19:05, then a new schedule with 19:30: less than an hour after 19:00, so it would come at 20:00. Moving the time again and again never brings a delivery hour sooner than an hour after the time of the last one.",
       "schedule": [
         "twice",
         480,
@@ -274,10 +501,12 @@
             1170
           ],
           "due": 1780333200000,
-          "next": 1780337100000,
-          "shows_before": 1780333500000,
+          "next": 1780336800000,
+          "shows_before": 1780333200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 19:00",
-          "next_local": "2026-06-01 20:05"
+          "next_local": "2026-06-01 20:00"
         },
         {
           "local": "2026-06-01 19:40",
@@ -290,7 +519,9 @@
           ],
           "due": 0,
           "next": 1780337400000,
-          "shows_before": 1780333500000,
+          "shows_before": 1780333200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 20:10"
         },
@@ -301,8 +532,122 @@
           "due": 1780337400000,
           "next": 1780380000000,
           "shows_before": 1780337400000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 20:10",
           "next_local": "2026-06-02 08:00"
+        }
+      ]
+    },
+    {
+      "name": "a-schedule-change-within-an-hour",
+      "covers": "6.7; 7.1",
+      "notes": "Hourly. The device carried out 10:00, and at 10:20 the owner chooses once a day at 10:30. 10:30 is only half an hour after 10:00, so it waits until 11:00 and shows what reached the post office before 10:30: S1. S2 came at 10:40 and waits for 10:30 the next day.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 10:00",
+          "now": 1780300800000,
+          "zone": "Europe/Vienna",
+          "due": 1780300800000,
+          "next": 1780304400000,
+          "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 10:00",
+          "next_local": "2026-06-01 11:00"
+        },
+        {
+          "local": "2026-06-01 10:05",
+          "now": 1780301100000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "S1",
+              "accepted": 1780301040000,
+              "accepted_local": "2026-06-01 10:04"
+            }
+          ],
+          "due": 0,
+          "next": 1780304400000,
+          "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 11:00"
+        },
+        {
+          "local": "2026-06-01 10:20",
+          "now": 1780302000000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "daily",
+            630
+          ],
+          "due": 0,
+          "next": 1780304400000,
+          "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 11:00"
+        },
+        {
+          "local": "2026-06-01 10:45",
+          "now": 1780303500000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "S2",
+              "accepted": 1780303200000,
+              "accepted_local": "2026-06-01 10:40"
+            }
+          ],
+          "due": 0,
+          "next": 1780304400000,
+          "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 11:00"
+        },
+        {
+          "local": "2026-06-01 11:00",
+          "now": 1780304400000,
+          "zone": "Europe/Vienna",
+          "due": 1780302600000,
+          "next": 1780389000000,
+          "shows_before": 1780302600000,
+          "shown": [
+            "S1"
+          ],
+          "delivered": [
+            "S1"
+          ],
+          "due_local": "2026-06-01 10:30",
+          "next_local": "2026-06-02 10:30"
+        },
+        {
+          "local": "2026-06-02 10:30",
+          "now": 1780389000000,
+          "zone": "Europe/Vienna",
+          "due": 1780389000000,
+          "next": 1780475400000,
+          "shows_before": 1780389000000,
+          "shown": [
+            "S1",
+            "S2"
+          ],
+          "delivered": [
+            "S2"
+          ],
+          "due_local": "2026-06-02 10:30",
+          "next_local": "2026-06-03 10:30"
         }
       ]
     },
@@ -323,7 +668,9 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
-          "shows_before": 1780308000000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -339,6 +686,8 @@
           "due": 1780333200000,
           "next": 1780380000000,
           "shows_before": 1780333200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         }
@@ -362,6 +711,8 @@
           "due": 1780333200000,
           "next": 1780380000000,
           "shows_before": 1780333200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         },
@@ -372,6 +723,8 @@
           "due": 0,
           "next": 1780354800000,
           "shows_before": 1780333200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
@@ -382,6 +735,8 @@
           "due": 1780354800000,
           "next": 1780401600000,
           "shows_before": 1780354800000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         }
@@ -390,7 +745,7 @@
     {
       "name": "trip-east",
       "covers": "6.7",
-      "notes": "From New York to Tokyo: when the phone learns the new zone at 21:00, today's 19:00 has passed there, so its letters show at once.",
+      "notes": "From New York to Tokyo: when the phone learns the new zone at 21:00, today's 19:00 has passed there, so it carries it out at once.",
       "schedule": [
         "twice",
         480,
@@ -405,6 +760,8 @@
           "due": 1780315200000,
           "next": 1780354800000,
           "shows_before": 1780315200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -414,7 +771,9 @@
           "zone": "Asia/Tokyo",
           "due": 1780394400000,
           "next": 1780441200000,
-          "shows_before": 1780401600000,
+          "shows_before": 1780394400000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-02 19:00",
           "next_local": "2026-06-03 08:00"
         }
@@ -422,8 +781,8 @@
     },
     {
       "name": "half-an-hour-of-zone",
-      "covers": "6.7",
-      "notes": "Vienna to Kolkata, half an hour off the hour: the first full hour there comes 30 minutes after the last delivery hour, so it waits until an hour after it.",
+      "covers": "6.7; 7.1",
+      "notes": "Vienna to Kolkata, half an hour off the hour. The first full hour there, 14:00, is only 30 minutes after the last delivery hour, 10:00 in Vienna, so it waits until an hour after it, 14:30, and shows what reached the post office before 14:00: K1. The next one comes at its own time again, 15:00, an hour after 14:00, and shows K2.",
       "schedule": [
         "hourly",
         8,
@@ -438,6 +797,8 @@
           "due": 1780300800000,
           "next": 1780304400000,
           "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 10:00",
           "next_local": "2026-06-01 11:00"
         },
@@ -448,6 +809,8 @@
           "due": 0,
           "next": 1780304400000,
           "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 14:30"
         },
@@ -455,9 +818,37 @@
           "local": "2026-06-01 14:00",
           "now": 1780302600000,
           "zone": "Asia/Kolkata",
+          "fetch": [
+            {
+              "id": "K1",
+              "accepted": 1780302000000,
+              "accepted_local": "2026-06-01 13:50"
+            }
+          ],
           "due": 0,
           "next": 1780304400000,
           "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 14:30"
+        },
+        {
+          "local": "2026-06-01 14:20",
+          "now": 1780303800000,
+          "zone": "Asia/Kolkata",
+          "fetch": [
+            {
+              "id": "K2",
+              "accepted": 1780303200000,
+              "accepted_local": "2026-06-01 14:10"
+            }
+          ],
+          "due": 0,
+          "next": 1780304400000,
+          "shows_before": 1780300800000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 14:30"
         },
@@ -465,11 +856,34 @@
           "local": "2026-06-01 14:30",
           "now": 1780304400000,
           "zone": "Asia/Kolkata",
-          "due": 1780304400000,
-          "next": 1780308000000,
-          "shows_before": 1780304400000,
-          "due_local": "2026-06-01 14:30",
-          "next_local": "2026-06-01 15:30"
+          "due": 1780302600000,
+          "next": 1780306200000,
+          "shows_before": 1780302600000,
+          "shown": [
+            "K1"
+          ],
+          "delivered": [
+            "K1"
+          ],
+          "due_local": "2026-06-01 14:00",
+          "next_local": "2026-06-01 15:00"
+        },
+        {
+          "local": "2026-06-01 15:00",
+          "now": 1780306200000,
+          "zone": "Asia/Kolkata",
+          "due": 1780306200000,
+          "next": 1780309800000,
+          "shows_before": 1780306200000,
+          "shown": [
+            "K1",
+            "K2"
+          ],
+          "delivered": [
+            "K2"
+          ],
+          "due_local": "2026-06-01 15:00",
+          "next_local": "2026-06-01 16:00"
         }
       ]
     },
@@ -490,6 +904,8 @@
           "due": 1780308000000,
           "next": 1780394400000,
           "shows_before": 1780308000000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 12:00",
           "next_local": "2026-06-02 12:00"
         },
@@ -500,6 +916,8 @@
           "due": 0,
           "next": 1780311600000,
           "shows_before": 1780308000000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 12:00"
         },
@@ -510,6 +928,8 @@
           "due": 1780311600000,
           "next": 1780398000000,
           "shows_before": 1780311600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 12:00",
           "next_local": "2026-06-02 12:00"
         }
@@ -533,6 +953,8 @@
           "due": 1774720800000,
           "next": 1774764000000,
           "shows_before": 1774720800000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-03-28 19:00",
           "next_local": "2026-03-29 08:00"
         },
@@ -543,6 +965,8 @@
           "due": 1774764000000,
           "next": 1774803600000,
           "shows_before": 1774764000000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-03-29 08:00",
           "next_local": "2026-03-29 19:00"
         }
@@ -566,6 +990,8 @@
           "due": 1792872000000,
           "next": 1792904400000,
           "shows_before": 1792872000000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-10-24 22:00",
           "next_local": "2026-10-25 06:00"
         },
@@ -576,6 +1002,8 @@
           "due": 1792904400000,
           "next": 1792908000000,
           "shows_before": 1792904400000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-10-25 06:00",
           "next_local": "2026-10-25 07:00"
         }
@@ -598,7 +1026,9 @@
           "zone": "Australia/Lord_Howe",
           "due": 1791027000000,
           "next": 1791054000000,
-          "shows_before": 1791027600000,
+          "shows_before": 1791027000000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-10-03 22:00",
           "next_local": "2026-10-04 06:00"
         },
@@ -609,6 +1039,8 @@
           "due": 1791054000000,
           "next": 1791057600000,
           "shows_before": 1791054000000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-10-04 06:00",
           "next_local": "2026-10-04 07:00"
         }
@@ -616,41 +1048,359 @@
     },
     {
       "name": "a-late-run",
-      "covers": "6.7",
-      "notes": "The phone slept from 19:01 to 8:05. It first fetches and synchronises, then carries out 8:00, so the letters of the night show now, and the next delivery hour is 19:00.",
+      "covers": "6.7; 7.1",
+      "notes": "Hourly. The phone slept from 21:00 to 8:05. It first fetches, then carries out 8:00: L1, of the night, shows now; L2 reached the post office at 8:02, after 8:00, and waits for 9:00. The next delivery hour is 9:00, as on the owner's other devices, not 9:05. L4 reached the post office before 8:00, but the phone fetched it only at 8:40, after it carried out 8:00: it shows at once, without a notification.",
       "schedule": [
-        "twice",
-        480,
-        1140
+        "hourly",
+        8,
+        21
       ],
       "since": 1780135200000,
       "steps": [
         {
-          "local": "2026-06-01 19:01",
-          "now": 1780333260000,
+          "local": "2026-06-01 21:00",
+          "now": 1780340400000,
           "zone": "Europe/Vienna",
-          "due": 1780333200000,
+          "due": 1780340400000,
           "next": 1780380000000,
-          "shows_before": 1780333260000,
-          "due_local": "2026-06-01 19:00",
+          "shows_before": 1780340400000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 21:00",
           "next_local": "2026-06-02 08:00"
         },
         {
           "local": "2026-06-02 08:05",
           "now": 1780380300000,
           "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "L1",
+              "accepted": 1780350000000,
+              "accepted_local": "2026-06-01 23:40"
+            },
+            {
+              "id": "L2",
+              "accepted": 1780380120000,
+              "accepted_local": "2026-06-02 08:02"
+            }
+          ],
           "due": 1780380000000,
-          "next": 1780419600000,
-          "shows_before": 1780380300000,
+          "next": 1780383600000,
+          "shows_before": 1780380000000,
+          "shown": [
+            "L1"
+          ],
+          "delivered": [
+            "L1"
+          ],
           "due_local": "2026-06-02 08:00",
-          "next_local": "2026-06-02 19:00"
+          "next_local": "2026-06-02 09:00",
+          "shows_before_local": "2026-06-02 08:00"
+        },
+        {
+          "local": "2026-06-02 08:31",
+          "now": 1780381860000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "L3",
+              "accepted": 1780381800000,
+              "accepted_local": "2026-06-02 08:30"
+            }
+          ],
+          "due": 0,
+          "next": 1780383600000,
+          "shows_before": 1780380000000,
+          "shown": [
+            "L1"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-02 09:00"
+        },
+        {
+          "local": "2026-06-02 08:40",
+          "now": 1780382400000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "L4",
+              "accepted": 1780379700000,
+              "accepted_local": "2026-06-02 07:55"
+            }
+          ],
+          "due": 0,
+          "next": 1780383600000,
+          "shows_before": 1780380000000,
+          "shown": [
+            "L1",
+            "L4"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-02 09:00"
+        },
+        {
+          "local": "2026-06-02 09:00",
+          "now": 1780383600000,
+          "zone": "Europe/Vienna",
+          "due": 1780383600000,
+          "next": 1780387200000,
+          "shows_before": 1780383600000,
+          "shown": [
+            "L1",
+            "L2",
+            "L3",
+            "L4"
+          ],
+          "delivered": [
+            "L2",
+            "L3"
+          ],
+          "due_local": "2026-06-02 09:00",
+          "next_local": "2026-06-02 10:00"
+        }
+      ]
+    },
+    {
+      "name": "two-devices-the-mac-on-time",
+      "covers": "6.7; 7.1",
+      "notes": "The owner's Mac is open and connected, and carries out every delivery hour on time. two-devices-the-phone-late is the owner's phone with the same letters: at each delivery hour both show the same ones.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 18:00",
+          "now": 1780329600000,
+          "zone": "Europe/Vienna",
+          "due": 1780329600000,
+          "next": 1780333200000,
+          "shows_before": 1780329600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 18:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 18:20",
+          "now": 1780330800000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M1",
+              "accepted": 1780330800000,
+              "accepted_local": "2026-06-01 18:20"
+            }
+          ],
+          "due": 0,
+          "next": 1780333200000,
+          "shows_before": 1780329600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 18:50",
+          "now": 1780332600000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M2",
+              "accepted": 1780332600000,
+              "accepted_local": "2026-06-01 18:50"
+            }
+          ],
+          "due": 0,
+          "next": 1780333200000,
+          "shows_before": 1780329600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "due": 1780333200000,
+          "next": 1780336800000,
+          "shows_before": 1780333200000,
+          "shown": [
+            "M1",
+            "M2"
+          ],
+          "delivered": [
+            "M1",
+            "M2"
+          ],
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-01 20:00"
+        },
+        {
+          "local": "2026-06-01 19:10",
+          "now": 1780333800000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M3",
+              "accepted": 1780333800000,
+              "accepted_local": "2026-06-01 19:10"
+            }
+          ],
+          "due": 0,
+          "next": 1780336800000,
+          "shows_before": 1780333200000,
+          "shown": [
+            "M1",
+            "M2"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 20:00"
+        },
+        {
+          "local": "2026-06-01 19:40",
+          "now": 1780335600000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M4",
+              "accepted": 1780335600000,
+              "accepted_local": "2026-06-01 19:40"
+            }
+          ],
+          "due": 0,
+          "next": 1780336800000,
+          "shows_before": 1780333200000,
+          "shown": [
+            "M1",
+            "M2"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 20:00"
+        },
+        {
+          "local": "2026-06-01 20:00",
+          "now": 1780336800000,
+          "zone": "Europe/Vienna",
+          "due": 1780336800000,
+          "next": 1780340400000,
+          "shows_before": 1780336800000,
+          "shown": [
+            "M1",
+            "M2",
+            "M3",
+            "M4"
+          ],
+          "delivered": [
+            "M3",
+            "M4"
+          ],
+          "due_local": "2026-06-01 20:00",
+          "next_local": "2026-06-01 21:00"
+        }
+      ]
+    },
+    {
+      "name": "two-devices-the-phone-late",
+      "covers": "6.7; 7.1",
+      "notes": "The owner's phone, which runs only when the owner opens it, at 18:45, 19:29 and 20:10, and fetches then. It carries out 18:00, 19:00 and 20:00, each late, and shows at each what the Mac of two-devices-the-mac-on-time showed at that hour: M3 reached the post office at 19:10 and waits for 20:00 on both. Its next delivery hour is always the Mac's, not 19:45 or 20:29.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 18:45",
+          "now": 1780332300000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M1",
+              "accepted": 1780330800000,
+              "accepted_local": "2026-06-01 18:20"
+            }
+          ],
+          "due": 1780329600000,
+          "next": 1780333200000,
+          "shows_before": 1780329600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 18:00",
+          "next_local": "2026-06-01 19:00"
+        },
+        {
+          "local": "2026-06-01 19:29",
+          "now": 1780334940000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M2",
+              "accepted": 1780332600000,
+              "accepted_local": "2026-06-01 18:50"
+            },
+            {
+              "id": "M3",
+              "accepted": 1780333800000,
+              "accepted_local": "2026-06-01 19:10"
+            }
+          ],
+          "due": 1780333200000,
+          "next": 1780336800000,
+          "shows_before": 1780333200000,
+          "shown": [
+            "M1",
+            "M2"
+          ],
+          "delivered": [
+            "M1",
+            "M2"
+          ],
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-01 20:00"
+        },
+        {
+          "local": "2026-06-01 20:10",
+          "now": 1780337400000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "M4",
+              "accepted": 1780335600000,
+              "accepted_local": "2026-06-01 19:40"
+            }
+          ],
+          "due": 1780336800000,
+          "next": 1780340400000,
+          "shows_before": 1780336800000,
+          "shown": [
+            "M1",
+            "M2",
+            "M3",
+            "M4"
+          ],
+          "delivered": [
+            "M3",
+            "M4"
+          ],
+          "due_local": "2026-06-01 20:00",
+          "next_local": "2026-06-01 21:00"
         }
       ]
     },
     {
       "name": "a-schedule-received-late",
-      "covers": "6.7",
-      "notes": "The owner chose hourly on the phone at 14:30, while the Mac was closed. The Mac opens at 15:08 and receives it: it counts the new times from 14:30, as the phone does, so 15:00 came, and the Mac carries it out when it runs, at once: every letter it holds shows, and from then on one that reached the owner before 15:08. The next delivery hour is 16:08, an hour after it.",
+      "covers": "6.7; 7.1",
+      "notes": "The owner chose hourly on the phone at 14:30, while the Mac was closed. The Mac opens at 15:08 and receives it: it counts the new times from 14:30, as the phone does, so 15:00 came, and the Mac carries it out when it runs, at once: R1 shows, which reached the post office before 15:00, and from then on any letter that did. R2 came at 15:05 and waits for 16:00, the phone's next delivery hour too.",
       "schedule": [
         "twice",
         480,
@@ -664,15 +1414,29 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
-          "shows_before": 1780312740000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00",
-          "shows_before_local": "2026-06-01 13:19"
+          "shows_before_local": "2026-06-01 08:00"
         },
         {
           "local": "2026-06-01 15:08",
           "now": 1780319280000,
           "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "R1",
+              "accepted": 1780318200000,
+              "accepted_local": "2026-06-01 14:50"
+            },
+            {
+              "id": "R2",
+              "accepted": 1780319100000,
+              "accepted_local": "2026-06-01 15:05"
+            }
+          ],
           "take": [
             "hourly",
             8,
@@ -682,38 +1446,53 @@
           "chosen_local": "2026-06-01 14:30",
           "due": 0,
           "next": 1780322400000,
-          "shows_before": 1780312740000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 16:00",
-          "shows_before_local": "2026-06-01 13:19"
+          "shows_before_local": "2026-06-01 08:00"
         },
         {
           "local": "2026-06-01 15:08",
           "now": 1780319280000,
           "zone": "Europe/Vienna",
           "due": 1780318800000,
-          "next": 1780322880000,
-          "shows_before": 1780319280000,
+          "next": 1780322400000,
+          "shows_before": 1780318800000,
+          "shown": [
+            "R1"
+          ],
+          "delivered": [
+            "R1"
+          ],
           "due_local": "2026-06-01 15:00",
-          "next_local": "2026-06-01 16:08",
-          "shows_before_local": "2026-06-01 15:08"
+          "next_local": "2026-06-01 16:00",
+          "shows_before_local": "2026-06-01 15:00"
         },
         {
           "local": "2026-06-01 16:03",
           "now": 1780322580000,
           "zone": "Europe/Vienna",
-          "due": 0,
-          "next": 1780322880000,
-          "shows_before": 1780319280000,
-          "due_local": "",
-          "next_local": "2026-06-01 16:08",
-          "shows_before_local": "2026-06-01 15:08"
+          "due": 1780322400000,
+          "next": 1780326000000,
+          "shows_before": 1780322400000,
+          "shown": [
+            "R1",
+            "R2"
+          ],
+          "delivered": [
+            "R2"
+          ],
+          "due_local": "2026-06-01 16:00",
+          "next_local": "2026-06-01 17:00",
+          "shows_before_local": "2026-06-01 16:00"
         }
       ]
     },
     {
       "name": "a-schedule-chosen-long-ago",
-      "covers": "6.7",
+      "covers": "6.7; 7.1",
       "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once and no notification comes. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once.",
       "schedule": [
         "twice",
@@ -726,6 +1505,18 @@
           "local": "2026-06-01 15:31",
           "now": 1780320660000,
           "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "C1",
+              "accepted": 1780317600000,
+              "accepted_local": "2026-06-01 14:40"
+            },
+            {
+              "id": "C2",
+              "accepted": 1780319400000,
+              "accepted_local": "2026-06-01 15:10"
+            }
+          ],
           "take": [
             "hourly",
             8,
@@ -736,16 +1527,123 @@
           "due": 0,
           "next": 1780322400000,
           "shows_before": 1780318800000,
+          "shown": [
+            "C1"
+          ],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 16:00",
           "shows_before_local": "2026-06-01 15:00"
+        },
+        {
+          "local": "2026-06-01 16:00",
+          "now": 1780322400000,
+          "zone": "Europe/Vienna",
+          "due": 1780322400000,
+          "next": 1780326000000,
+          "shows_before": 1780322400000,
+          "shown": [
+            "C1",
+            "C2"
+          ],
+          "delivered": [
+            "C2"
+          ],
+          "due_local": "2026-06-01 16:00",
+          "next_local": "2026-06-01 17:00"
+        }
+      ]
+    },
+    {
+      "name": "a-last-from-an-earlier-version",
+      "covers": "6.7; 7.1",
+      "notes": "A Mac updated from a version that kept the moment it carried out its last delivery hour: 18:45, when it ran late. 19:00 is less than an hour after that, so it waits until 19:45, once, and shows what reached the post office before 19:00: U1. From then on its delivery hours are the schedule's: 20:00 shows U2.",
+      "schedule": [
+        "hourly",
+        8,
+        21
+      ],
+      "since": 1780135200000,
+      "last": 1780332300000,
+      "last_local": "2026-06-01 18:45",
+      "steps": [
+        {
+          "local": "2026-06-01 19:00",
+          "now": 1780333200000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "U1",
+              "accepted": 1780332600000,
+              "accepted_local": "2026-06-01 18:50"
+            }
+          ],
+          "due": 0,
+          "next": 1780335900000,
+          "shows_before": 1780332300000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 19:45"
+        },
+        {
+          "local": "2026-06-01 19:20",
+          "now": 1780334400000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "U2",
+              "accepted": 1780334400000,
+              "accepted_local": "2026-06-01 19:20"
+            }
+          ],
+          "due": 0,
+          "next": 1780335900000,
+          "shows_before": 1780332300000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-01 19:45"
+        },
+        {
+          "local": "2026-06-01 19:45",
+          "now": 1780335900000,
+          "zone": "Europe/Vienna",
+          "due": 1780333200000,
+          "next": 1780336800000,
+          "shows_before": 1780333200000,
+          "shown": [
+            "U1"
+          ],
+          "delivered": [
+            "U1"
+          ],
+          "due_local": "2026-06-01 19:00",
+          "next_local": "2026-06-01 20:00"
+        },
+        {
+          "local": "2026-06-01 20:00",
+          "now": 1780336800000,
+          "zone": "Europe/Vienna",
+          "due": 1780336800000,
+          "next": 1780340400000,
+          "shows_before": 1780336800000,
+          "shown": [
+            "U1",
+            "U2"
+          ],
+          "delivered": [
+            "U2"
+          ],
+          "due_local": "2026-06-01 20:00",
+          "next_local": "2026-06-01 21:00"
         }
       ]
     },
     {
       "name": "a-clock-set-back-a-little",
       "covers": "6.7",
-      "notes": "The clock was three minutes fast at the delivery hour and was then set right: the moment stored is in the future by less than an hour and still counts, so 8:00 does not come again.",
+      "notes": "The clock was three minutes fast: it carried out 8:00 when the right time was 7:57, and was then set right. last, 8:00, is now in the future by less than an hour and still counts, so neither 8:00 nor 19:00 of the day before comes again.",
       "schedule": [
         "twice",
         480,
@@ -754,22 +1652,26 @@
       "since": 1780135200000,
       "steps": [
         {
-          "local": "2026-06-01 08:03",
-          "now": 1780293780000,
+          "local": "2026-06-01 08:00",
+          "now": 1780293600000,
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
-          "shows_before": 1780293780000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
         {
-          "local": "2026-06-01 08:01",
-          "now": 1780293660000,
+          "local": "2026-06-01 07:58",
+          "now": 1780293480000,
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780333200000,
-          "shows_before": 1780293780000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
@@ -779,7 +1681,9 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780333200000,
-          "shows_before": 1780293780000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         }
@@ -802,7 +1706,9 @@
           "zone": "Europe/Vienna",
           "due": 1811829600000,
           "next": 1811869200000,
-          "shows_before": 1811829900000,
+          "shows_before": 1811829600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2027-06-01 08:00",
           "next_local": "2027-06-01 19:00"
         },
@@ -812,7 +1718,9 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
-          "shows_before": 1780300800000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -823,6 +1731,8 @@
           "due": 1780333200000,
           "next": 1780380000000,
           "shows_before": 1780333200000,
+          "shown": [],
+          "delivered": [],
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         }

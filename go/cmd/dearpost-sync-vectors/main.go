@@ -12,7 +12,8 @@
 //	{"merge":      {name: {"state": hex, "view": view}},
 //	 "scenarios":  {name: [{"state": hex, "view": view}, ...]},   one per expect step
 //	 "decoding":   {name: true|false},
-//	 "schedule":   {name: [{"due": ms, "next": ms}, ...]},        one per step
+//	 "schedule":   {name: [{"due": ms, "next": ms, "shows_before": ms,
+//	                         "shown": [id, ...], "delivered": [id, ...]}, ...]},   one per step
 //	 "newest":     {name: schedule|null}}
 //
 // It is read strictly: an unknown or a missing field fails the check.

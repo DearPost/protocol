@@ -295,7 +295,7 @@ func (s *moveSim) step(mode moveMode) {
 			s.receive(l)
 		}
 	case op < 13:
-		d.Deliver(0)
+		d.Deliver(0, afterEveryLetter)
 		s.logf("d%d delivery hour", di)
 		for _, l := range s.checks[d] {
 			s.open(d, l)

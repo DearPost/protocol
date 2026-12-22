@@ -216,9 +216,12 @@ type Clock struct {
 	// Since is when this device took the schedule; a time of the new
 	// schedule that had passed by then is no delivery hour.
 	Since Stamp
-	// Last is the moment this device last carried out a delivery hour, to
-	// the minute: when it found the hour due, before it fetched. 0 before
-	// the first.
+	// Last is the time of the schedule of the last delivery hour this
+	// device carried out, such as 9:00, not the moment it carried it out:
+	// a late run shifts nothing, so the owner's devices in one time zone
+	// have the same delivery hours. 0 before the first. A device that
+	// updates from a version that kept the moment keeps it; its next
+	// delivery hour sets a time of the schedule.
 	Last Stamp
 	// Chosen is when the owner chose Schedule, the stamp of its register,
 	// on any device; 0 if the owner never chose one.
@@ -238,8 +241,10 @@ func stored(t, now Stamp) Stamp {
 }
 
 // comes is when h, a time of the schedule, is a delivery hour, or 0 if it
-// is none: h must be later than since and than the last delivery hour, and
-// it comes no sooner than an hour after the last one.
+// is none: h must be later than since and than the time of the last
+// delivery hour, and it comes no sooner than an hour after that time. The
+// hour is measured between times of the schedule, so a time that waits
+// shifts none after it.
 func (c Clock) comes(h, now Stamp) Stamp {
 	since, last := stored(c.Since, now), stored(c.Last, now)
 	switch {
@@ -251,52 +256,67 @@ func (c Clock) comes(h, now Stamp) Stamp {
 	return max(h, last+DeliveryGap*60_000)
 }
 
-// Due is the delivery hour that has come by now and that the device has
-// not carried out yet, as the moment it came, or 0.
-func (c Clock) Due(now Stamp, loc *time.Location) Stamp {
+// due is the latest time of the schedule whose delivery hour came by
+// until and was not carried out, or 0. The clock counts what it keeps as
+// at now (stored).
+func (c Clock) due(now, until Stamp, loc *time.Location) Stamp {
 	var due Stamp
-	for _, h := range c.Schedule.hours(now, loc) {
-		if at := c.comes(h, now); at > 0 && at <= now {
-			due = max(due, at)
+	for _, h := range c.Schedule.hours(until, loc) {
+		if at := c.comes(h, now); at > 0 && at <= until {
+			due = max(due, h)
 		}
 	}
 	return due
 }
 
+// Due is the delivery hour that has come by now and that the device has
+// not carried out yet, as its time of the schedule, or 0. It came at that
+// time, or an hour after Last if that is later.
+func (c Clock) Due(now Stamp, loc *time.Location) Stamp { return c.due(now, now, loc) }
+
 // Run carries out the delivery hour that is due at now, if any, and
-// returns it, or 0. The app runs it when it starts, when it wakes and when
-// the clock or the time zone changes: if Due finds an hour due, it first
-// fetches and synchronises, then calls Run with the moment Due was given,
-// and then shows what it holds.
+// returns its time of the schedule, which becomes Last, or 0. The app runs
+// it when it starts, when it wakes and when the clock or the time zone
+// changes: if Due finds an hour due, it first fetches and synchronises,
+// then calls Run, and then shows what reached the owner before the time
+// Run returns (Replica.Deliver).
 func (c *Clock) Run(now Stamp, loc *time.Location) Stamp {
 	due := c.Due(now, loc)
 	if due > 0 {
-		c.Last = now - now%60_000
+		c.Last = due
 	}
 	return due
 }
 
 // Take makes sch the schedule, chosen here or received, after carrying
-// out what was due by the old one, and returns what that was, or 0.
-// chosen is when the owner chose it, the stamp of its register: a device
-// that receives a schedule late counts its times from then, as the device
-// it was chosen on does, but never from before it took the schedule it
-// follows, nor from later than now.
+// out what was due by the old one when the owner chose sch, and returns
+// the time of the schedule of that delivery hour, or 0. chosen is when the
+// owner chose it, the stamp of its register: a device that receives a
+// schedule late carries out by the old schedule no time after it, and
+// counts the new times from then, as the device it was chosen on does, but
+// never from before it took the schedule it follows, nor from later than
+// now. A schedule equal to the one the clock follows changes nothing: Take
+// is then Run.
 func (c *Clock) Take(now Stamp, loc *time.Location, sch Schedule, chosen Stamp) Stamp {
-	due := c.Run(now, loc)
-	if !c.Schedule.Equal(sch) {
-		c.Schedule, c.Since, c.Chosen = sch, max(stored(c.Since, now), min(chosen, now)), min(chosen, now)
+	if c.Schedule.Equal(sch) {
+		return c.Run(now, loc)
 	}
+	from := min(chosen, now)
+	due := c.due(now, from, loc)
+	if due > 0 {
+		c.Last = due
+	}
+	c.Schedule, c.Since, c.Chosen = sch, max(stored(c.Since, now), from), from
 	return due
 }
 
 // ShowsBefore is the moment before which a letter that reached the owner
 // shows at once on this device, without waiting for its next delivery
-// hour (SYNC.md 6.7 step 7, 7.1): the last delivery hour it carried out,
-// or, if later, the latest time of the schedule that came after the owner
-// chose it but not after Since. That is a time this device was not set up
-// for, or followed another schedule at, so it delivered nothing then while
-// the owner's other devices did. 0: none.
+// hour (SYNC.md 6.7 step 7, 7.1): Last, the time of the last delivery hour
+// it carried out, or, if later, the latest time of the schedule that came
+// after the owner chose it but not after Since. That is a time this device
+// was not set up for, or followed another schedule at, so it delivered
+// nothing then while the owner's other devices did. 0: none.
 func (c Clock) ShowsBefore(now Stamp, loc *time.Location) Stamp {
 	chosen, until, at := min(c.Chosen, now), min(stored(c.Since, now), now), stored(c.Last, now)
 	for _, h := range c.Schedule.hours(now, loc) {

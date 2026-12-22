@@ -1,6 +1,7 @@
 package devicesync
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 
@@ -18,11 +19,16 @@ type Replica struct {
 	// Hidden are letters this device holds but may not show yet (its
 	// delivery hour has not come). Local, never synchronised.
 	Hidden map[EnvelopeID]bool
+	// Arrived is when each letter this device fetched from its post office
+	// reached the owner: when the post office accepted it, counted back on
+	// this device's clock (SYNC.md 7.1). Local, never synchronised. A
+	// letter without it reached the owner at its received.
+	Arrived map[EnvelopeID]Stamp
 }
 
 // NewReplica returns an empty device.
 func NewReplica() *Replica {
-	return &Replica{State: NewState(), Hidden: map[EnvelopeID]bool{}}
+	return &Replica{State: NewState(), Hidden: map[EnvelopeID]bool{}, Arrived: map[EnvelopeID]Stamp{}}
 }
 
 // Stamp issues the next stamp: later than every stamp the device has seen,
@@ -102,30 +108,74 @@ func (r *Replica) Hold(id EnvelopeID) {
 	}
 }
 
-// Deliver is this device's delivery hour: every letter it holds shows,
-// and is marked shown, so that the owner's other devices show it at once.
-func (r *Replica) Deliver(now Stamp) {
+// Fetched records when a letter this device fetched from its post office
+// reached the owner: accepted, the post office's time of acceptance,
+// counted back on this device's clock (SYNC.md 7.1).
+func (r *Replica) Fetched(id EnvelopeID, accepted Stamp) {
+	if r.Arrived == nil {
+		r.Arrived = map[EnvelopeID]Stamp{}
+	}
+	r.Arrived[id] = accepted
+}
+
+// reached is when a letter this device holds reached the owner (SYNC.md
+// 7.1): when its post office accepted it, if this device fetched it, or
+// else its received. False when the device holds no head of the letter,
+// so nothing says when it came: a deletion, or what a letter caused that
+// has not arrived itself.
+func (r *Replica) reached(id EnvelopeID) (Stamp, bool) {
+	l := r.State.Letters[id]
+	if l == nil || l.Head == nil {
+		return 0, false
+	}
+	if at, ok := r.Arrived[id]; ok {
+		return at, true
+	}
+	if l.Received != nil {
+		return *l.Received, true
+	}
+	return 0, false
+}
+
+// Deliver carries out the delivery hour whose time of the schedule is
+// hour (Clock.Run), at now: every letter this device holds that reached
+// the owner before hour shows, with one notification, and is marked
+// shown, so that the owner's other devices show it at once. A letter that
+// reached the owner at hour or later stays held for the next delivery
+// hour, also when the device carries the hour out late. What the device
+// holds without a head of its letter cannot be dated and shows too.
+// Deliver returns the letters it shows, in order of id.
+func (r *Replica) Deliver(now, hour Stamp) []EnvelopeID {
 	s := NewState()
+	var out []EnvelopeID
 	for id := range r.Hidden {
-		if l := r.State.Letters[id]; l != nil && l.Head != nil && !l.Shown && !l.Opened {
-			s.Letters[id] = &Letter{Shown: true}
+		if at, ok := r.reached(id); ok && at >= hour {
+			continue
+		}
+		delete(r.Hidden, id)
+		if l := r.State.Letters[id]; l != nil && l.Head != nil {
+			out = append(out, id)
+			if !l.Shown && !l.Opened {
+				s.Letters[id] = &Letter{Shown: true}
+			}
 		}
 	}
-	r.Hidden = map[EnvelopeID]bool{}
 	if len(s.Letters) > 0 {
 		r.Stamp(now)
 		r.apply(s)
 	}
+	slices.SortFunc(out, func(a, b EnvelopeID) int { return bytes.Compare(a[:], b[:]) })
+	return out
 }
 
 // ShowArrivedBefore shows at once every letter this device holds that
-// reached the owner before at (Clock.ShowsBefore): it missed a delivery
-// hour only because this device got it late, or the device carries out
-// its delivery hours later than the schedule's times. Such a letter is not
+// reached the owner before at (Clock.ShowsBefore): the delivery hour that
+// shows it has passed on this device, which got the letter only after
+// it, or the device was not set up for that hour. Such a letter is not
 // marked shown: every device finds the same by itself.
 func (r *Replica) ShowArrivedBefore(at Stamp) {
 	for id := range r.Hidden {
-		if l := r.State.Letters[id]; l != nil && l.Received != nil && *l.Received < at {
+		if t, ok := r.reached(id); ok && t < at {
 			delete(r.Hidden, id)
 		}
 	}
