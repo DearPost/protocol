@@ -1132,6 +1132,7 @@ func BuildVectors() *Vectors {
 	v.Decoding = append(append(decodingCases(), scheduleDecoding()...), moveDecoding()...)
 	v.Schedule = scheduleVectors()
 	v.Transport = BuildTransportVector()
+	v.Content = BuildContentVectors()
 	names := map[string]bool{}
 	for _, n := range v.names() {
 		if names[n] {
@@ -1158,6 +1159,12 @@ func (v *Vectors) names() []string {
 	}
 	for _, c := range v.Schedule.Newest {
 		out = append(out, "newest "+c.Name)
+	}
+	for _, c := range v.Content.Contents {
+		out = append(out, "content "+c.Name)
+	}
+	for _, c := range v.Content.Decoding {
+		out = append(out, "content decoding "+c.Name)
 	}
 	sort.Strings(out)
 	return out

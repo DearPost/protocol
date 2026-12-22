@@ -16,7 +16,7 @@
 //	 "newest":     {name: schedule|null}}
 //
 // It is read strictly: an unknown or a missing field fails the check.
-// transport.json has no results: a client checks it in its own tests.
+// transport.json and content.json have no results: a client checks them in its own tests.
 package main
 
 import (

@@ -205,6 +205,9 @@ func TestSealOpenWithFormat(t *testing.T) {
 	if !slices.Equal(got.Letter.Format, format) || !slices.Equal(got.Letter.ShownFormat(), []Span(format)) || got.Letter.Body != body {
 		t.Fatalf("letter %+v", got.Letter)
 	}
+	if !bytes.Equal(got.FormatBytes(), MustMarshal(format)) {
+		t.Fatalf("format bytes %x", got.FormatBytes())
+	}
 	if bytes.Contains(MustMarshal(env), []byte("bullet")) {
 		t.Fatal("the formatting shows outside the ciphertext")
 	}
@@ -242,11 +245,25 @@ func TestSealOpenWithFormat(t *testing.T) {
 	if got := opened.Letter.ShownFormat(); !slices.Equal(got, []Span{span(0, 5, StyleBold)}) || opened.Letter.Body != "Hello world" {
 		t.Fatalf("shown %v", got)
 	}
+	// What the owner's other devices get is the format as received.
+	if !bytes.Equal(opened.FormatBytes(), MustMarshal(raw["format"])) {
+		t.Fatalf("format bytes %x", opened.FormatBytes())
+	}
 	for _, format := range []any{"not an array", nil} {
 		env, _ := sealRaw(t, rawLetter(LetterTypeLetter, "Hello", format), p, now)
-		if opened, err := p.bob.Open(env); err != nil || opened.Letter.ShownFormat() != nil {
+		opened, err := p.bob.Open(env)
+		if err != nil || opened.Letter.ShownFormat() != nil || !bytes.Equal(opened.FormatBytes(), MustMarshal(format)) {
 			t.Fatalf("format %#v: %v", format, err)
 		}
+	}
+	without := rawLetter(LetterTypeLetter, "Hello", nil)
+	delete(without, "format")
+	env, _ = sealRaw(t, without, p, now)
+	if opened, err := p.bob.Open(env); err != nil || opened.FormatBytes() != nil {
+		t.Fatalf("a letter without format: %x, %v", opened.FormatBytes(), err)
+	}
+	if (SignedLetter{Letter: Letter{Format: Format{}}}).FormatBytes() != nil {
+		t.Fatal("an empty format of a letter built here has bytes")
 	}
 
 	// It discards a move notice or a device setup that carries format,

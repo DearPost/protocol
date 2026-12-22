@@ -383,13 +383,15 @@ letter-content = {
   ? "subject": tstr,             ; old email
   ? "raw": bstr,                 ; old email: the original message
   "photos": [* photo],           ; PROTOCOL.md 7.1
-  ? "unreadable_photos": uint    ; photos left out on arrival because they were not valid images
+  ? "unreadable_photos": uint,   ; photos left out on arrival because they were not valid images
+  ? "format": bstr               ; the letter's "format", its encoding byte for byte as the letter carries it (PROTOCOL.md 7.1.2)
 }
 ```
 
 - The head holds what never changes about a letter. It is written by the device that first stores the letter, with `received`, the stamp at which it did. `head` and `received` come together.
 - A letter of type `letter` whose `from` is not the address of its sender certificate is discarded on opening ([PROTOCOL.md section 7.3](PROTOCOL.md#73-opening)), so `from` of such a head is always a normalised address; a decoder rejects any other.
-- The content travels apart from the item (section 4.5, section 4.7) and is taken only if it matches the head's `content`. A device that serves a content it rebuilt from its own storage must produce the same bytes, so `cbor(letter-content)` has one form: deterministic CBOR (PROTOCOL.md section 3.2); `subject` and `raw` only when the letter has them, `unreadable_photos` only when it is above 0, and each photo with exactly `media_type` and `data`. A device that cannot rebuild the bytes of the head does not serve the content.
+- The content travels apart from the item (section 4.5, section 4.7) and is taken only if it matches the head's `content`. A device that serves a content it rebuilt from its own storage must produce the same bytes, so `cbor(letter-content)` has one form: deterministic CBOR (PROTOCOL.md section 3.2); `subject` and `raw` only when the letter has them, `unreadable_photos` only when it is above 0, `format` only when the letter has it, and each photo with exactly `media_type` and `data`. A device that cannot rebuild the bytes of the head does not serve the content.
+- `format` holds the encoding of the item `format` of the letter ([PROTOCOL.md section 7.1.2](PROTOCOL.md#712-formatting)), byte for byte as the letter's bytes carry it, whatever it holds: spans a reader ignores, and a value that is not an array, stay in it. So every device that opens the envelope writes the same content, and each device derives the spans it shows from it as PROTOCOL.md section 7.1.2 says, like the device that opened the envelope; a `format` whose bytes are not a CBOR item shows no formatting. It is a byte string, so that nothing a writer put there keeps a device from taking the content. A returned letter carries the `format` its sender sealed.
 - `name` is the writer's name of a letter of type `letter` ([PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name)). The device that stores the letter writes it only if it is valid, so every device writes the same head. It shows next to the address of a writer who is not a contact, and a contact may take it (section 6.2). A device of an earlier version writes the head without it; where the two heads meet, the one without the name is the smaller and holds (section 5.4), and the letter shows without the name.
 - `shown`: a device of the owner showed the letter at its delivery hour, so every other one shows it at once (section 7.1). A device of an earlier version keeps it as a field it does not know (section 8.2) and passes it on; it is a mark that only turns on, so it needs no new state version.
 - `revoked_device`: the device that opened the envelope found the signing device revoked in the sender's record. `earlier_copy`: a returned letter of which an earlier copy may have reached a key the owner replaced. `may_have_arrived`: a returned letter whose upload got no answer, so it may have reached the person after all.
@@ -777,6 +779,7 @@ Items travel one by one in sessions and cloud files; each MUST also decode alone
 - A field of a known item that this version does not know MUST be a last-writer-wins register `[stamp, value]` with a text name of at most 64 bytes, each value at most 4096 bytes encoded and nested at most 8 deep. A device writes at most 32 such fields per map. A device keeps it, joins it as a register, and passes it on unchanged.
 - An item of an unknown kind (its id a single value, its value a map of such registers) is kept and passed on the same way.
 - A letter head keeps unknown fields as they are.
+- A letter content may carry fields of later versions. A device takes it when its hash over the bytes as received is the head's `content`, ignores the fields it does not know, and never refuses a content for them. Unless it keeps those bytes, it cannot rebuild them and does not serve the content (section 6.1); the devices that hold them serve it. A device of an earlier version takes a letter's `format` this way and shows the letter without formatting; `format` is in neither the item nor its head, so no device skips an item for it. A head that earlier device writes itself names a content without `format`, so its `size` is the smaller: where the two heads meet, it holds (section 5.4), and the devices that take the letter through sync show it without formatting, as with `name`.
 - So a newer version adds a field by giving it a register, and older devices carry it without understanding it. A field that needs another join needs a new state version (section 9.1).
 
 ## 9. Versions and compatibility
@@ -789,7 +792,7 @@ Items travel one by one in sessions and cloud files; each MUST also decode alone
 | Handshake | `"v": 3` in `m1` | the handshake changes |
 | Cloud files | `"DPC1"` and the labels `DearPost-cloud-v1` | the file format changes |
 
-New session messages and new fields do not need a new version. A device that receives a state version it does not know stops synchronising with that device and asks the owner to update.
+New session messages, new fields and new fields of a letter content (section 8.2) do not need a new version. A device that receives a state version it does not know stops synchronising with that device and asks the owner to update.
 
 ## 10. Bounds
 
@@ -832,6 +835,7 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | `decoding.json` | accept exactly the inputs marked valid, as a whole state or as one item. |
 | `schedule.json` | `clock`: give `due`, `next` and `shows_before` (section 6.7, step 7) at every step, for a device that starts with `schedule` chosen and taken at `since` and no `last`; a step with `take` takes that schedule, chosen at `chosen` on another device if the step has it, otherwise now. `newest`: choose `schedule` for an app whose addresses have the `states`. |
 | `transport.json` | derive every output from the inputs above it: the keys of section 4.1, the service name, the cloud copy's names, and one handshake with fixed randomness. `sig2` and `sig3` are given, because hybrid signatures are randomized: verify them, then use them. |
+| `content.json` | `contents`: encode the fields of each case to exactly `cbor` (section 6.1), whose `sha256` and `size` the head names, and show the spans of `shown` (PROTOCOL.md section 7.1.2); where `letter` is given, `format` is the encoding of its item `format`, byte for byte. `decoding`: take exactly the contents marked valid; `rebuilt` is the encoding of what this version takes of one, and a device that keeps only that serves the content only where `rebuilt` is `cbor`. |
 
 The steps of `scenarios.json` are:
 
@@ -846,7 +850,7 @@ A step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours).
 
 The cases cover every join, every rule of section 7, the places where a design that merges whole contacts goes wrong, and runs a random search found to break such a design (`random-*`). A view is compared as JSON: fingerprints and ids in lowercase hex, keys as `{fingerprint: status}`.
 
-To check another implementation, write its outputs as `results.json` (format in `go/cmd/dearpost-sync-vectors/main.go`) and run, in `go/`, `go run ./cmd/dearpost-sync-vectors check results.json`. The file is read strictly: an unknown or missing field fails the check. A client checks `transport.json` in its own tests. `go run ./cmd/dearpost-sync-vectors self` checks the reference implementation against the files.
+To check another implementation, write its outputs as `results.json` (format in `go/cmd/dearpost-sync-vectors/main.go`) and run, in `go/`, `go run ./cmd/dearpost-sync-vectors check results.json`. The file is read strictly: an unknown or missing field fails the check. A client checks `transport.json` and `content.json` in its own tests. `go run ./cmd/dearpost-sync-vectors self` checks the reference implementation against the files.
 
 ## 12. Rationale
 

@@ -244,6 +244,7 @@ type Vectors struct {
 	Decoding  []DecodeCase           `json:"decoding"`
 	Schedule  ScheduleVectors        `json:"schedule"`
 	Transport *TransportVector       `json:"transport"`
+	Content   *ContentVectors        `json:"content"`
 }
 
 // Checkpoint is the output of one expect step.
@@ -479,6 +480,7 @@ func compareCheckpoint(what string, want, got Checkpoint) []string {
 func Compare(v *Vectors, r *Results) []string {
 	var bad []string
 	bad = append(bad, CheckTransport(v.Transport)...)
+	bad = append(bad, CheckContent(v.Content)...)
 	for _, c := range v.Merge {
 		got, ok := r.Merge[c.Name]
 		if !ok {
@@ -603,6 +605,7 @@ const (
 	FileDecoding  = "decoding.json"
 	FileSchedule  = "schedule.json"
 	FileTransport = "transport.json"
+	FileContent   = "content.json"
 )
 
 type mergeFile struct {
@@ -641,6 +644,7 @@ func VectorFiles(v *Vectors) map[string][]byte {
 			Cases: v.Decoding}),
 		FileSchedule:  marshalFile(v.Schedule),
 		FileTransport: marshalFile(v.Transport),
+		FileContent:   marshalFile(v.Content),
 	}
 }
 
@@ -651,7 +655,8 @@ func ReadVectorFiles(read func(name string) ([]byte, error)) (*Vectors, error) {
 	var sf scenarioFile
 	var df decodingFile
 	tv := &TransportVector{}
-	for name, dst := range map[string]any{FileMerge: &mf, FileScenarios: &sf, FileDecoding: &df, FileSchedule: &v.Schedule, FileTransport: tv} {
+	cv := &ContentVectors{}
+	for name, dst := range map[string]any{FileMerge: &mf, FileScenarios: &sf, FileDecoding: &df, FileSchedule: &v.Schedule, FileTransport: tv, FileContent: cv} {
 		b, err := read(name)
 		if err != nil {
 			return nil, err
@@ -660,7 +665,7 @@ func ReadVectorFiles(read func(name string) ([]byte, error)) (*Vectors, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	v.Keys, v.Merge, v.Scenarios, v.Decoding, v.Transport = mf.Keys, mf.Cases, sf.Cases, df.Cases, tv
+	v.Keys, v.Merge, v.Scenarios, v.Decoding, v.Transport, v.Content = mf.Keys, mf.Cases, sf.Cases, df.Cases, tv, cv
 	return v, nil
 }
 

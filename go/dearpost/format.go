@@ -1,6 +1,7 @@
 package dearpost
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -257,4 +258,28 @@ func (l Letter) checkFormat(sealing bool) error {
 		return CheckFormat(l.Body, l.Format)
 	}
 	return nil
+}
+
+// FormatBytes returns the encoding of the letter's "format" byte for byte
+// as the signed letter carries it, spans a reader ignores included, or nil
+// if it carries none: what a device passes to the owner's other devices
+// in the letter's content (SYNC.md 6.1). For a letter built here, such as
+// the sender's own copy of a returned letter, it is the encoding of
+// Letter.Format.
+func (s SignedLetter) FormatBytes() []byte {
+	if raw := s.asReceived(); raw != nil {
+		var f struct {
+			Letter map[string]cbor.RawMessage `cbor:"letter"`
+		}
+		if Unmarshal(raw, &f) == nil {
+			if b, ok := f.Letter["format"]; ok {
+				return bytes.Clone(b)
+			}
+			return nil
+		}
+	}
+	if len(s.Letter.Format) == 0 {
+		return nil
+	}
+	return MustMarshal(s.Letter.Format)
 }
