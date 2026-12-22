@@ -33,11 +33,18 @@ type ClockStep struct {
 	// Take is a schedule the owner chose now on this device or the device
 	// received now: after carrying out what was due, it applies.
 	Take *Schedule `json:"take,omitempty"`
+	// Chosen is when the owner chose Take, the stamp of its register, for
+	// a schedule chosen on another device; absent: now.
+	Chosen      *Stamp `json:"chosen,omitempty"`
+	ChosenLocal string `json:"chosen_local,omitempty"`
 	DeliveryHours
 	// DueLocal and NextLocal are the hand-written expectations: the same
 	// moments as the device's clock shows them, "" for none.
 	DueLocal  string `json:"due_local"`
 	NextLocal string `json:"next_local"`
+	// ShowsBeforeLocal, where written, is the hand-written expectation of
+	// ShowsBefore.
+	ShowsBeforeLocal *string `json:"shows_before_local,omitempty"`
 }
 
 // DeliveryHours are the outputs of one run.
@@ -47,6 +54,9 @@ type DeliveryHours struct {
 	Due Stamp `json:"due"`
 	// Next is the moment the next delivery hour comes.
 	Next Stamp `json:"next"`
+	// ShowsBefore: after the run, a letter that reached the owner before
+	// this moment shows at once (SYNC.md 7.1); 0 for none.
+	ShowsBefore Stamp `json:"shows_before"`
 }
 
 // NewestCase is one app that holds several addresses.
@@ -82,8 +92,12 @@ func runClock(c ClockCase) ([]DeliveryHours, error) {
 		if s.Take != nil {
 			sch = *s.Take
 		}
-		due := clock.Take(s.Now, loc, sch)
-		out = append(out, DeliveryHours{Due: due, Next: clock.Next(s.Now, loc)})
+		chosen := s.Now
+		if s.Chosen != nil {
+			chosen = *s.Chosen
+		}
+		due := clock.Take(s.Now, loc, sch, chosen)
+		out = append(out, DeliveryHours{Due: due, Next: clock.Next(s.Now, loc), ShowsBefore: clock.ShowsBefore(s.Now, loc)})
 	}
 	return out, nil
 }
@@ -136,6 +150,9 @@ func (v ScheduleVectors) fill() []error {
 			s.DeliveryHours = got
 			if due, next := localTime(got.Due, loc), localTime(got.Next, loc); due != s.DueLocal || next != s.NextLocal {
 				errs = append(errs, fmt.Errorf("schedule %s step %d (%s): due %q, next %q; want %q, %q", c.Name, i, s.Local, due, next, s.DueLocal, s.NextLocal))
+			}
+			if shows := localTime(got.ShowsBefore, loc); s.ShowsBeforeLocal != nil && shows != *s.ShowsBeforeLocal {
+				errs = append(errs, fmt.Errorf("schedule %s step %d (%s): shows before %q; want %q", c.Name, i, s.Local, shows, *s.ShowsBeforeLocal))
 			}
 		}
 	}
@@ -192,6 +209,16 @@ func clockStep(zone, local, due, next string) ClockStep {
 }
 
 func (s ClockStep) take(sch Schedule) ClockStep { s.Take = &sch; return s }
+
+// chosenAt: the schedule taken was chosen on another device at local.
+func (s ClockStep) chosenAt(local string) ClockStep {
+	t := localStamp(s.Zone, local)
+	s.Chosen, s.ChosenLocal = &t, local
+	return s
+}
+
+// shows is the hand-written expectation of ShowsBefore.
+func (s ClockStep) shows(local string) ClockStep { s.ShowsBeforeLocal = &local; return s }
 
 func clockCase(name, notes string, sch Schedule, since string, steps ...ClockStep) ClockCase {
 	return ClockCase{Name: name, Covers: "6.7", Notes: notes, Schedule: sch, Since: localStamp(steps[0].Zone, since), Steps: steps}
@@ -281,6 +308,15 @@ func scheduleVectors() ScheduleVectors {
 			Twice(8*60, 19*60), "2026-05-30 12:00",
 			clockStep(vienna, "2026-06-01 19:01", "2026-06-01 19:00", "2026-06-02 08:00"),
 			clockStep(vienna, "2026-06-02 08:05", "2026-06-02 08:00", "2026-06-02 19:00")),
+		clockCase("a-schedule-received-late", "The owner chose hourly on the phone at 14:30, while the Mac was closed. The Mac opens at 15:08 and receives it: it counts the new times from 14:30, as the phone does, so 15:00 came and is carried out at once, and every letter that reached the owner before 15:00 shows. At 16:03 the next delivery hour is 16:08, an hour after the last one, but letters that came before 16:00 show already, as on the phone.",
+			Twice(8*60, 19*60), "2026-05-30 12:00",
+			clockStep(vienna, "2026-06-01 13:19", "2026-06-01 08:00", "2026-06-01 19:00").shows("2026-06-01 13:19"),
+			clockStep(vienna, "2026-06-01 15:08", "", "2026-06-01 16:00").take(Hourly(8, 21)).chosenAt("2026-06-01 14:30").shows("2026-06-01 15:00"),
+			clockStep(vienna, "2026-06-01 15:08", "2026-06-01 15:00", "2026-06-01 16:08").shows("2026-06-01 15:08"),
+			clockStep(vienna, "2026-06-01 16:03", "", "2026-06-01 16:08").shows("2026-06-01 16:00")),
+		clockCase("a-schedule-chosen-long-ago", "A new device set up at 15:30 receives a schedule the owner chose a week ago: it counts from 15:30, when it was set up, so nothing is due at once.",
+			Twice(8*60, 19*60), "2026-06-01 15:30",
+			clockStep(vienna, "2026-06-01 15:31", "", "2026-06-01 16:00").take(Hourly(8, 21)).chosenAt("2026-05-25 10:00").shows("")),
 		clockCase("a-clock-set-back-a-little", "The clock was three minutes fast at the delivery hour and was then set right: the moment stored is in the future by less than an hour and still counts, so 8:00 does not come again.",
 			Twice(8*60, 19*60), "2026-05-30 12:00",
 			clockStep(vienna, "2026-06-01 08:03", "2026-06-01 08:00", "2026-06-01 19:00"),

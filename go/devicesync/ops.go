@@ -47,7 +47,8 @@ func (r *Replica) Merge(in *State) {
 }
 
 // SyncFrom merges what another own device sent. A letter this device did
-// not hold waits for this device's own delivery hour.
+// not hold waits for this device's own delivery hour, unless another own
+// device already shows it (SYNC.md 7.1).
 //
 // What a letter caused travels with the letter's envelope id (a key's
 // first letter, an invitation's answer), so this device holds it until
@@ -77,10 +78,58 @@ func (r *Replica) SyncFrom(in *State) {
 		}
 	}
 	r.Merge(in)
+	// What another own device shows, or the owner opened, shows here at
+	// once, with what it caused.
+	for id := range r.Hidden {
+		if r.ShownElsewhere(id) {
+			delete(r.Hidden, id)
+		}
+	}
 }
 
-// Deliver is this device's delivery hour: every letter it holds may show.
-func (r *Replica) Deliver() { r.Hidden = map[EnvelopeID]bool{} }
+// ShownElsewhere: another own device shows the letter (it is marked shown
+// or opened), so this device does not hold it.
+func (r *Replica) ShownElsewhere(id EnvelopeID) bool {
+	l := r.State.Letters[id]
+	return l != nil && (l.Shown || l.Opened)
+}
+
+// Hold keeps a letter this device stored from its post office until its
+// own delivery hour, unless another own device already shows it.
+func (r *Replica) Hold(id EnvelopeID) {
+	if !r.ShownElsewhere(id) {
+		r.Hidden[id] = true
+	}
+}
+
+// Deliver is this device's delivery hour: every letter it holds shows,
+// and is marked shown, so that the owner's other devices show it at once.
+func (r *Replica) Deliver(now Stamp) {
+	s := NewState()
+	for id := range r.Hidden {
+		if l := r.State.Letters[id]; l != nil && l.Head != nil && !l.Shown && !l.Opened {
+			s.Letters[id] = &Letter{Shown: true}
+		}
+	}
+	r.Hidden = map[EnvelopeID]bool{}
+	if len(s.Letters) > 0 {
+		r.Stamp(now)
+		r.apply(s)
+	}
+}
+
+// ShowArrivedBefore shows at once every letter this device holds that
+// reached the owner before at (Clock.ShowsBefore): it missed a delivery
+// hour only because this device got it late, or the device carries out
+// its delivery hours later than the schedule's times. Such a letter is not
+// marked shown: every device finds the same by itself.
+func (r *Replica) ShowArrivedBefore(at Stamp) {
+	for id := range r.Hidden {
+		if l := r.State.Letters[id]; l != nil && l.Received != nil && *l.Received < at {
+			delete(r.Hidden, id)
+		}
+	}
+}
 
 func (r *Replica) visible() Visible {
 	return func(id EnvelopeID) bool { return !r.Hidden[id] }

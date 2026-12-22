@@ -18,6 +18,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780293600000,
+          "shows_before": 0,
           "due_local": "",
           "next_local": "2026-06-01 08:00"
         },
@@ -27,6 +28,7 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780297200000,
+          "shows_before": 1780293600000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 09:00"
         },
@@ -36,6 +38,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780297200000,
+          "shows_before": 1780293600000,
           "due_local": "",
           "next_local": "2026-06-01 09:00"
         },
@@ -45,6 +48,7 @@
           "zone": "Europe/Vienna",
           "due": 1780311600000,
           "next": 1780316400000,
+          "shows_before": 1780312800000,
           "due_local": "2026-06-01 13:00",
           "next_local": "2026-06-01 14:20"
         },
@@ -54,6 +58,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780316400000,
+          "shows_before": 1780315200000,
           "due_local": "",
           "next_local": "2026-06-01 14:20"
         },
@@ -63,6 +68,7 @@
           "zone": "Europe/Vienna",
           "due": 1780316400000,
           "next": 1780320000000,
+          "shows_before": 1780316400000,
           "due_local": "2026-06-01 14:20",
           "next_local": "2026-06-01 15:20"
         },
@@ -72,6 +78,7 @@
           "zone": "Europe/Vienna",
           "due": 1780340400000,
           "next": 1780380000000,
+          "shows_before": 1780342200000,
           "due_local": "2026-06-01 21:00",
           "next_local": "2026-06-02 08:00"
         }
@@ -94,6 +101,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780333200000,
+          "shows_before": 0,
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
@@ -103,6 +111,7 @@
           "zone": "Europe/Vienna",
           "due": 1780333200000,
           "next": 1780380000000,
+          "shows_before": 1780333200000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         },
@@ -112,6 +121,7 @@
           "zone": "Europe/Vienna",
           "due": 1780380000000,
           "next": 1780419600000,
+          "shows_before": 1780384500000,
           "due_local": "2026-06-02 08:00",
           "next_local": "2026-06-02 19:00"
         }
@@ -133,6 +143,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780417800000,
+          "shows_before": 0,
           "due_local": "",
           "next_local": "2026-06-02 18:30"
         },
@@ -142,6 +153,7 @@
           "zone": "Europe/Vienna",
           "due": 1780936200000,
           "next": 1781022600000,
+          "shows_before": 1780992000000,
           "due_local": "2026-06-08 18:30",
           "next_local": "2026-06-09 18:30"
         }
@@ -164,6 +176,7 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
+          "shows_before": 1780293600000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -177,6 +190,7 @@
           ],
           "due": 0,
           "next": 1780394400000,
+          "shows_before": 1780293600000,
           "due_local": "",
           "next_local": "2026-06-02 12:00"
         },
@@ -186,6 +200,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780394400000,
+          "shows_before": 1780293600000,
           "due_local": "",
           "next_local": "2026-06-02 12:00"
         },
@@ -195,6 +210,7 @@
           "zone": "Europe/Vienna",
           "due": 1780394400000,
           "next": 1780480800000,
+          "shows_before": 1780394400000,
           "due_local": "2026-06-02 12:00",
           "next_local": "2026-06-03 12:00"
         }
@@ -217,6 +233,7 @@
           "zone": "Europe/Vienna",
           "due": 1780246800000,
           "next": 1780293600000,
+          "shows_before": 1780250400000,
           "due_local": "2026-05-31 19:00",
           "next_local": "2026-06-01 08:00"
         },
@@ -230,6 +247,7 @@
           ],
           "due": 1780293600000,
           "next": 1780376400000,
+          "shows_before": 1780299000000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-02 07:00"
         }
@@ -257,6 +275,7 @@
           ],
           "due": 1780333200000,
           "next": 1780337100000,
+          "shows_before": 1780333500000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-01 20:05"
         },
@@ -271,6 +290,7 @@
           ],
           "due": 0,
           "next": 1780337400000,
+          "shows_before": 1780333500000,
           "due_local": "",
           "next_local": "2026-06-01 20:10"
         },
@@ -280,6 +300,7 @@
           "zone": "Europe/Vienna",
           "due": 1780337400000,
           "next": 1780380000000,
+          "shows_before": 1780337400000,
           "due_local": "2026-06-01 20:10",
           "next_local": "2026-06-02 08:00"
         }
@@ -302,6 +323,7 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
+          "shows_before": 1780308000000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -316,6 +338,7 @@
           ],
           "due": 1780333200000,
           "next": 1780380000000,
+          "shows_before": 1780333200000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         }
@@ -338,6 +361,7 @@
           "zone": "Europe/Vienna",
           "due": 1780333200000,
           "next": 1780380000000,
+          "shows_before": 1780333200000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         },
@@ -347,6 +371,7 @@
           "zone": "America/New_York",
           "due": 0,
           "next": 1780354800000,
+          "shows_before": 1780333200000,
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
@@ -356,6 +381,7 @@
           "zone": "America/New_York",
           "due": 1780354800000,
           "next": 1780401600000,
+          "shows_before": 1780354800000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         }
@@ -378,6 +404,7 @@
           "zone": "America/New_York",
           "due": 1780315200000,
           "next": 1780354800000,
+          "shows_before": 1780315200000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -387,6 +414,7 @@
           "zone": "Asia/Tokyo",
           "due": 1780394400000,
           "next": 1780441200000,
+          "shows_before": 1780401600000,
           "due_local": "2026-06-02 19:00",
           "next_local": "2026-06-03 08:00"
         }
@@ -409,6 +437,7 @@
           "zone": "Europe/Vienna",
           "due": 1780300800000,
           "next": 1780304400000,
+          "shows_before": 1780300800000,
           "due_local": "2026-06-01 10:00",
           "next_local": "2026-06-01 11:00"
         },
@@ -418,6 +447,7 @@
           "zone": "Asia/Kolkata",
           "due": 0,
           "next": 1780304400000,
+          "shows_before": 1780300800000,
           "due_local": "",
           "next_local": "2026-06-01 14:30"
         },
@@ -427,6 +457,7 @@
           "zone": "Asia/Kolkata",
           "due": 0,
           "next": 1780304400000,
+          "shows_before": 1780302600000,
           "due_local": "",
           "next_local": "2026-06-01 14:30"
         },
@@ -436,6 +467,7 @@
           "zone": "Asia/Kolkata",
           "due": 1780304400000,
           "next": 1780308000000,
+          "shows_before": 1780304400000,
           "due_local": "2026-06-01 14:30",
           "next_local": "2026-06-01 15:30"
         }
@@ -457,6 +489,7 @@
           "zone": "Europe/Vienna",
           "due": 1780308000000,
           "next": 1780394400000,
+          "shows_before": 1780308000000,
           "due_local": "2026-06-01 12:00",
           "next_local": "2026-06-02 12:00"
         },
@@ -466,6 +499,7 @@
           "zone": "Europe/London",
           "due": 0,
           "next": 1780311600000,
+          "shows_before": 1780308000000,
           "due_local": "",
           "next_local": "2026-06-01 12:00"
         },
@@ -475,6 +509,7 @@
           "zone": "Europe/London",
           "due": 1780311600000,
           "next": 1780398000000,
+          "shows_before": 1780311600000,
           "due_local": "2026-06-01 12:00",
           "next_local": "2026-06-02 12:00"
         }
@@ -497,6 +532,7 @@
           "zone": "Europe/Vienna",
           "due": 1774720800000,
           "next": 1774764000000,
+          "shows_before": 1774720800000,
           "due_local": "2026-03-28 19:00",
           "next_local": "2026-03-29 08:00"
         },
@@ -506,6 +542,7 @@
           "zone": "Europe/Vienna",
           "due": 1774764000000,
           "next": 1774803600000,
+          "shows_before": 1774764000000,
           "due_local": "2026-03-29 08:00",
           "next_local": "2026-03-29 19:00"
         }
@@ -528,6 +565,7 @@
           "zone": "Europe/Vienna",
           "due": 1792872000000,
           "next": 1792904400000,
+          "shows_before": 1792872000000,
           "due_local": "2026-10-24 22:00",
           "next_local": "2026-10-25 06:00"
         },
@@ -537,6 +575,7 @@
           "zone": "Europe/Vienna",
           "due": 1792904400000,
           "next": 1792908000000,
+          "shows_before": 1792904400000,
           "due_local": "2026-10-25 06:00",
           "next_local": "2026-10-25 07:00"
         }
@@ -559,6 +598,7 @@
           "zone": "Australia/Lord_Howe",
           "due": 1791027000000,
           "next": 1791054000000,
+          "shows_before": 1791027600000,
           "due_local": "2026-10-03 22:00",
           "next_local": "2026-10-04 06:00"
         },
@@ -568,6 +608,7 @@
           "zone": "Australia/Lord_Howe",
           "due": 1791054000000,
           "next": 1791057600000,
+          "shows_before": 1791054000000,
           "due_local": "2026-10-04 06:00",
           "next_local": "2026-10-04 07:00"
         }
@@ -590,6 +631,7 @@
           "zone": "Europe/Vienna",
           "due": 1780333200000,
           "next": 1780380000000,
+          "shows_before": 1780333260000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         },
@@ -599,8 +641,104 @@
           "zone": "Europe/Vienna",
           "due": 1780380000000,
           "next": 1780419600000,
+          "shows_before": 1780380300000,
           "due_local": "2026-06-02 08:00",
           "next_local": "2026-06-02 19:00"
+        }
+      ]
+    },
+    {
+      "name": "a-schedule-received-late",
+      "covers": "6.7",
+      "notes": "The owner chose hourly on the phone at 14:30, while the Mac was closed. The Mac opens at 15:08 and receives it: it counts the new times from 14:30, as the phone does, so 15:00 came and is carried out at once, and every letter that reached the owner before 15:00 shows. At 16:03 the next delivery hour is 16:08, an hour after the last one, but letters that came before 16:00 show already, as on the phone.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 13:19",
+          "now": 1780312740000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780333200000,
+          "shows_before": 1780312740000,
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-01 19:00",
+          "shows_before_local": "2026-06-01 13:19"
+        },
+        {
+          "local": "2026-06-01 15:08",
+          "now": 1780319280000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "hourly",
+            8,
+            21
+          ],
+          "chosen": 1780317000000,
+          "chosen_local": "2026-06-01 14:30",
+          "due": 0,
+          "next": 1780322400000,
+          "shows_before": 1780318800000,
+          "due_local": "",
+          "next_local": "2026-06-01 16:00",
+          "shows_before_local": "2026-06-01 15:00"
+        },
+        {
+          "local": "2026-06-01 15:08",
+          "now": 1780319280000,
+          "zone": "Europe/Vienna",
+          "due": 1780318800000,
+          "next": 1780322880000,
+          "shows_before": 1780319280000,
+          "due_local": "2026-06-01 15:00",
+          "next_local": "2026-06-01 16:08",
+          "shows_before_local": "2026-06-01 15:08"
+        },
+        {
+          "local": "2026-06-01 16:03",
+          "now": 1780322580000,
+          "zone": "Europe/Vienna",
+          "due": 0,
+          "next": 1780322880000,
+          "shows_before": 1780322400000,
+          "due_local": "",
+          "next_local": "2026-06-01 16:08",
+          "shows_before_local": "2026-06-01 16:00"
+        }
+      ]
+    },
+    {
+      "name": "a-schedule-chosen-long-ago",
+      "covers": "6.7",
+      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: it counts from 15:30, when it was set up, so nothing is due at once.",
+      "schedule": [
+        "twice",
+        480,
+        1140
+      ],
+      "since": 1780320600000,
+      "steps": [
+        {
+          "local": "2026-06-01 15:31",
+          "now": 1780320660000,
+          "zone": "Europe/Vienna",
+          "take": [
+            "hourly",
+            8,
+            21
+          ],
+          "chosen": 1779696000000,
+          "chosen_local": "2026-05-25 10:00",
+          "due": 0,
+          "next": 1780322400000,
+          "shows_before": 0,
+          "due_local": "",
+          "next_local": "2026-06-01 16:00",
+          "shows_before_local": ""
         }
       ]
     },
@@ -621,6 +759,7 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
+          "shows_before": 1780293780000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -630,6 +769,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780333200000,
+          "shows_before": 1780293780000,
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         },
@@ -639,6 +779,7 @@
           "zone": "Europe/Vienna",
           "due": 0,
           "next": 1780333200000,
+          "shows_before": 1780293780000,
           "due_local": "",
           "next_local": "2026-06-01 19:00"
         }
@@ -661,6 +802,7 @@
           "zone": "Europe/Vienna",
           "due": 1811829600000,
           "next": 1811869200000,
+          "shows_before": 1811829900000,
           "due_local": "2027-06-01 08:00",
           "next_local": "2027-06-01 19:00"
         },
@@ -670,6 +812,7 @@
           "zone": "Europe/Vienna",
           "due": 1780293600000,
           "next": 1780333200000,
+          "shows_before": 1780300800000,
           "due_local": "2026-06-01 08:00",
           "next_local": "2026-06-01 19:00"
         },
@@ -679,6 +822,7 @@
           "zone": "Europe/Vienna",
           "due": 1780333200000,
           "next": 1780380000000,
+          "shows_before": 1780333200000,
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
         }

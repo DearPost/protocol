@@ -51,9 +51,17 @@ func TestDeliveryHours(t *testing.T) {
 			}
 			was := c.Schedule
 			if r.IntN(10) == 0 {
-				check(c.Take(now, loc, randSchedule(r)), was)
+				// Chosen here now, or on another device up to a day ago.
+				chosen := now
+				if r.IntN(2) == 0 {
+					chosen -= Stamp(r.Int64N(24 * 60 * 60_000))
+				}
+				check(c.Take(now, loc, randSchedule(r), chosen), was)
 			} else {
 				check(c.Run(now, loc), was)
+			}
+			if sb := c.ShowsBefore(now, loc); sb > now || sb < stored(c.Last, now) {
+				t.Fatalf("seed %d: shows before %d at %d, last %d", seed, sb, now, c.Last)
 			}
 			next := c.Next(now, loc)
 			if next <= now || next > now+49*60*60_000 || last > 0 && next < last-last%60_000+DeliveryGap*60_000 {
@@ -117,7 +125,7 @@ func TestLateRunShowsTheNight(t *testing.T) {
 	if c.Run(localAt(loc, 3, 1, 19, 1, 0), loc) == 0 {
 		t.Fatal("19:00 did not come")
 	}
-	d.Deliver()
+	d.Deliver(0)
 	kA := testKey("alice")
 	now := localAt(loc, 3, 2, 8, 5, 0)
 	due := c.Due(now, loc)
@@ -130,7 +138,7 @@ func TestLateRunShowsTheNight(t *testing.T) {
 	if c.Run(now, loc) != due {
 		t.Fatal("the hour was not carried out")
 	}
-	d.Deliver()
+	d.Deliver(0)
 	if _, ok := d.View().Letter(vEnv("N1")); !ok {
 		t.Fatal("a letter of the night waits")
 	}

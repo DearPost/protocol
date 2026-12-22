@@ -102,7 +102,7 @@ func TestSyncHoldsALetterKnownOnlyByAMark(t *testing.T) {
 	if _, ok := b.View().Letter(id); ok {
 		t.Fatal("letter shown before the delivery hour")
 	}
-	b.Deliver()
+	b.Deliver(0)
 	if l, ok := b.View().Letter(id); !ok || !l.MayHaveArrived || l.Section != SectionReturned {
 		t.Fatalf("after the delivery hour: %+v %v", l, ok)
 	}

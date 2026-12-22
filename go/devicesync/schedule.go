@@ -275,12 +275,31 @@ func (c *Clock) Run(now Stamp, loc *time.Location) Stamp {
 
 // Take makes sch the schedule, chosen here or received, after carrying
 // out what was due by the old one, and returns what that was, or 0.
-func (c *Clock) Take(now Stamp, loc *time.Location, sch Schedule) Stamp {
+// chosen is when the owner chose it, the stamp of its register: a device
+// that receives a schedule late counts its times from then, as the device
+// it was chosen on does, but never from before it took the schedule it
+// follows, nor from later than now.
+func (c *Clock) Take(now Stamp, loc *time.Location, sch Schedule, chosen Stamp) Stamp {
 	due := c.Run(now, loc)
 	if !c.Schedule.Equal(sch) {
-		c.Schedule, c.Since = sch, now
+		c.Schedule, c.Since = sch, max(stored(c.Since, now), min(chosen, now))
 	}
 	return due
+}
+
+// ShowsBefore is the moment before which a letter that reached the owner
+// shows at once on this device, without waiting for its next delivery
+// hour (SYNC.md 7.1): the last delivery hour it carried out, or the latest
+// time of the schedule after Since that has passed, if that is later. 0:
+// none.
+func (c Clock) ShowsBefore(now Stamp, loc *time.Location) Stamp {
+	since, at := stored(c.Since, now), stored(c.Last, now)
+	for _, h := range c.Schedule.hours(now, loc) {
+		if h > since && h <= now {
+			at = max(at, h)
+		}
+	}
+	return at
 }
 
 // Next is the first delivery hour after now.

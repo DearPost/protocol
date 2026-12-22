@@ -308,7 +308,7 @@ func TestCompareRetiresTheFirstUseKeyOnTheSameDevice(t *testing.T) {
 	a := NewReplica()
 	a.SetRelation(VectorTime, vX, RelationContact)
 	a.ReceiveLetter(VectorTime+minute, vEnv("E1"), headOf(TypeLetter, vX, "F1", "", "E1"))
-	a.Deliver()
+	a.Deliver(0)
 	a.ScanInPerson(VectorTime+2*minute, vX, VectorKey("R"))
 	lv := letterOn(t, a, "E1")
 	if st := statusOf(t, a, vX, "F1"); st != StatusRetired || lv.Section != SectionMailbox || lv.Warning {
@@ -323,10 +323,10 @@ func TestCompareRefusesTheFirstUseKeyFromAnotherDevice(t *testing.T) {
 	a, b := NewReplica(), NewReplica()
 	b.SetRelation(VectorTime, vX, RelationContact)
 	b.ReceiveLetter(VectorTime+minute, vEnv("E1"), headOf(TypeLetter, vX, "F1", "", "E1"))
-	b.Deliver()
+	b.Deliver(0)
 	a.ScanInPerson(VectorTime+2*minute, vX, VectorKey("R"))
 	b.SyncFrom(a.State.Clone())
-	b.Deliver()
+	b.Deliver(0)
 	lv := letterOn(t, b, "E1")
 	if st := statusOf(t, b, vX, "F1"); st != StatusRefused || lv.Section != SectionRequests || !lv.Warning {
 		t.Fatalf("F1 %s, E1 %s warning %v; want refused, requests, warning", st, lv.Section, lv.Warning)
@@ -358,7 +358,7 @@ func TestBadOfficeTimeDoesNotFreezeDecisions(t *testing.T) {
 	a.SetRelation(Now(far, VectorTime+3*minute), vX, RelationDeclined)
 	a.SetRelation(Now(VectorTime+day, VectorTime+day), vX, RelationContact) // the office's time is right again
 	a.ReceiveLetter(Now(VectorTime+2*day, VectorTime+2*day), vEnv("E2"), headOf(TypeLetter, vX, "K1", "", "E2"))
-	a.Deliver()
+	a.Deliver(0)
 	cv, _ := a.View().Contact(vX)
 	if lv := letterOn(t, a, "E2"); cv.Relation != RelationContact || lv.Section != SectionMailbox {
 		t.Fatalf("accepted after declining, but the relation is %s and the letter in %s", cv.Relation, lv.Section)

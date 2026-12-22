@@ -431,8 +431,11 @@ type Letter struct {
 	Head    *LetterHead
 	// Received is when the first of the owner's devices stored the letter.
 	// It comes with the head.
-	Received      *Stamp
-	Opened        bool
+	Received *Stamp
+	Opened   bool
+	// Shown: a device of the owner showed the letter at its delivery
+	// hour, so every other one shows it at once (SYNC.md 7.1).
+	Shown         bool
 	RevokedDevice bool
 	EarlierCopy   bool
 	// MayHaveArrived: a returned letter that may have reached the person
@@ -447,6 +450,7 @@ func joinLetter(a, b *Letter) *Letter {
 	}
 	out := &Letter{
 		Opened:         a.Opened || b.Opened,
+		Shown:          a.Shown || b.Shown,
 		RevokedDevice:  a.RevokedDevice || b.RevokedDevice,
 		EarlierCopy:    a.EarlierCopy || b.EarlierCopy,
 		MayHaveArrived: a.MayHaveArrived || b.MayHaveArrived,

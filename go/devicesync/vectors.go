@@ -332,7 +332,7 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 			}
 			d.ReceiveLetter(s.Now, id, head)
 			if s.Hidden {
-				d.Hidden[id] = true
+				d.Hold(id)
 			}
 		case "lookup":
 			d.LookUp(s.Now, s.Address, key)
@@ -409,7 +409,7 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 			}
 			d.SyncFrom(in)
 		case "deliver":
-			d.Deliver()
+			d.Deliver(s.Now)
 		case "expect":
 			out = append(out, Checkpoint{State: EncodeState(d.State), View: d.View()})
 		default:

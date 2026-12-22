@@ -582,7 +582,7 @@ func parseHead(v any) (*LetterHead, error) {
 	return h, nil
 }
 
-var letterFields = map[string]bool{"head": true, "received": true, "opened": true, "revoked_device": true, "earlier_copy": true, "may_have_arrived": true, "deleted": true}
+var letterFields = map[string]bool{"head": true, "received": true, "opened": true, "shown": true, "revoked_device": true, "earlier_copy": true, "may_have_arrived": true, "deleted": true}
 
 func parseLetter(v any) (*Letter, error) {
 	m, err := asFields(v, "letter")
@@ -614,7 +614,7 @@ func parseLetter(v any) (*Letter, error) {
 	if (l.Head == nil) != (l.Received == nil) {
 		return nil, malformed("letter.head and letter.received come together")
 	}
-	for name, dst := range map[string]*bool{"opened": &l.Opened, "revoked_device": &l.RevokedDevice, "earlier_copy": &l.EarlierCopy, "may_have_arrived": &l.MayHaveArrived} {
+	for name, dst := range map[string]*bool{"opened": &l.Opened, "shown": &l.Shown, "revoked_device": &l.RevokedDevice, "earlier_copy": &l.EarlierCopy, "may_have_arrived": &l.MayHaveArrived} {
 		if x, ok := m[name]; ok {
 			if err := asTrue(x, "letter."+name); err != nil {
 				return nil, err
@@ -978,6 +978,9 @@ func letterValue(l *Letter) map[string]any {
 	}
 	if l.Opened {
 		m["opened"] = true
+	}
+	if l.Shown {
+		m["shown"] = true
 	}
 	if l.RevokedDevice {
 		m["revoked_device"] = true

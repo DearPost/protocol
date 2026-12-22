@@ -445,6 +445,28 @@ func scenarios() []ScenarioCase {
 		add(b)
 	}
 	{
+		b := scenario("shown-on-one-device-shows-on-all", "7.1; 6.1",
+			"A letter shows on every device of the owner as soon as one of them shows it. The device that carries out its delivery hour marks what it shows; the others show it at once when they learn that, before their own delivery hour: one that fetched its own copy (L1), one that gets the letter only from that device (L2), and one that fetches its copy only afterwards (L3). A letter the owner opened on a device that does not mark letters shown (an earlier version) shows at once too (L4).", 2)
+		b.receive(0, "L1", vX, "K1", true)
+		b.receive(1, "L1", vX, "K1", true)
+		b.receive(0, "L2", vX, "K1", true)
+		b.receive(0, "L3", vX, "K1", true)
+		b.expect(1, &Must{Letters: []MustLetter{{ID: vEnv("L1"), Absent: true}}})
+		b.deliver(0)
+		b.expect(0, &Must{Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionRequests}, {ID: vEnv("L2"), Section: SectionRequests}, {ID: vEnv("L3"), Section: SectionRequests}}})
+		b.syncHeld(0, 1)
+		b.receive(1, "L3", vX, "K1", true)
+		b.expect(1, &Must{Contacts: []MustContact{{Address: vX, Current: cur("K1")}},
+			Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionRequests}, {ID: vEnv("L2"), Section: SectionRequests}, {ID: vEnv("L3"), Section: SectionRequests}}})
+		b.receive(0, "L4", vX, "K1", false)
+		b.step(Step{Op: "open_letter", Device: 0, ID: envp("L4")})
+		b.receive(1, "L4", vX, "K1", true)
+		b.expect(1, &Must{Letters: []MustLetter{{ID: vEnv("L4"), Absent: true}}})
+		b.syncHeld(0, 1)
+		b.expect(1, &Must{Letters: []MustLetter{{ID: vEnv("L4"), Section: SectionRequests, Opened: ptrB(true)}}})
+		add(b)
+	}
+	{
 		b := scenario("invitation-answer-waits-for-the-delivery-hour", "7.1; 6.5",
 			"An answer to an invitation counts only once its letter may show on the device.", 1)
 		b.step(Step{Op: "create_invitation", Device: 0, Token: tokb("I1")})

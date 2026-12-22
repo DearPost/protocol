@@ -105,7 +105,7 @@ A change goes this way:
 1. The owner acts, or something happens (a letter arrives). The device takes a stamp from its clock and writes the facts of section 6.6.
 2. Every item whose merged value changed gets a new local version in the device's store.
 3. Another own device pulls the items above its cursor, on the local network or from the cloud copy, and joins them into its state.
-4. That device holds whatever a letter caused until its own delivery hour (section 7.1), and derives its view.
+4. That device holds whatever a letter caused until its own delivery hour, or until another own device shows the letter (section 7.1), and derives its view.
 
 ## 4. Transport
 
@@ -361,7 +361,7 @@ The owner's decision about a relation or a key is `decision = [stamp, tstr]`. Of
 letter-item = { "kind": "letter", "id": envelope-id, "value": letter }
 letter = { "deleted": true }
        / { ? "head": letter-head, ? "received": stamp,
-           ? "opened": true, ? "revoked_device": true, ? "earlier_copy": true, ? "may_have_arrived": true, * ext }
+           ? "opened": true, ? "shown": true, ? "revoked_device": true, ? "earlier_copy": true, ? "may_have_arrived": true, * ext }
 
 letter-head = {
   "type": tstr,                  ; "letter", "old-email", "returned"; other types are kept and not shown
@@ -391,6 +391,7 @@ letter-content = {
 - A letter of type `letter` whose `from` is not the address of its sender certificate is discarded on opening ([PROTOCOL.md section 7.3](PROTOCOL.md#73-opening)), so `from` of such a head is always a normalised address; a decoder rejects any other.
 - The content travels apart from the item (section 4.5, section 4.7) and is taken only if it matches the head's `content`. A device that serves a content it rebuilt from its own storage must produce the same bytes, so `cbor(letter-content)` has one form: deterministic CBOR (PROTOCOL.md section 3.2); `subject` and `raw` only when the letter has them, `unreadable_photos` only when it is above 0, and each photo with exactly `media_type` and `data`. A device that cannot rebuild the bytes of the head does not serve the content.
 - `name` is the writer's name of a letter of type `letter` ([PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name)). The device that stores the letter writes it only if it is valid, so every device writes the same head. It shows next to the address of a writer who is not a contact, and a contact may take it (section 6.2). A device of an earlier version writes the head without it; where the two heads meet, the one without the name is the smaller and holds (section 5.4), and the letter shows without the name.
+- `shown`: a device of the owner showed the letter at its delivery hour, so every other one shows it at once (section 7.1). A device of an earlier version keeps it as a field it does not know (section 8.2) and passes it on; it is a mark that only turns on, so it needs no new state version.
 - `revoked_device`: the device that opened the envelope found the signing device revoked in the sender's record. `earlier_copy`: a returned letter of which an earlier copy may have reached a key the owner replaced. `may_have_arrived`: a returned letter whose upload got no answer, so it may have reached the person after all.
 - The envelope's `seen_heads` ([PROTOCOL.md section 16.10](PROTOCOL.md#1610-gossip-in-letters)) are not synchronised. Only the device that opened the envelope processes them, and only once the letter may show on it (after its delivery hour), never for a letter hidden because its sender is blocked (section 7.3), and only after verifying each head's signature with that post office's domain key, before any comparison or alarm.
 
@@ -495,6 +496,7 @@ With one address all of these are the same.
 | Owner sets their own name | | `name = [t, text]` in the settings, prepared as [PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name) says, or `[t, ""]` for none (section 6.7) |
 | Owner makes an invitation | | `created = t`, `old_email` if sent to an old email address |
 | Owner opens or deletes a letter | | `opened`, or the deletion |
+| A delivery hour shows letters the device held | | `shown` on each of them (section 7.1) |
 | Owner chooses the delivery hour | | `schedule = [t, schedule]` (section 6.7) |
 | The owner's address changed from A to B, on this device or as its post office says | | the address items of A, empty, and of B, `taken = t` (section 6.9) |
 
@@ -548,8 +550,9 @@ Each device computes its delivery hours itself, from the schedule and its own cl
 2. A time of the schedule is a delivery hour if it is later than `since` and later than `last`. It comes at that time, or 60 minutes after `last` if that is later. So two delivery hours are never less than an hour apart, whether the owner travels, changes the schedule or the app runs late, and a time that comes too soon waits instead of being skipped.
 3. Whenever the app runs (it starts, wakes, or the clock or the time zone changes), the device looks for the latest delivery hour that has come and that it has not carried out. If there is one, it first fetches from its post office and synchronises with its other devices, for at most about 30 seconds and not at all while offline, then carries it out (section 7.1) and sets `last` to the moment it found it due, to the minute. So a phone that slept through 8:00 and runs at 8:05 shows the letters of the night at 8:05, and no delivery hour comes before 9:05. An app that did not run for days carries out one delivery hour, not one for each it missed.
 4. After a trip the same rules apply with the new local times. A time that has already passed today in the new place came as usual: what the device has held since before it shows at once, or an hour after the last delivery hour if that is later.
-5. When the device takes a new schedule, chosen on it or received, it first carries out what was due by the old one, and then sets `since` to now. Letters it still holds wait for the first time of the new schedule that comes after that. A new schedule never shows letters at once because one of its times had already passed today, or every change of the schedule would be a "fetch now" button. A schedule equal to the one it follows changes nothing.
+5. When the device takes a new schedule, chosen on it or received, it first carries out what was due by the old one, and then sets `since` to the moment the owner chose it, the stamp of its register: now for a schedule chosen on this device. A device that receives a schedule late, for example a Mac opened hours after the owner changed the schedule on the phone, so counts its times as the phone does, and carries out at once a time that came since. `since` never moves back before the moment the device took the schedule it follows (so a new device does not count from a choice made before it was set up), nor past now. Letters it still holds wait for the first time of the new schedule that comes after `since`. A new schedule never shows letters at once because one of its times had already passed today before the owner chose it, or every change of the schedule would be a "fetch now" button. A schedule equal to the one it follows changes nothing.
 6. A `since` or `last` up to 60 minutes later than now comes from a clock that was set back a little after writing it, and holds, so a delivery hour does not come twice. One later still was written by a clock that ran ahead: it counts as not set.
+7. A letter that reached the owner before `last`, or before a time of the schedule later than `since` that has passed, shows at once, without waiting for the device's next delivery hour (section 7.1). So a device that gets a letter late, or whose delivery hours come later than the schedule's times (step 2), never shows a letter later than the device that showed it on time.
 
 Devices in different time zones therefore deliver at different moments, each at the local time the owner chose. The reference is `devicesync.Clock`; `schedule.json` (section 11) has cases with time zones, changes of the clocks, trips and new schedules.
 
@@ -654,11 +657,16 @@ A device derives everything it shows from its state, with what its held letters 
 
 ### 7.1. Delivery hour
 
-Each device keeps a local set of **held** envelope ids. It is never synchronised.
+Each device keeps a local set of **held** envelope ids. It is never synchronised. The owner's devices share one schedule, and a letter shows on all of them at once: at the delivery hour of the device that shows it first, and on every other device as soon as it has the letter.
 
 - A letter a device fetches from its post office is held until that device's next delivery hour (section 6.7).
 - When a device joins items from another own device, every envelope id in them that it does not show yet is held: the id of every letter item, the `mail` envelope of every key entry, and the envelope of every claim. A device shows a letter when it holds its head (or its deletion) and the letter is not held.
-- At the delivery hour the device stops holding everything and shows it, with one notification for the batch. A letter shown once is never shown or announced again.
+- At the delivery hour the device stops holding everything and shows it, with one notification for the batch, and marks every letter it shows `shown`. A letter shown once is never shown or announced again.
+- A device stops holding a letter at once, and shows it without a notification, when:
+  - the letter is marked `shown` or `opened`: another own device shows it. A device that fetches its own copy of such a letter, or learns of it from another device, does not hold it at all;
+  - the letter reached the owner before the last delivery hour this device carried out, or before a time of the schedule that came after `since` and has passed (section 6.7, step 7): the device was off, offline or late at that time. A letter reached the owner when the post office accepted it (`accepted`, [PROTOCOL.md section 9.6](PROTOCOL.md#96-receive-envelopes)), or, for a letter known only from another own device or from an item without `accepted`, at its `received`.
+
+  The device checks this when it stores a letter, when it joins items from another own device, and whenever the app runs.
 - While a letter is held, the view leaves out: the letter; a `mail` observation whose letter is held, unless a letter the device shows from the same address is signed by that key; and a claim whose letter is held.
 - The owner's own decisions, names, lookups, in-person comparisons and invitation links are never held: an action on one device shows on every device at once.
 
@@ -822,7 +830,7 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | `merge.json` | decode `a` and `b`, join them, encode the result to exactly `merged`, and derive `view` with the `hidden` letters held. |
 | `scenarios.json` | replay the steps on fresh devices (below); at every `expect` step the device's encoded state and view must equal the recorded ones. In cases marked `converge`, every device ends with the same state. |
 | `decoding.json` | accept exactly the inputs marked valid, as a whole state or as one item. |
-| `schedule.json` | `clock`: give `due` and `next` at every step, for a device that starts with `schedule` taken at `since` and no `last`; a step with `take` takes that schedule. `newest`: choose `schedule` for an app whose addresses have the `states`. |
+| `schedule.json` | `clock`: give `due`, `next` and `shows_before` (section 6.7, step 7) at every step, for a device that starts with `schedule` taken at `since` and no `last`; a step with `take` takes that schedule, chosen at `chosen` on another device if the step has it, otherwise now. `newest`: choose `schedule` for an app whose addresses have the `states`. |
 | `transport.json` | derive every output from the inputs above it: the keys of section 4.1, the service name, the cloud copy's names, and one handshake with fixed randomness. `sig2` and `sig3` are given, because hybrid signatures are randomized: verify them, then use them. |
 
 The steps of `scenarios.json` are:
@@ -832,7 +840,7 @@ The steps of `scenarios.json` are:
 - `take_address`: the owner changes the address from `left` to `address`;
 - `separate`: the owner says `address` is not the contact's;
 - `sync`: join another device's state and hold, only the items of `kinds` when given;
-- `deliver`: the delivery hour.
+- `deliver`: the delivery hour, which marks the letters it shows `shown`.
 
 A step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours).
 
@@ -860,7 +868,9 @@ To check another implementation, write its outputs as `results.json` (format in 
 
 **Sections are derived.** A stored section can disagree with the contact after a merge (a letter in the Mailbox from a key since refused). Here the section is recomputed.
 
-**Delivery hour across devices.** A letter fetched by one device must not show on another before that device's own delivery hour, and neither may what it caused (a new key's warning, an invitation answer). The facts carry the envelope id that caused them, so the receiving device holds them without any extra field and without telling anything to a post office. The owner's own actions are not letters and show at once.
+**Delivery hour across devices.** A letter must not show on any device before its delivery hour, and neither may what it caused (a new key's warning, an invitation answer). The facts carry the envelope id that caused them, so the receiving device holds them without any extra field and without telling anything to a post office. The owner's own actions are not letters and show at once.
+
+Once a letter shows on one device, it shows on all of them as soon as they have it: a person who has read a letter on the phone expects it on the Mac they open next, not at the Mac's next delivery hour. Two things make this so. The device that shows a letter at its delivery hour marks it `shown`, which covers delivery hours that come at different moments on different devices: one ran late, or is in another time zone. And a device that gets a letter after a delivery hour it missed shows it at once by itself, from the letter's arrival and the shared schedule, which covers a phone that showed the letter at the hour without running, so without marking it. A schedule received late counts from the moment the owner chose it for the same reason.
 
 **Store versions.** If items were versioned with the device clock, a clock fixed after running ahead could hide later changes from a peer's cursor, or resend everything every session. A persisted high-water mark and new versions only for changed values prevent both.
 

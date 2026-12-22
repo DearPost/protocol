@@ -965,7 +965,7 @@ An envelope does not always reach every device of the recipient. The post office
 - Synchronisation between the owner's devices is not part of the post office protocol. A post office MUST NOT take part in it and never stores letters for it.
 - A client SHOULD synchronise directly over the local network when the devices are near each other.
 - A client SHOULD also synchronise through an end-to-end encrypted copy in the user's own cloud storage (for example iCloud or Google Drive) when the user has more than one device. The key for this copy is kept in the platform's end-to-end encrypted keychain, next to the identity key ([section 6.1](#61-identity-key)). The storage provider sees only encrypted files under names that reveal nothing (keyed hashes and counters), their sizes and when they are written and deleted ([SYNC.md, section 4.7](SYNC.md#47-cloud-copy)).
-- A letter that arrives by synchronisation is shown at the device's next delivery hour, like any other letter.
+- A letter shows on all of the owner's devices once it shows on one of them: a letter that arrives by synchronisation after another own device has shown it, or after a delivery hour this device missed, shows at once; any other waits for the device's next delivery hour, like any other letter ([SYNC.md, section 7.1](SYNC.md#71-delivery-hour)).
 - What the devices share, how they merge it, the local network protocol and the format of the encrypted copy are specified in [SYNC.md](SYNC.md). Clients MUST follow it, so devices of different platforms and vendors of one person synchronise with each other.
 
 ## 9. Client API
