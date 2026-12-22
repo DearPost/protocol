@@ -1049,7 +1049,7 @@
     {
       "name": "a-late-run",
       "covers": "6.7; 7.1",
-      "notes": "Hourly. The phone slept from 21:00 to 8:05. It first fetches, then carries out 8:00: L1, of the night, shows now; L2 reached the post office at 8:02, after 8:00, and waits for 9:00. The next delivery hour is 9:00, as on the owner's other devices, not 9:05. L4 reached the post office before 8:00, but the phone fetched it only at 8:40, after it carried out 8:00: it shows at once, without a notification.",
+      "notes": "Hourly. The phone slept from 21:00 to 8:05. It first fetches, then carries out 8:00: L1, of the night, shows now; L2 reached the post office at 8:02, after 8:00, and waits for 9:00. The next delivery hour is 9:00, as on the owner's other devices, not 9:05. L4 reached the post office before 8:00, but the phone fetched it only at 8:40, after it carried out 8:00: it shows at once and is announced (SYNC.md 7.1).",
       "schedule": [
         "hourly",
         8,
@@ -1493,7 +1493,7 @@
     {
       "name": "a-schedule-chosen-long-ago",
       "covers": "6.7; 7.1",
-      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once and no notification comes. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once.",
+      "notes": "A new device set up at 15:30 receives a schedule the owner chose a week ago: its delivery hours count from 15:30, when it was set up, so none is due at once and no notification comes. But a letter that reached the owner before 15:00 showed on the owner's other devices at 15:00, so it shows here at once, without a notification: it reached the owner before this device was set up.",
       "schedule": [
         "twice",
         480,
