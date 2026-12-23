@@ -247,9 +247,11 @@ The reference implementation is `devicesync.Store`.
 The cloud copy is a flat set of named files in the person's own cloud storage:
 
 - on Apple platforms, a custom zone of the app's CloudKit private database, one record per file with the file name as record name and the file's bytes in one field;
-- on Android, Google Drive's hidden `appDataFolder`.
+- on Android, Windows and Linux, Google Drive's hidden `appDataFolder`.
 
-Devices on different platforms do not share a cloud copy; they synchronise directly (section 4.2).
+Google keeps one `appDataFolder` per Google Cloud project and account, so the Android and desktop clients of one project, signed in to the same Google account, share the copy. A client MUST NOT revoke its Google token when the person turns the copy off or removes the address: the revocation can take the consent of the project's other clients with it. It forgets the token instead.
+
+Devices that keep their copies in different clouds, such as an iPhone and an Android phone, do not share one; they synchronise directly (section 4.2).
 
 - With one device the copy is optional. With several devices it is always on, because the devices pass letters to each other through it. If the person's cloud storage is off, the app says that letters between devices will only pass directly, when the devices are near each other.
 - When the person turns the copy off on their only device, the device deletes every file of the copy.
