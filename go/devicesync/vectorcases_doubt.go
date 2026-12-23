@@ -52,7 +52,7 @@ func doubtScenarios() []ScenarioCase {
 		})
 
 	add("doubt-a-link-kept-offline", "6.6 a code or a link; 7.2 doubted",
-		"The owner added Xenia on the phone: the lookup returned K1, trusted on first use, and her letter L1 reached the Mac, in Requests without a warning. Later the phone, offline, opens an invitation link that names F1 and keeps it; nothing is written yet. Once it can look the address up, the lookup still returns K1, and only then the phone writes contradicted on K1, with the stamp of that time: the open_invitation step is the lookup. It writes nothing of the link: no answer token, and Xenia does not become a contact. From then on K1 is doubted on both devices, and L1 shows the warning: it came before the doubt, but the owner never trusted K1 or compared it by the code, it was only trusted on first use.", 2, func(b *sb) {
+		"The owner added Xenia on the phone: the lookup returned K1, trusted on first use, and her letter L1 reached the Mac, in Requests without a warning. Later the phone, offline, opens an invitation link that names F1 and keeps it; nothing is written yet. Once it can look the address up, the lookup still returns K1, and only then the phone writes contradicted on K1, with the stamp of that time: the open_invitation step is the lookup. It writes nothing of the link: no answer token, and Xenia does not become a contact. From then on K1 is doubted on both devices, and the contact awaits the owner's decision. L1 came before the doubt, signed by K1, the current key apart from doubts, so it stays where it was: in Requests without a warning.", 2, func(b *sb) {
 			b.lookup(0, vX, "K1")
 			b.sync(0, 1)
 			b.receive(1, "L1", vX, "K1", false)
@@ -60,9 +60,10 @@ func doubtScenarios() []ScenarioCase {
 			b.expectAll(&Must{Contacts: []MustContact{{Address: vX, Current: cur("K1"), Warning: ptrB(false)}},
 				Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionRequests, Warning: ptrB(false)}}})
 			b.linkLookedUp(0, vX, "F1", "K1", false)
-			b.expect(0, &Must{Contacts: []MustContact{awaiting(RelationNone)}, Letters: []MustLetter{doubtful("L1")}})
+			kept := MustLetter{ID: vEnv("L1"), Section: SectionRequests, Warning: ptrB(false)}
+			b.expect(0, &Must{Contacts: []MustContact{awaiting(RelationNone)}, Letters: []MustLetter{kept}})
 			b.sync(0, 1)
-			b.expect(1, &Must{Contacts: []MustContact{awaiting(RelationNone)}, Letters: []MustLetter{doubtful("L1")}})
+			b.expect(1, &Must{Contacts: []MustContact{awaiting(RelationNone)}, Letters: []MustLetter{kept}})
 		})
 
 	add("doubt-a-forged-link-makes-no-contact", "6.6 a code or a link; 7.2 doubted",
@@ -136,7 +137,7 @@ func doubtScenarios() []ScenarioCase {
 		})
 
 	add("doubt-a-key-the-owner-trusted-before", "7.2 doubted; 7.3 trusted",
-		"Xenia is a contact and the owner trusted her key K1; her letter L1 is in the Mailbox. On the Mac the owner opens a link with the QR mark that names F1, and the lookup returns K1. Contradicted is later than the owner's trust, so K1 is doubted: on both devices the contact has no current key and K1 waits with the warning. L1 came before the doubt, while the owner trusted K1, so it stays in the Mailbox with photos: a link cannot pull earlier letters out of the Mailbox. Xenia's next letter L2, signed by K1, comes to the phone after the doubt and is in Requests with the warning. The owner trusts K1 on the phone, and both letters are in the Mailbox.", 2, func(b *sb) {
+		"Xenia is a contact and the owner trusted her key K1; her letter L1 is in the Mailbox. On the Mac the owner opens a link with the QR mark that names F1, and the lookup returns K1. Contradicted is later than the owner's trust, so K1 is doubted: on both devices the contact has no current key and K1 waits with the warning. L1 came before the doubt, signed by K1, the current key apart from doubts, so it stays in the Mailbox with photos: a link cannot pull earlier letters out of the Mailbox. Xenia's next letter L2, signed by K1, comes to the phone after the doubt and is in Requests with the warning. The owner trusts K1 on the phone, and both letters are in the Mailbox.", 2, func(b *sb) {
 			inMailbox := func(id string) MustLetter {
 				return MustLetter{ID: vEnv(id), Section: SectionMailbox, Warning: ptrB(false), Photos: ptrB(true)}
 			}
@@ -157,6 +158,23 @@ func doubtScenarios() []ScenarioCase {
 			b.syncAll()
 			b.expectAll(&Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact, Current: cur("K1"), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusCurrent, "F1": ""})}},
 				Letters: []MustLetter{inMailbox("L1"), inMailbox("L2")}})
+		})
+
+	add("doubt-a-forged-link-keeps-earlier-letters", "7.2 current key apart from doubts; 7.3 trusted",
+		"Xenia is a contact, and her key K1 is trusted only on first use; her letter L1 is in the Mailbox. Someone sends the owner a link that names Xenia's address with another key F1, and the owner opens it on the Mac; the lookup returns K1. K1 is doubted: on both devices the contact has no current key and K1 waits with the warning. L1 came before the doubt, signed by K1, the current key apart from doubts, so it stays in the Mailbox with photos. Xenia's next letter L2, signed by K1, comes to the phone after the doubt and is in Requests with the warning until the owner decides about K1.", 2, func(b *sb) {
+			inMailbox := MustLetter{ID: vEnv("L1"), Section: SectionMailbox, Warning: ptrB(false), Photos: ptrB(true)}
+			b.receive(0, "L1", vX, "K1", false)
+			b.rel(0, vX, RelationContact)
+			b.sync(0, 1)
+			b.expect(1, &Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact, Current: cur("K1"), Warning: ptrB(false)}},
+				Letters: []MustLetter{inMailbox}})
+			b.linkLookedUp(1, vX, "F1", "K1", false)
+			b.expect(1, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox}})
+			b.sync(1, 0)
+			b.receive(0, "L2", vX, "K1", false)
+			b.expect(0, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox, doubtful("L2")}})
+			b.syncAll()
+			b.expectAll(&Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox, doubtful("L2")}})
 		})
 
 	add("doubt-a-fresh-key-is-not-trusted-on-first-use", "7.2 current key; 7.2 doubted",

@@ -186,6 +186,31 @@ func settleBeforeScan(infos map[Fingerprint]*keyInfo, scanAt Stamp) {
 	}
 }
 
+// bestPositive is the current key among positive keys: a key compared by
+// the code first, then a key someone vouched for, then the later
+// decision, then the larger fingerprint.
+func bestPositive(positives []*keyInfo) *keyInfo {
+	best := positives[0]
+	for _, k := range positives[1:] {
+		if k.entry.scanCounts() != best.entry.scanCounts() {
+			if k.entry.scanCounts() {
+				best = k
+			}
+			continue
+		}
+		if k.vouched != best.vouched {
+			if k.vouched {
+				best = k
+			}
+			continue
+		}
+		if k.rank > best.rank || (k.rank == best.rank && bytes.Compare(k.fp[:], best.fp[:]) > 0) {
+			best = k
+		}
+	}
+	return best
+}
+
 // firstUse is the key trusted on first use among keys nobody decided
 // about: the one seen first, then the smaller fingerprint.
 func firstUse(unvetted []*keyInfo) *keyInfo {
@@ -216,9 +241,9 @@ type keyInfo struct {
 	// retiredAt: letters of a retired key received later than this are
 	// not trusted.
 	retiredAt Stamp
-	// trustedUntil: a doubted key that was positive before the doubt
-	// keeps the letters it signed received no later than the doubt.
-	trustedUntil Stamp
+	// before is the status of a doubted key apart from the doubt:
+	// "positive" or "unvetted".
+	before string
 }
 
 // validClaims are the answers to the owner's invitations that vouch for
@@ -251,14 +276,15 @@ type analysis struct {
 	statuses map[Fingerprint]string
 	// retiredAt is, for each retired key, when it stopped being trusted.
 	retiredAt map[Fingerprint]Stamp
-	// trustedUntil is, for each doubted key the owner trusted or compared
-	// by the code before the doubt, when it stopped being trusted.
-	trustedUntil map[Fingerprint]Stamp
-	present      bool
-	infos        map[Fingerprint]*keyInfo
-	who          *person
-	current      *keyInfo
-	pending      []*keyInfo
+	present   bool
+	infos     map[Fingerprint]*keyInfo
+	who       *person
+	current   *keyInfo
+	// undoubted is the current key apart from doubts: the one step 8 of
+	// SYNC.md 7.2 picks with each doubted key at its status before the
+	// doubt.
+	undoubted *keyInfo
+	pending   []*keyInfo
 	// relation is the owner's relation with the contact apart from a
 	// block: none, contact or declined.
 	relation string
@@ -277,8 +303,8 @@ type analysis struct {
 
 // trusts reports whether a letter signed by fp and received at received
 // is trusted: fp is the current key, or a retired key and the letter came
-// before the key was retired, or a doubted key the owner trusted before
-// the doubt and the letter came no later than the doubt.
+// before the key was retired, or a doubted key that is the current key
+// apart from doubts and the letter came no later than the doubt.
 func (a *analysis) trusts(fp Fingerprint, received Stamp) bool {
 	switch a.statuses[fp] {
 	case StatusCurrent:
@@ -286,8 +312,8 @@ func (a *analysis) trusts(fp Fingerprint, received Stamp) bool {
 	case StatusRetired:
 		return received <= a.retiredAt[fp]
 	case StatusPending:
-		until, ok := a.trustedUntil[fp]
-		return ok && received <= until
+		k := a.undoubted
+		return k != nil && k.fp == fp && k.status == "doubted" && received <= *k.entry.Contradicted
 	}
 	return false
 }
@@ -424,13 +450,8 @@ func analyze(s *State, p *people, who *person) *analysis {
 		}
 		if k.doubted && (k.status == "positive" || k.status == "unvetted") {
 			// It is never current and waits for the owner's decision.
-			// A key the owner refused or moved away from stays so. A key
-			// the owner trusted or compared keeps the letters that came
-			// before the doubt, as a retired key does.
-			if k.status == "positive" {
-				k.trustedUntil = *e.Contradicted
-			}
-			k.status = "doubted"
+			// A key the owner refused or moved away from stays so.
+			k.status, k.before = "doubted", k.status
 		}
 	}
 
@@ -456,26 +477,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 	var current *keyInfo
 	var pending []*keyInfo
 	if len(positives) > 0 {
-		// A key compared by the code first, then a key someone vouched for,
-		// then the later decision.
-		current = positives[0]
-		for _, k := range positives[1:] {
-			if k.entry.scanCounts() != current.entry.scanCounts() {
-				if k.entry.scanCounts() {
-					current = k
-				}
-				continue
-			}
-			if k.vouched != current.vouched {
-				if k.vouched {
-					current = k
-				}
-				continue
-			}
-			if k.rank > current.rank || (k.rank == current.rank && bytes.Compare(k.fp[:], current.fp[:]) > 0) {
-				current = k
-			}
-		}
+		current = bestPositive(positives)
 		for _, k := range positives {
 			if k != current {
 				pending = append(pending, k)
@@ -501,14 +503,27 @@ func analyze(s *State, p *people, who *person) *analysis {
 	pending = append(pending, doubted...)
 	byFP(pending)
 
-	statuses := map[Fingerprint]string{}
-	retiredAt := map[Fingerprint]Stamp{}
-	trustedUntil := map[Fingerprint]Stamp{}
-	for _, k := range doubted {
-		if k.trustedUntil > 0 {
-			trustedUntil[k.fp] = k.trustedUntil
+	// The current key apart from doubts keeps the letters it signed that
+	// came no later than its doubt.
+	undoubted := current
+	if len(doubted) > 0 {
+		pos, unv := slices.Clone(positives), slices.Clone(unvetted)
+		for _, k := range doubted {
+			if k.before == "positive" {
+				pos = append(pos, k)
+			} else {
+				unv = append(unv, k)
+			}
+		}
+		if len(pos) > 0 {
+			undoubted = bestPositive(pos)
+		} else {
+			undoubted = firstUse(unv)
 		}
 	}
+
+	statuses := map[Fingerprint]string{}
+	retiredAt := map[Fingerprint]Stamp{}
 	for fp, k := range infos {
 		switch {
 		case k == current:
@@ -546,7 +561,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 	}
 	sort.Strings(v.FormerAddresses)
 	present := len(statuses) > 0 || relation != nil || c.Blocked != nil || c.Name != nil || c.AnswerToken != nil
-	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, trustedUntil: trustedUntil, present: present, infos: infos, who: who, current: current, pending: pending,
+	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, present: present, infos: infos, who: who, current: current, undoubted: undoubted, pending: pending,
 		relation: apart, blocked: blocked, blockedAt: blockedAt, scanAt: scanAt}
 }
 

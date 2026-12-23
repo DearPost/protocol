@@ -88,11 +88,15 @@ func CheckInvariants(state *State, vis Visible) []string {
 		// 10. A doubted key is never current. It waits with the warning,
 		// unless the owner refused or retired it before or a later
 		// comparison of another key settled it. While it waits, only a
-		// key the owner trusted or compared by the code is current.
+		// key the owner trusted or compared by the code is current. The
+		// current key apart from doubts is the current key, unless it is
+		// doubted or a doubt leaves no key current.
+		doubts := false
 		for fp, k := range a.infos {
 			if !contradictedAfter(k) {
 				continue
 			}
+			doubts = doubts || a.statuses[fp] == StatusPending
 			settled := k.activity < a.scanAt
 			decided := (k.verdict == VerdictRefuse || k.verdict == VerdictRetire) && !k.entry.scanCounts()
 			switch st := a.statuses[fp]; {
@@ -106,6 +110,9 @@ func CheckInvariants(state *State, vis Visible) []string {
 			default:
 				fail(addr, "doubted key %x is %q", fp[:4], st)
 			}
+		}
+		if u := a.undoubted; u != a.current && (!doubts || a.current != nil && (u == nil || !contradictedAfter(u))) {
+			fail(addr, "the current key apart from doubts is not the current key")
 		}
 	}
 	// 7. An address joins others only through a key that was trusted at it
@@ -178,10 +185,10 @@ func CheckInvariants(state *State, vis Visible) []string {
 			continue
 		}
 		st := a.statuses[*l.Head.Sender]
-		// A doubted key keeps the letters that came before the doubt if
-		// the owner trusted it or compared it by the code then.
-		k := a.infos[*l.Head.Sender]
-		before := st == StatusPending && contradictedAfter(k) && (k.verdict == VerdictAccept || k.entry.scanCounts()) && *l.Received <= *k.entry.Contradicted
+		// A doubted key keeps the letters that came no later than the
+		// doubt while it is the current key apart from doubts.
+		u := a.undoubted
+		before := st == StatusPending && u != nil && u.fp == *l.Head.Sender && contradictedAfter(u) && *l.Received <= *u.entry.Contradicted
 		if st != StatusCurrent && (st != StatusRetired || *l.Received > a.retiredAt[*l.Head.Sender]) && !before {
 			fail(name, "letter in the Mailbox from an untrusted key or a non-contact")
 		}
