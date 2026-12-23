@@ -211,7 +211,8 @@ type KeyEntry struct {
 	Invite *Stamp
 	// Contradicted is the latest code or link the owner opened that named
 	// another key for the address while a lookup of the address returned
-	// this one. It comes with Look. While it is later than the verdict and
+	// this one. It comes with Look and is encoded as the register
+	// [stamp, true] (SYNC.md 8.2). While it is later than the verdict and
 	// the latest comparison by the code, the key is doubted: never current,
 	// and it waits for the owner's decision (SYNC.md 7.2).
 	Contradicted *Stamp

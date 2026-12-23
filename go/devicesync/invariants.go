@@ -87,7 +87,8 @@ func CheckInvariants(state *State, vis Visible) []string {
 		}
 		// 10. A doubted key is never current. It waits with the warning,
 		// unless the owner refused or retired it before or a later
-		// comparison of another key settled it.
+		// comparison of another key settled it. While it waits, only a
+		// key the owner trusted or compared by the code is current.
 		for fp, k := range a.infos {
 			if !contradictedAfter(k) {
 				continue
@@ -98,6 +99,9 @@ func CheckInvariants(state *State, vis Visible) []string {
 			case st == StatusCurrent:
 				fail(addr, "doubted key %x is current", fp[:4])
 			case st == StatusPending:
+				if c := a.current; c != nil && c.verdict != VerdictAccept && !c.entry.scanCounts() {
+					fail(addr, "key %x is current on first use while key %x is doubted", c.fp[:4], fp[:4])
+				}
 			case (st == StatusRefused || st == StatusRetired) && (settled || decided):
 			default:
 				fail(addr, "doubted key %x is %q", fp[:4], st)
@@ -174,7 +178,11 @@ func CheckInvariants(state *State, vis Visible) []string {
 			continue
 		}
 		st := a.statuses[*l.Head.Sender]
-		if st != StatusCurrent && (st != StatusRetired || *l.Received > a.retiredAt[*l.Head.Sender]) {
+		// A doubted key keeps the letters that came before the doubt if
+		// the owner trusted it or compared it by the code then.
+		k := a.infos[*l.Head.Sender]
+		before := st == StatusPending && contradictedAfter(k) && (k.verdict == VerdictAccept || k.entry.scanCounts()) && *l.Received <= *k.entry.Contradicted
+		if st != StatusCurrent && (st != StatusRetired || *l.Received > a.retiredAt[*l.Head.Sender]) && !before {
 			fail(name, "letter in the Mailbox from an untrusted key or a non-contact")
 		}
 	}

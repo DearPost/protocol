@@ -342,7 +342,7 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 		}
 		k.Mail = &MailSeen{T: t, Via: via}
 	}
-	for name, dst := range map[string]**Stamp{"look": &k.Look, "found": &k.Found, "person": &k.Person, "overruled": &k.Overruled, "invite": &k.Invite, "contradicted": &k.Contradicted} {
+	for name, dst := range map[string]**Stamp{"look": &k.Look, "found": &k.Found, "person": &k.Person, "overruled": &k.Overruled, "invite": &k.Invite} {
 		if x, ok := m[name]; ok {
 			t, err := asStamp(x, what+"."+name)
 			if err != nil {
@@ -350,6 +350,22 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 			}
 			*dst = &t
 		}
+	}
+	if x, ok := m["contradicted"]; ok {
+		// Newer than the fields above, so a register [stamp, true] that
+		// devices of earlier versions keep (SYNC.md 8.2).
+		a, err := asArray(x, what+".contradicted", 2, 2)
+		if err != nil {
+			return nil, err
+		}
+		t, err := asStamp(a[0], what+".contradicted stamp")
+		if err != nil {
+			return nil, err
+		}
+		if err := asTrue(a[1], what+".contradicted value"); err != nil {
+			return nil, err
+		}
+		k.Contradicted = &t
 	}
 	if x, ok := m["verdict"]; ok {
 		if k.Verdict, err = parseDecision(x, what+".verdict", VerdictAccept, VerdictRetire, VerdictRefuse); err != nil {
@@ -919,7 +935,7 @@ func keyValue(k *KeyEntry) map[string]any {
 		m["invite"] = uint64(*k.Invite)
 	}
 	if k.Contradicted != nil {
-		m["contradicted"] = uint64(*k.Contradicted)
+		m["contradicted"] = []any{uint64(*k.Contradicted), true}
 	}
 	if k.Verdict != nil {
 		m["verdict"] = decisionValue(k.Verdict)

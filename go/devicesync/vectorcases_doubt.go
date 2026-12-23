@@ -52,7 +52,7 @@ func doubtScenarios() []ScenarioCase {
 		})
 
 	add("doubt-a-link-kept-offline", "6.6 a code or a link; 7.2 doubted",
-		"The owner added Xenia on the phone: the lookup returned K1, trusted on first use, and her letter L1 reached the Mac, in Requests without a warning. Later the phone, offline, opens an invitation link that names F1 and keeps it; nothing is written yet. Once it can look the address up, the lookup still returns K1, and only then the phone writes contradicted on K1, with the stamp of that time: the open_invitation step is the lookup. It writes nothing of the link: no answer token, and Xenia does not become a contact. From then on K1 is doubted on both devices, and L1 shows the warning.", 2, func(b *sb) {
+		"The owner added Xenia on the phone: the lookup returned K1, trusted on first use, and her letter L1 reached the Mac, in Requests without a warning. Later the phone, offline, opens an invitation link that names F1 and keeps it; nothing is written yet. Once it can look the address up, the lookup still returns K1, and only then the phone writes contradicted on K1, with the stamp of that time: the open_invitation step is the lookup. It writes nothing of the link: no answer token, and Xenia does not become a contact. From then on K1 is doubted on both devices, and L1 shows the warning: it came before the doubt, but the owner never trusted K1 or compared it by the code, it was only trusted on first use.", 2, func(b *sb) {
 			b.lookup(0, vX, "K1")
 			b.sync(0, 1)
 			b.receive(1, "L1", vX, "K1", false)
@@ -136,21 +136,40 @@ func doubtScenarios() []ScenarioCase {
 		})
 
 	add("doubt-a-key-the-owner-trusted-before", "7.2 doubted; 7.3 trusted",
-		"Xenia is a contact and the owner trusted her key K1; her letter L1 is in the Mailbox. On the Mac the owner opens a link with the QR mark that names F1, and the lookup returns K1. Contradicted is later than the owner's trust, so K1 is doubted: on both devices the contact has no current key, K1 waits with the warning, and L1 is in Requests with the warning until the owner decides again. The owner trusts K1 on the phone, and L1 is back in the Mailbox.", 2, func(b *sb) {
+		"Xenia is a contact and the owner trusted her key K1; her letter L1 is in the Mailbox. On the Mac the owner opens a link with the QR mark that names F1, and the lookup returns K1. Contradicted is later than the owner's trust, so K1 is doubted: on both devices the contact has no current key and K1 waits with the warning. L1 came before the doubt, while the owner trusted K1, so it stays in the Mailbox with photos: a link cannot pull earlier letters out of the Mailbox. Xenia's next letter L2, signed by K1, comes to the phone after the doubt and is in Requests with the warning. The owner trusts K1 on the phone, and both letters are in the Mailbox.", 2, func(b *sb) {
+			inMailbox := func(id string) MustLetter {
+				return MustLetter{ID: vEnv(id), Section: SectionMailbox, Warning: ptrB(false), Photos: ptrB(true)}
+			}
 			b.receive(0, "L1", vX, "K1", false)
 			b.rel(0, vX, RelationContact)
 			b.keyOp("trust", 0, vX, "K1")
 			b.sync(0, 1)
 			b.expect(1, &Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact, Current: cur("K1"), Warning: ptrB(false)}},
-				Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionMailbox, Photos: ptrB(true)}}})
+				Letters: []MustLetter{inMailbox("L1")}})
 			b.linkLookedUp(1, vX, "F1", "K1", true)
-			b.expect(1, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{doubtful("L1")}})
+			b.expect(1, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox("L1")}})
 			b.sync(1, 0)
-			b.expect(0, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{doubtful("L1")}})
+			b.receive(0, "L2", vX, "K1", false)
+			b.expect(0, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox("L1"), doubtful("L2")}})
+			b.sync(0, 1)
+			b.expect(1, &Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox("L1"), doubtful("L2")}})
 			b.keyOp("trust", 0, vX, "K1")
 			b.syncAll()
 			b.expectAll(&Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact, Current: cur("K1"), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusCurrent, "F1": ""})}},
-				Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionMailbox, Photos: ptrB(true)}}})
+				Letters: []MustLetter{inMailbox("L1"), inMailbox("L2")}})
+		})
+
+	add("doubt-a-fresh-key-is-not-trusted-on-first-use", "7.2 current key; 7.2 doubted",
+		"The phone casts doubt on K1: a link names F1, and the lookup of Xenia's address returns K1. Then a letter L2 from her address, signed by another key K2, comes to the Mac, and the owner accepts Xenia there. While K1 is doubted and the owner trusts no key of the contact, no key is trusted on first use: on both devices the contact has no current key, K1 and K2 wait with the warning, and L2 is in Requests with the warning. A post office that substitutes the key gains nothing by signing with a fresh one.", 2, func(b *sb) {
+			both := MustContact{Address: vX, Current: cur(""), Verified: ptrB(false), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending, "K2": StatusPending, "F1": ""})}
+			b.linkLookedUp(0, vX, "F1", "K1", false)
+			b.sync(0, 1)
+			b.receive(1, "L2", vX, "K2", false)
+			b.expect(1, &Must{Contacts: []MustContact{both}, Letters: []MustLetter{doubtful("L2")}})
+			b.rel(1, vX, RelationContact)
+			b.syncAll()
+			both.Relation = RelationContact
+			b.expectAll(&Must{Contacts: []MustContact{both}, Letters: []MustLetter{doubtful("L2")}})
 		})
 	return out
 }
@@ -162,7 +181,7 @@ func doubtMerges() []MergeCase {
 	doubted := MustContact{Address: vX, Current: cur(""), Verified: ptrB(false), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending})}
 
 	add(mergeCase("contradicted-latest-wins", "5.4; 7.2 doubted",
-		"contradicted joins by the maximum. One side trusted K1 at minute 3 after a contradiction at minute 2; the other holds a contradiction at minute 4, which that trust did not see. Merged, contradicted is 4, later than the trust: K1 is doubted, the contact has no current key and K1 waits with the warning.",
+		"contradicted, a register [stamp, true], joins by the later stamp. One side trusted K1 at minute 3 after a contradiction at minute 2; the other holds a contradiction at minute 4, which that trust did not see. Merged, contradicted is 4, later than the trust: K1 is doubted, the contact has no current key and K1 waits with the warning.",
 		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(2), Verdict: known(3, VerdictAccept)}}),
 		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(4)}}),
 		contactMust(doubted)))
@@ -187,9 +206,14 @@ func doubtMerges() []MergeCase {
 		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(3)}}),
 		contactMust(MustContact{Address: vX, Current: cur(""), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRefused})})))
 	add(mergeCase("a-doubted-key-is-not-a-candidate", "7.2 current key",
-		"K1 was seen first, then contradicted; K2 came later in a letter. A doubted key is no candidate for the current key, so of the other keys the first use, K2, is current, and K1 waits with the warning.",
+		"K1 was seen first, then contradicted; K2 came later in a letter. A doubted key is no candidate for the current key, and while a key is doubted and no key is positive, no key is trusted on first use either: the contact has no current key, and K1 and K2 wait with the warning.",
 		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(2)}}),
 		contact(map[string]*KeyEntry{"K2": {Mail: mail(3, "L3")}}),
+		contactMust(MustContact{Address: vX, Current: cur(""), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending, "K2": StatusPending})})))
+	add(mergeCase("a-trusted-key-beside-a-doubted-one", "7.2 current key",
+		"K1 was seen first, then contradicted; the owner trusted K2, seen later. A positive key is current beside a doubted one: K2 is current, and K1 waits with the warning.",
+		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(2)}}),
+		contact(map[string]*KeyEntry{"K2": {Look: sAt(3), Verdict: known(3, VerdictAccept)}}),
 		contactMust(MustContact{Address: vX, Current: cur("K2"), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending, "K2": StatusCurrent})})))
 	add(mergeCase("a-contradiction-is-not-activity", "7.2 rule S",
 		"K1 was seen at minute 1, R was compared by the code at minute 4, and a device that had not seen the comparison contradicted K1 at minute 5. contradicted is not activity: K1's activity is minute 1, before the comparison, so rule S refuses it, and R is current and verified with nothing waiting.",
@@ -206,11 +230,14 @@ func doubtDecoding() []DecodeCase {
 	entry := func(e map[string]any) []byte {
 		return enc(map[string]any{"kind": KindContact, "id": vX, "value": map[string]any{"keys": map[any]any{rawKey(fp[:]): e}}})
 	}
+	mark := func(t uint64) []any { return []any{t, true} }
 	return []DecodeCase{
-		{Name: "key-contradicted", What: "item", Data: entry(map[string]any{"look": t, "contradicted": t + 1}), Valid: true},
-		{Name: "key-contradicted-at-the-lookup", What: "item", Data: entry(map[string]any{"look": t, "contradicted": t}), Valid: true},
-		{Name: "key-contradicted-without-look", What: "item", Data: entry(map[string]any{"mail": []any{t, env[:]}, "contradicted": t}), Valid: false},
-		{Name: "key-contradicted-before-look", What: "item", Data: entry(map[string]any{"look": t + 1, "contradicted": t}), Valid: false},
-		{Name: "key-contradicted-as-a-register", What: "item", Data: entry(map[string]any{"look": t, "contradicted": []any{t, true}}), Valid: false},
+		{Name: "key-contradicted", What: "item", Data: entry(map[string]any{"look": t, "contradicted": mark(t + 1)}), Valid: true},
+		{Name: "key-contradicted-at-the-lookup", What: "item", Data: entry(map[string]any{"look": t, "contradicted": mark(t)}), Valid: true},
+		{Name: "key-contradicted-without-look", What: "item", Data: entry(map[string]any{"mail": []any{t, env[:]}, "contradicted": mark(t)}), Valid: false},
+		{Name: "key-contradicted-before-look", What: "item", Data: entry(map[string]any{"look": t + 1, "contradicted": mark(t)}), Valid: false},
+		{Name: "key-contradicted-as-a-bare-stamp", What: "item", Data: entry(map[string]any{"look": t, "contradicted": t}), Valid: false},
+		{Name: "key-contradicted-false", What: "item", Data: entry(map[string]any{"look": t, "contradicted": []any{t, false}}), Valid: false},
+		{Name: "key-contradicted-stamp-0", What: "item", Data: entry(map[string]any{"look": t, "contradicted": mark(0)}), Valid: false},
 	}
 }

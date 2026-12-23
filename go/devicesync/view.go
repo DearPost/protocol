@@ -216,6 +216,9 @@ type keyInfo struct {
 	// retiredAt: letters of a retired key received later than this are
 	// not trusted.
 	retiredAt Stamp
+	// trustedUntil: a doubted key that was positive before the doubt
+	// keeps the letters it signed received no later than the doubt.
+	trustedUntil Stamp
 }
 
 // validClaims are the answers to the owner's invitations that vouch for
@@ -248,11 +251,14 @@ type analysis struct {
 	statuses map[Fingerprint]string
 	// retiredAt is, for each retired key, when it stopped being trusted.
 	retiredAt map[Fingerprint]Stamp
-	present   bool
-	infos     map[Fingerprint]*keyInfo
-	who       *person
-	current   *keyInfo
-	pending   []*keyInfo
+	// trustedUntil is, for each doubted key the owner trusted or compared
+	// by the code before the doubt, when it stopped being trusted.
+	trustedUntil map[Fingerprint]Stamp
+	present      bool
+	infos        map[Fingerprint]*keyInfo
+	who          *person
+	current      *keyInfo
+	pending      []*keyInfo
 	// relation is the owner's relation with the contact apart from a
 	// block: none, contact or declined.
 	relation string
@@ -271,13 +277,17 @@ type analysis struct {
 
 // trusts reports whether a letter signed by fp and received at received
 // is trusted: fp is the current key, or a retired key and the letter came
-// before the key was retired.
+// before the key was retired, or a doubted key the owner trusted before
+// the doubt and the letter came no later than the doubt.
 func (a *analysis) trusts(fp Fingerprint, received Stamp) bool {
 	switch a.statuses[fp] {
 	case StatusCurrent:
 		return true
 	case StatusRetired:
 		return received <= a.retiredAt[fp]
+	case StatusPending:
+		until, ok := a.trustedUntil[fp]
+		return ok && received <= until
 	}
 	return false
 }
@@ -414,7 +424,12 @@ func analyze(s *State, p *people, who *person) *analysis {
 		}
 		if k.doubted && (k.status == "positive" || k.status == "unvetted") {
 			// It is never current and waits for the owner's decision.
-			// A key the owner refused or moved away from stays so.
+			// A key the owner refused or moved away from stays so. A key
+			// the owner trusted or compared keeps the letters that came
+			// before the doubt, as a retired key does.
+			if k.status == "positive" {
+				k.trustedUntil = *e.Contradicted
+			}
 			k.status = "doubted"
 		}
 	}
@@ -467,7 +482,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 			}
 		}
 		pending = append(pending, unvetted...)
-	} else {
+	} else if len(doubted) == 0 {
 		// Trust on first use: the key seen first.
 		current = firstUse(unvetted)
 		for _, k := range unvetted {
@@ -475,6 +490,11 @@ func analyze(s *State, p *people, who *person) *analysis {
 				pending = append(pending, k)
 			}
 		}
+	} else {
+		// While a key is doubted, no key nobody vouched for is trusted on
+		// first use: a post office that substitutes keys would sign with a
+		// fresh one.
+		pending = append(pending, unvetted...)
 	}
 	// A doubted key is never current, and it waits: with no other key, the
 	// contact has no current key and awaits the owner's decision.
@@ -483,6 +503,12 @@ func analyze(s *State, p *people, who *person) *analysis {
 
 	statuses := map[Fingerprint]string{}
 	retiredAt := map[Fingerprint]Stamp{}
+	trustedUntil := map[Fingerprint]Stamp{}
+	for _, k := range doubted {
+		if k.trustedUntil > 0 {
+			trustedUntil[k.fp] = k.trustedUntil
+		}
+	}
 	for fp, k := range infos {
 		switch {
 		case k == current:
@@ -520,7 +546,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 	}
 	sort.Strings(v.FormerAddresses)
 	present := len(statuses) > 0 || relation != nil || c.Blocked != nil || c.Name != nil || c.AnswerToken != nil
-	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, present: present, infos: infos, who: who, current: current, pending: pending,
+	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, trustedUntil: trustedUntil, present: present, infos: infos, who: who, current: current, pending: pending,
 		relation: apart, blocked: blocked, blockedAt: blockedAt, scanAt: scanAt}
 }
 
