@@ -87,10 +87,12 @@ func CheckInvariants(state *State, vis Visible) []string {
 		}
 		// 10. A doubted key is never current. It waits with the warning,
 		// unless the owner refused or retired it before or a later
-		// comparison of another key settled it. While it waits, only a
-		// key the owner trusted or compared by the code is current. The
-		// current key apart from doubts is the current key, unless it is
-		// doubted or a doubt leaves no key current.
+		// comparison of another key settled it. While it waits, a key the
+		// owner neither trusted nor compared by the code is current only
+		// as the current key apart from doubts, first seen no later than
+		// the doubted key. The current key apart from doubts is the
+		// current key, unless it is doubted or a doubt leaves no key
+		// current.
 		doubts := false
 		for fp, k := range a.infos {
 			if !contradictedAfter(k) {
@@ -103,7 +105,7 @@ func CheckInvariants(state *State, vis Visible) []string {
 			case st == StatusCurrent:
 				fail(addr, "doubted key %x is current", fp[:4])
 			case st == StatusPending:
-				if c := a.current; c != nil && c.verdict != VerdictAccept && !c.entry.scanCounts() {
+				if c := a.current; c != nil && c.verdict != VerdictAccept && !c.entry.scanCounts() && (c != a.undoubted || c.first > k.first) {
 					fail(addr, "key %x is current on first use while key %x is doubted", c.fp[:4], fp[:4])
 				}
 			case (st == StatusRefused || st == StatusRetired) && (settled || decided):

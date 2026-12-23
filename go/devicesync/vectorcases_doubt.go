@@ -177,8 +177,20 @@ func doubtScenarios() []ScenarioCase {
 			b.expectAll(&Must{Contacts: []MustContact{awaiting(RelationContact)}, Letters: []MustLetter{inMailbox, doubtful("L2")}})
 		})
 
+	add("doubt-a-waiting-key-leaves-the-current-one", "7.2 current key; 7.2 doubted",
+		"Xenia is a contact, her key K1 is current on first use, and her letter L1 is in the Mailbox. A letter L2 signed by another key K2 comes later: K2 waits with the warning, and L2 is in Requests with it. On the Mac the owner opens a link that names F1, and the lookup of her address returns K2, so K2 is doubted. K1 is still the current key apart from doubts and is not doubted, so it stays current: on both devices K1 is current, K2 waits with the warning, L1 stays in the Mailbox with photos, and L2 stays in Requests with the warning.", 2, func(b *sb) {
+			b.receive(0, "L1", vX, "K1", false)
+			b.rel(0, vX, RelationContact)
+			b.receive(0, "L2", vX, "K2", false)
+			b.sync(0, 1)
+			b.linkLookedUp(1, vX, "F1", "K2", false)
+			b.syncAll()
+			b.expectAll(&Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact, Current: cur("K1"), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusCurrent, "K2": StatusPending, "F1": ""})}},
+				Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionMailbox, Warning: ptrB(false), Photos: ptrB(true)}, doubtful("L2")}})
+		})
+
 	add("doubt-a-fresh-key-is-not-trusted-on-first-use", "7.2 current key; 7.2 doubted",
-		"The phone casts doubt on K1: a link names F1, and the lookup of Xenia's address returns K1. Then a letter L2 from her address, signed by another key K2, comes to the Mac, and the owner accepts Xenia there. While K1 is doubted and the owner trusts no key of the contact, no key is trusted on first use: on both devices the contact has no current key, K1 and K2 wait with the warning, and L2 is in Requests with the warning. A post office that substitutes the key gains nothing by signing with a fresh one.", 2, func(b *sb) {
+		"The phone casts doubt on K1: a link names F1, and the lookup of Xenia's address returns K1. Then a letter L2 from her address, signed by another key K2, comes to the Mac, and the owner accepts Xenia there. K1, seen first, is the current key apart from doubts and is doubted, so K2, seen after it, is not trusted on first use: on both devices the contact has no current key, K1 and K2 wait with the warning, and L2 is in Requests with the warning. A post office that substitutes the key gains nothing by signing with a fresh one.", 2, func(b *sb) {
 			both := MustContact{Address: vX, Current: cur(""), Verified: ptrB(false), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending, "K2": StatusPending, "F1": ""})}
 			b.linkLookedUp(0, vX, "F1", "K1", false)
 			b.sync(0, 1)
@@ -224,7 +236,7 @@ func doubtMerges() []MergeCase {
 		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(3)}}),
 		contactMust(MustContact{Address: vX, Current: cur(""), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRefused})})))
 	add(mergeCase("a-doubted-key-is-not-a-candidate", "7.2 current key",
-		"K1 was seen first, then contradicted; K2 came later in a letter. A doubted key is no candidate for the current key, and while a key is doubted and no key is positive, no key is trusted on first use either: the contact has no current key, and K1 and K2 wait with the warning.",
+		"K1 was seen first, then contradicted; K2 came later in a letter. A doubted key is no candidate for the current key, and K1, seen first, is the current key apart from doubts, so K2 is not trusted on first use either: the contact has no current key, and K1 and K2 wait with the warning.",
 		contact(map[string]*KeyEntry{"K1": {Look: sAt(1), Contradicted: sAt(2)}}),
 		contact(map[string]*KeyEntry{"K2": {Mail: mail(3, "L3")}}),
 		contactMust(MustContact{Address: vX, Current: cur(""), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending, "K2": StatusPending})})))

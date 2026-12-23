@@ -3320,7 +3320,7 @@
     {
       "name": "a-doubted-key-is-not-a-candidate",
       "rule": "7.2 current key",
-      "notes": "K1 was seen first, then contradicted; K2 came later in a letter. A doubted key is no candidate for the current key, and while a key is doubted and no key is positive, no key is trusted on first use either: the contact has no current key, and K1 and K2 wait with the warning.",
+      "notes": "K1 was seen first, then contradicted; K2 came later in a letter. A doubted key is no candidate for the current key, and K1, seen first, is the current key apart from doubts, so K2 is not trusted on first use either: the contact has no current key, and K1 and K2 wait with the warning.",
       "a": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185d3a606c636f6e747261646963746564821b000001a3185e24c0f5",
       "b": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158204aa9c9e94a9e2ce75beb7c6eda9bfc36e9f27a57641e1c9d067e71bba024ee0aa1646d61696c821b000001a3185f0f20502289bfdea01fb7a876936802d352780e",
       "a_diag": "{\"v\": 1, \"items\": [{\"id\": \"xenia@mail.example\", \"kind\": \"contact\", \"value\": {\"keys\": {h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e': {\"look\": 1800000060000, \"contradicted\": [1800000120000, true]}}}}]}",

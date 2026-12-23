@@ -474,6 +474,24 @@ func analyze(s *State, p *people, who *person) *analysis {
 	byFP(positives)
 	byFP(unvetted)
 
+	// The current key apart from doubts: step 8 with each doubted key at
+	// its status without the doubt. It keeps the letters it signed that
+	// came no later than its doubt.
+	var undoubted *keyInfo
+	pos, unv := slices.Clone(positives), slices.Clone(unvetted)
+	for _, k := range doubted {
+		if k.before == "positive" {
+			pos = append(pos, k)
+		} else {
+			unv = append(unv, k)
+		}
+	}
+	if len(pos) > 0 {
+		undoubted = bestPositive(pos)
+	} else {
+		undoubted = firstUse(unv)
+	}
+
 	var current *keyInfo
 	var pending []*keyInfo
 	if len(positives) > 0 {
@@ -484,43 +502,23 @@ func analyze(s *State, p *people, who *person) *analysis {
 			}
 		}
 		pending = append(pending, unvetted...)
-	} else if len(doubted) == 0 {
-		// Trust on first use: the key seen first.
-		current = firstUse(unvetted)
+	} else {
+		// Trust on first use: the key seen first, unless it is doubted.
+		// A key seen after a doubt is never the first, so a post office
+		// that substitutes keys gains nothing by signing with a fresh one.
+		if undoubted != nil && undoubted.status != "doubted" {
+			current = undoubted
+		}
 		for _, k := range unvetted {
 			if k != current {
 				pending = append(pending, k)
 			}
 		}
-	} else {
-		// While a key is doubted, no key nobody vouched for is trusted on
-		// first use: a post office that substitutes keys would sign with a
-		// fresh one.
-		pending = append(pending, unvetted...)
 	}
 	// A doubted key is never current, and it waits: with no other key, the
 	// contact has no current key and awaits the owner's decision.
 	pending = append(pending, doubted...)
 	byFP(pending)
-
-	// The current key apart from doubts keeps the letters it signed that
-	// came no later than its doubt.
-	undoubted := current
-	if len(doubted) > 0 {
-		pos, unv := slices.Clone(positives), slices.Clone(unvetted)
-		for _, k := range doubted {
-			if k.before == "positive" {
-				pos = append(pos, k)
-			} else {
-				unv = append(unv, k)
-			}
-		}
-		if len(pos) > 0 {
-			undoubted = bestPositive(pos)
-		} else {
-			undoubted = firstUse(unv)
-		}
-	}
 
 	statuses := map[Fingerprint]string{}
 	retiredAt := map[Fingerprint]Stamp{}
