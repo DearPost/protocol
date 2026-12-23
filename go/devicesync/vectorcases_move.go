@@ -103,7 +103,7 @@ func moveScenarios() []ScenarioCase {
 		b.syncAll()
 		b.expectAll(contactMust(MustContact{Address: vX2, Name: ptrS("Ksenia"), Relation: RelationContact, Current: cur("K1"), Verified: ptrB(true), Warning: ptrB(false)}.at(vX2, vX)))
 	})
-	add("move-does-not-lift-a-block", "6.2; 6.8; 7.4", "The owner blocks Xenia on a device that does not know she moved, and renames her on one that does. She stays blocked at both addresses. Unblocking her later on one device lifts every block it holds for her.", 2, func(b *sb) {
+	add("move-does-not-lift-a-block", "6.2; 6.8; 7.4", "The owner blocks Xenia on a device that does not know she moved, and renames her on one that does. She stays blocked at both addresses. Accepting her again later on one device lifts every block it holds for her.", 2, func(b *sb) {
 		b.meet(0)
 		b.syncAll()
 		b.rel(1, vX, RelationBlocked)
@@ -143,7 +143,7 @@ func moveScenarios() []ScenarioCase {
 		b.syncAll()
 		b.expectAll(&Must{Contacts: []MustContact{xenia.at(vX), MustContact{Address: vM, Relation: RelationNone, Current: cur(""), Keys: ks(map[string]string{"F1": StatusRefused})}.at(vM)}, Letters: []MustLetter{section("L2", SectionRequests, true)}})
 	})
-	add("a-thief-writes-with-the-persons-key", "6.6; 6.8; 7.3", "Xenia's phone is stolen, and the thief writes from another address with her key before she can replace it. The key is hers, so the address joins her contact; but the check the letter causes finds her key still live at her own address, so letters still go there. When she tells the owner, the owner says that the address is not hers and blocks it, and trusts her new key. Her name, relation and letters stay; the thief's letter is hidden.", 2, func(b *sb) {
+	add("a-thief-writes-with-the-persons-key", "6.6; 6.8; 7.3", "Xenia's phone is stolen, and the thief writes from another address with her key before she can replace it. The key is hers, so the address joins her contact; but the check the letter causes finds her key still live at her own address, so letters still go there. When she tells the owner, the owner says that the address is not hers and blocks it, and trusts her new key. Her name, relation and letters stay; the thief's letter, now a request from a stranger, is deleted with the block.", 2, func(b *sb) {
 		b.meet(0)
 		b.syncAll()
 		b.receive(1, "L2", vM, "K1", false)
@@ -151,13 +151,13 @@ func moveScenarios() []ScenarioCase {
 		b.expect(1, &Must{Contacts: []MustContact{MustContact{Address: vX, Name: ptrS("Xenia"), Relation: RelationContact, Current: cur("K1")}.at(vX, vM)}, Letters: []MustLetter{section("L2", SectionMailbox, false)}})
 		b.step(Step{Op: "separate", Device: 1, Address: vM})
 		b.rel(1, vM, RelationBlocked)
-		b.expect(1, &Must{Contacts: []MustContact{xenia.at(vX), MustContact{Address: vM, Relation: RelationBlocked, Current: cur(""), Keys: ks(map[string]string{"K1": StatusRefused})}.at(vM)}, Letters: []MustLetter{{ID: vEnv("L2"), Section: SectionHidden}}})
+		b.expect(1, &Must{Contacts: []MustContact{xenia.at(vX), MustContact{Address: vM, Relation: RelationBlocked, Current: cur(""), Keys: ks(map[string]string{"K1": StatusRefused})}.at(vM)}, Letters: []MustLetter{{ID: vEnv("L2"), Absent: true}}})
 		b.keyOp("lookup", 0, vX, "K2")
 		b.keyOp("trust", 0, vX, "K2")
 		b.syncAll()
-		b.expectAll(&Must{Contacts: []MustContact{MustContact{Address: vX, Name: ptrS("Xenia"), Relation: RelationContact, Current: cur("K2"), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})}.at(vX), MustContact{Address: vM, Relation: RelationBlocked}.at(vM)}, Letters: []MustLetter{section("L1", SectionMailbox, false), {ID: vEnv("L2"), Section: SectionHidden}}})
+		b.expectAll(&Must{Contacts: []MustContact{MustContact{Address: vX, Name: ptrS("Xenia"), Relation: RelationContact, Current: cur("K2"), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})}.at(vX), MustContact{Address: vM, Relation: RelationBlocked}.at(vM)}, Letters: []MustLetter{section("L1", SectionMailbox, false), {ID: vEnv("L2"), Absent: true}}})
 	})
-	add("move-by-a-lost-phone", "6.8; 7.2", "Xenia lost everything and got a new key, which the owner trusts. Later the old key signs a letter from a new address: it shows with a warning, is not hers, and blocking its sender does not block her.", 2, func(b *sb) {
+	add("move-by-a-lost-phone", "6.8; 7.2", "Xenia lost everything and got a new key, which the owner trusts. Later the old key signs a letter from a new address: it shows with a warning, is not hers, and blocking its sender deletes it and does not block her.", 2, func(b *sb) {
 		b.meet(0)
 		b.keyOp("lookup", 0, vX, "K2")
 		b.keyOp("trust", 0, vX, "K2")
@@ -167,7 +167,7 @@ func moveScenarios() []ScenarioCase {
 		b.expect(1, &Must{Contacts: []MustContact{{Address: vM, Relation: RelationNone, Current: cur(""), Keys: ks(map[string]string{"K1": StatusRetired})}}, Letters: []MustLetter{section("L2", SectionRequests, true)}})
 		b.rel(1, vM, RelationBlocked)
 		b.syncAll()
-		b.expectAll(&Must{Contacts: []MustContact{MustContact{Address: vX, Name: ptrS("Xenia"), Relation: RelationContact, Current: cur("K2")}.at(vX), MustContact{Address: vM, Relation: RelationBlocked}.at(vM)}, Letters: []MustLetter{{ID: vEnv("L2"), Section: SectionHidden}, section("L1", SectionMailbox, false)}})
+		b.expectAll(&Must{Contacts: []MustContact{MustContact{Address: vX, Name: ptrS("Xenia"), Relation: RelationContact, Current: cur("K2")}.at(vX), MustContact{Address: vM, Relation: RelationBlocked}.at(vM)}, Letters: []MustLetter{{ID: vEnv("L2"), Absent: true}, section("L1", SectionMailbox, false)}})
 	})
 	add("move-then-a-new-key-then-move", "6.8", "Xenia moves, then gets a new key at the new address, which the owner trusts on one device, then moves again with it. Another device sees only the beginning and the end. One contact with three addresses.", 2, func(b *sb) {
 		b.meet(0)
@@ -298,7 +298,7 @@ func moveScenarios() []ScenarioCase {
 		b.syncAll()
 		b.expectAll(contactMust(xenia.at(vX), MustContact{Address: vM, Name: ptrS("Bob"), Relation: RelationContact, Current: cur("F1"), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})}.at(vM)))
 	})
-	add("a-code-that-names-another-address", "6.8", "The same with a code shown in person that names Mallory's address with Xenia's key: it links nothing.", 1, func(b *sb) {
+	add("a-code-that-names-another-address", "6.8", "The same with a safety code that names Mallory's address with Xenia's key: it links nothing.", 1, func(b *sb) {
 		b.meet(0)
 		b.keyOp("scan", 0, vM, "K1")
 		b.rename(0, vM, "Bob")
@@ -307,7 +307,7 @@ func moveScenarios() []ScenarioCase {
 		b.keyOp("trust", 0, vM, "F1")
 		b.expect(0, contactMust(xenia.at(vX), MustContact{Address: vM, Name: ptrS("Bob"), Current: cur("F1"), Keys: ks(map[string]string{"K1": StatusRetired})}.at(vM)))
 	})
-	add("refusing-the-key-of-a-blocked-person", "6.8; 7.3", "Xenia is blocked and writes from a new address. The owner then refuses her key, which splits the addresses. Her new address stays blocked: every letter from it is signed by a key that wrote from her blocked address. Unblocking it lifts the block it came from too.", 1, func(b *sb) {
+	add("refusing-the-key-of-a-blocked-person", "6.8; 7.3", "Xenia is blocked and writes from a new address. The owner then refuses her key, which splits the addresses. Her new address stays blocked: every letter from it is signed by a key that wrote from her blocked address. Unblocking it lifts the block it came from too, and nothing else: her old address is the contact it was, and every letter is in Requests, signed by the key the owner refused.", 1, func(b *sb) {
 		b.meet(0)
 		b.rel(0, vX, RelationBlocked)
 		b.receive(0, "L2", vX2, "K1", false)
@@ -315,11 +315,11 @@ func moveScenarios() []ScenarioCase {
 		b.receive(0, "L3", vX2, "K1", false)
 		b.expect(0, &Must{Contacts: []MustContact{MustContact{Address: vX, Relation: RelationBlocked}.at(vX), MustContact{Address: vX2, Relation: RelationBlocked, Current: cur("")}.at(vX2)},
 			Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionHidden}, {ID: vEnv("L2"), Section: SectionHidden}, {ID: vEnv("L3"), Section: SectionHidden}}})
-		b.rel(0, vX2, RelationDeclined)
-		b.expect(0, &Must{Contacts: []MustContact{MustContact{Address: vX, Relation: RelationContact}.at(vX), MustContact{Address: vX2, Relation: RelationDeclined}.at(vX2)},
-			Letters: []MustLetter{section("L2", SectionRequests, true), section("L3", SectionRequests, true)}})
+		b.unblock(0, vX2)
+		b.expect(0, &Must{Contacts: []MustContact{MustContact{Address: vX, Relation: RelationContact}.at(vX), MustContact{Address: vX2, Relation: RelationNone}.at(vX2)},
+			Letters: []MustLetter{section("L1", SectionRequests, true), section("L2", SectionRequests, true), section("L3", SectionRequests, true)}})
 	})
-	add("the-key-of-a-blocked-thief", "6.8; 7.3", "The owner separated and blocked the address a thief wrote from with Xenia's old key. Her own letters from before keep showing; a letter the old key signs from yet another address is hidden.", 1, func(b *sb) {
+	add("the-key-of-a-blocked-thief", "6.8; 7.3", "The owner separated and blocked the address a thief wrote from with Xenia's old key: the block deletes the thief's letter, a request once the address is not hers. Her own letters from before keep showing; a letter the old key signs from yet another address is hidden.", 1, func(b *sb) {
 		b.meet(0)
 		b.receive(0, "L2", vM, "K1", false)
 		b.step(Step{Op: "separate", Device: 0, Address: vM})
@@ -328,7 +328,7 @@ func moveScenarios() []ScenarioCase {
 		b.keyOp("trust", 0, vX, "K2")
 		b.receive(0, "L3", vX3, "K1", false)
 		b.expect(0, &Must{Contacts: []MustContact{MustContact{Address: vX, Name: ptrS("Xenia"), Relation: RelationContact, Current: cur("K2")}.at(vX)},
-			Letters: []MustLetter{section("L1", SectionMailbox, false), {ID: vEnv("L2"), Section: SectionHidden}, {ID: vEnv("L3"), Section: SectionHidden}}})
+			Letters: []MustLetter{section("L1", SectionMailbox, false), {ID: vEnv("L2"), Absent: true}, {ID: vEnv("L3"), Section: SectionHidden}}})
 	})
 	add("the-owner-changes-the-address", "6.9", "The owner takes another address, then a third, then the first one back, each on another device, and each device tells the others. Every device knows all of them, the present one first.", 3, func(b *sb) {
 		const second, third = "owner@letters.example", "owner.o@mail.example"

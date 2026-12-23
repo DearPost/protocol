@@ -366,7 +366,7 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 		return nil, malformed("%s is vouched for without a verdict", what)
 	}
 	if k.Overruled != nil && (k.Person == nil || *k.Overruled > *k.Person) {
-		return nil, malformed("%s overrules an in-person comparison it does not have", what)
+		return nil, malformed("%s overrules a comparison by the code it does not have", what)
 	}
 	if k.Found != nil && (k.Look == nil || *k.Found < *k.Look) {
 		return nil, malformed("%s was found without a lookup", what)

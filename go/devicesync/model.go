@@ -199,11 +199,11 @@ type KeyEntry struct {
 	// Found is the latest time a check found the person at the address
 	// with this key, after a change of address (SYNC.md 6.8).
 	Found *Stamp
-	// Person is the latest time the owner compared this key in person.
+	// Person is the latest time the owner compared this key by the code.
 	Person *Stamp
-	// Overruled is the latest in-person comparison of this key that the
+	// Overruled is the latest comparison by the code of this key that the
 	// owner overruled by a later decision against the key, made after
-	// seeing that comparison. An in-person comparison after it still
+	// seeing that comparison. A comparison by the code after it still
 	// counts (SYNC.md 7.2).
 	Overruled *Stamp
 	// Invite is the latest time the owner opened an invitation link that
@@ -234,7 +234,7 @@ func joinKey(a, b *KeyEntry) *KeyEntry {
 	}
 }
 
-// scanCounts reports whether the latest in-person comparison of the key
+// scanCounts reports whether the latest comparison by the code of the key
 // still counts: the owner did not overrule it after seeing it.
 func (k *KeyEntry) scanCounts() bool {
 	return k.Person != nil && (k.Overruled == nil || *k.Person > *k.Overruled)

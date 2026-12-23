@@ -345,7 +345,7 @@ func TestOfficeTimeIsCapped(t *testing.T) {
 }
 
 // With the post office's time past 2100, the owner still blocks, unblocks
-// and blocks again, and accepts after declining.
+// and blocks again, unblocks, and accepts after declining.
 func TestBadOfficeTimeDoesNotFreezeDecisions(t *testing.T) {
 	far := MaxStamp + 10*day
 	a := NewReplica()
@@ -355,7 +355,11 @@ func TestBadOfficeTimeDoesNotFreezeDecisions(t *testing.T) {
 	if cv, _ := a.View().Contact(vX); cv.Relation != RelationBlocked {
 		t.Fatalf("blocked again, but the relation is %s", cv.Relation)
 	}
-	a.SetRelation(Now(far, VectorTime+3*minute), vX, RelationDeclined)
+	a.Unblock(Now(far, VectorTime+3*minute), vX)
+	if cv, _ := a.View().Contact(vX); cv.Relation != RelationContact {
+		t.Fatalf("unblocked, but the relation is %s", cv.Relation)
+	}
+	a.SetRelation(Now(far, VectorTime+4*minute), vX, RelationDeclined)
 	a.SetRelation(Now(VectorTime+day, VectorTime+day), vX, RelationContact) // the office's time is right again
 	a.ReceiveLetter(Now(VectorTime+2*day, VectorTime+2*day), vEnv("E2"), headOf(TypeLetter, vX, "K1", "", "E2"))
 	a.Deliver(0, afterEveryLetter)
@@ -407,7 +411,7 @@ func TestLinkAfterComparisonDoesNotReplaceTheKey(t *testing.T) {
 }
 
 // A block holds against a decision that did not see it, whatever the
-// clocks say; an unblock that saw it lifts it.
+// clocks say; an unblock that saw it lifts it and leaves the relation.
 func TestBlockDoesNotDependOnClocks(t *testing.T) {
 	for _, skew := range []Stamp{0, 4 * minute, 365 * 24 * hour} {
 		a, b := NewReplica(), NewReplica()
@@ -420,10 +424,10 @@ func TestBlockDoesNotDependOnClocks(t *testing.T) {
 				t.Fatalf("skew %d: relation %s, want blocked", skew, cv.Relation)
 			}
 		}
-		a.SetRelation(VectorTime+skew+minute, vX, RelationDeclined)
+		a.Unblock(VectorTime+skew+minute, vX)
 		b.SyncFrom(a.State)
-		if cv, _ := b.View().Contact(vX); cv.Relation != RelationDeclined {
-			t.Fatalf("skew %d: relation %s after the unblock, want declined", skew, cv.Relation)
+		if cv, _ := b.View().Contact(vX); cv.Relation != RelationContact {
+			t.Fatalf("skew %d: relation %s after the unblock, want contact", skew, cv.Relation)
 		}
 	}
 }

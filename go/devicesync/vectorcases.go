@@ -162,6 +162,12 @@ func (b *sb) rel(dev int, addr, rel string) {
 	b.step(Step{Op: "relation", Device: dev, Address: addr, Relation: rel})
 }
 
+func (b *sb) blockAndDelete(dev int, addr string) {
+	b.step(Step{Op: "block_and_delete", Device: dev, Address: addr})
+}
+
+func (b *sb) unblock(dev int, addr string) { b.step(Step{Op: "unblock", Device: dev, Address: addr}) }
+
 func (b *sb) rename(dev int, addr, name string) {
 	b.step(Step{Op: "rename", Device: dev, Address: addr, Name: name})
 }
@@ -216,7 +222,7 @@ func scenarios() []ScenarioCase {
 
 	{
 		b := scenario("qr-rescan-settles-pending-on-every-device", "7.2 rule S; 6.6 scan",
-			"A key pending on one device and the owner's in-person scan on another. After the scan every device shows the scanned key, verified, with no warning; the other key is refused everywhere.", 2)
+			"A key pending on one device and the owner's scan on another. After the scan every device shows the scanned key, verified, with no warning; the other key is refused everywhere.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.sync(0, 1)
@@ -244,7 +250,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("qr-scan-verifies-key-seen-on-another-device", "7.2; 6.6 scan",
-			"One device saw the key in a letter, the other scanned it in person without a letter. After synchronisation both show it verified and not awaiting.", 2)
+			"One device saw the key in a letter, the other scanned it without a letter. After synchronisation both show it verified and not awaiting.", 2)
 		b.receive(1, "L1", vX, "K1", false)
 		b.keyOp("scan", 0, vX, "K1")
 		b.expect(0, contactMust(MustContact{Address: vX, Current: cur("K1"), Awaiting: ptrB(true), Verified: ptrB(true)}))
@@ -310,12 +316,13 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("clock-a-year-ahead-then-fixed", "5.1",
-			"A device whose clock is a year ahead blocks and renames. Another device, after synchronising, unblocks and renames: its decisions win although its clock is a year behind. When the first device's clock is fixed, its next decisions still win and still travel.", 2)
+			"A device whose clock is a year ahead declines, blocks and renames. Another device, after synchronising, unblocks and renames: its decisions win although its clock is a year behind, and the address is declined again, as before the block. When the first device's clock is fixed, its next decisions still win and still travel.", 2)
 		b.skew[0] = int64(365 * day)
 		b.rename(0, vX, "Old")
+		b.rel(0, vX, RelationDeclined)
 		b.rel(0, vX, RelationBlocked)
 		b.sync(0, 1)
-		b.rel(1, vX, RelationDeclined)
+		b.unblock(1, vX)
 		b.rename(1, vX, "New")
 		b.sync(1, 0)
 		b.expectAll(contactMust(MustContact{Address: vX, Relation: RelationDeclined, Name: ptrS("New")}))
@@ -353,7 +360,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("refused-key-later-scanned", "7.2 rule S",
-			"The owner refused a key and later compares it in person. The scan brings it back as current and verified, and retires the key it replaces.", 2)
+			"The owner refused a key and later compares it by the code. The scan brings it back as current and verified, and retires the key it replaces.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.receive(0, "L2", vX, "K2", false)
@@ -510,12 +517,12 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("letter-sections", "7.3; 6.1",
-			"Where letters show: the Mailbox for a contact's trusted key, Requests for strangers (without photos) and for untrusted or revoked-device letters (with a warning), nothing for a blocked sender, and Old Email and Returned by type. Opening and deleting travel to every device.", 2)
+			"Where letters show: the Mailbox for a contact's trusted key, Requests for strangers (without photos) and for untrusted or revoked-device letters (with a warning), nothing for a blocked sender after the block, and Old Email and Returned by type. Opening and deleting travel to every device.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.receive(0, "L2", vB, "K2", false)
-		b.receive(0, "L3", vC, "K3", false)
 		b.rel(0, vC, RelationBlocked)
+		b.receive(0, "L3", vC, "K3", false)
 		b.receive(0, "L4", vX, "K1", false)
 		b.step(Step{Op: "revoked_device", Device: 0, ID: envp("L4")})
 		b.receiveType(0, "L5", TypeOldEmail, "friend@mail.test")
@@ -578,7 +585,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("refusing-a-compared-key-overrules-the-comparison", "6.6 refuse; 7.2",
-			"The owner compared K2 in person and later, on the same device, refuses it: the refusal saw the comparison, so it overrules it. K2 is refused on both devices. K1, which the comparison retired, stays retired, so no key is current until the owner chooses one.", 2)
+			"The owner compared K2 by the code and later, on the same device, refuses it: the refusal saw the comparison, so it overrules it. K2 is refused on both devices. K1, which the comparison retired, stays retired, so no key is current until the owner chooses one.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.receive(0, "L2", vX, "K2", false)
@@ -636,7 +643,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("block-holds-against-an-unaware-acceptance", "6.2; 5.1",
-			"Device 0 blocks the address; device 1, before it heard of the block and with a clock 4 minutes ahead, accepts it. The block holds on both. Unblocking on device 1 after the sync lifts it.", 2)
+			"Device 0 blocks the address; device 1, before it heard of the block and with a clock 4 minutes ahead, accepts it. The block holds on both, and the acceptance is kept apart from it. Unblocking on device 1 after the sync lifts the block, and the address is the contact device 1 accepted.", 2)
 		b.skew[1] = 4 * int64(minute)
 		b.receive(0, "L1", vX, "K1", false)
 		b.sync(0, 1)
@@ -644,9 +651,9 @@ func scenarios() []ScenarioCase {
 		b.rel(1, vX, RelationContact)
 		b.syncAll()
 		b.expectAll(contactMust(MustContact{Address: vX, Relation: RelationBlocked}))
-		b.rel(1, vX, RelationDeclined)
+		b.unblock(1, vX)
 		b.syncAll()
-		b.expectAll(contactMust(MustContact{Address: vX, Relation: RelationDeclined}))
+		b.expectAll(contactMust(MustContact{Address: vX, Relation: RelationContact}))
 		add(b)
 	}
 	return out
@@ -732,25 +739,50 @@ func mergeCases() []MergeCase {
 	add(mergeCase("block-holds-against-a-decision-that-did-not-see-it", "6.2", "A block at minute 1 and an acceptance at minute 2 from a device that never saw the block: the address stays blocked, whatever the clocks say.",
 		contact(&Contact{Blocked: sAt(1)}), contact(&Contact{Relation: known(2, RelationContact)}),
 		contactMust(MustContact{Address: vX, Relation: RelationBlocked})))
-	add(mergeCase("unblock-that-saw-the-block-lifts-it", "6.2", "The owner unblocked after seeing the block of minute 1: unblocked = 1 lifts it.",
-		contact(&Contact{Blocked: sAt(1)}), contact(&Contact{Relation: known(2, RelationDeclined), Blocked: sAt(1), Unblocked: sAt(1)}),
-		contactMust(MustContact{Address: vX, Relation: RelationDeclined})))
+	add(mergeCase("unblock-that-saw-the-block-lifts-it", "6.2", "The owner unblocked after seeing the block of minute 1: unblocked = 1 lifts it, and the contact the owner accepted at minute 0 is a contact again.",
+		contact(&Contact{Relation: known(0, RelationContact), Blocked: sAt(1)}), contact(&Contact{Blocked: sAt(1), Unblocked: sAt(1)}),
+		contactMust(MustContact{Address: vX, Relation: RelationContact})))
 	add(mergeCase("block-after-an-unblock", "6.2", "A new block at minute 3 is later than the block the unblock lifted: blocked again.",
-		contact(&Contact{Relation: known(2, RelationDeclined), Blocked: sAt(1), Unblocked: sAt(1)}), contact(&Contact{Blocked: sAt(3)}),
+		contact(&Contact{Blocked: sAt(1), Unblocked: sAt(1)}), contact(&Contact{Blocked: sAt(3)}),
 		contactMust(MustContact{Address: vX, Relation: RelationBlocked})))
-	add(mergeCase("unblock-is-declined", "6.2; 6.6", "Unblocking writes declined: letters go to Requests, not the Mailbox.",
-		vstate(withContact(vX, &Contact{Blocked: sAt(3)}), withLetter("L1", letterFrom("L1", vX, "K1")), withContact(vX, &Contact{Keys: keys(map[string]*KeyEntry{"K1": {Mail: mail(1, "L1")}})})),
-		contact(&Contact{Relation: known(5, RelationDeclined), Blocked: sAt(3), Unblocked: sAt(3)}),
-		&Must{Contacts: []MustContact{{Address: vX, Relation: RelationDeclined}}, Letters: []MustLetter{{ID: vEnv("L1"), Section: SectionRequests}}}))
+	{
+		// Xenia, a contact since minute 1 with key K1, wrote L1 (minute 2)
+		// and the old email O1 (minute 2) before the block of minute 3,
+		// and L2 and O2 (minute 4) after it.
+		k1 := withContact(vX, &Contact{Relation: known(1, RelationContact), Keys: keys(map[string]*KeyEntry{"K1": {Mail: mail(2, "L1"), Verdict: known(1, VerdictAccept)}})})
+		mailOf := func(id, typ string, n int) func(*State) {
+			sender := "K1"
+			if typ == TypeOldEmail {
+				sender = ""
+			}
+			return withLetter(id, &Letter{Head: parsedHead(vHead(typ, vX, sender, "", id)), Received: sAt(n)})
+		}
+		letters := []func(*State){k1, mailOf("L1", TypeLetter, 2), mailOf("O1", TypeOldEmail, 2), mailOf("L2", TypeLetter, 4), mailOf("O2", TypeOldEmail, 4)}
+		add(mergeCase("block-keeps-what-came-before-it", "6.2; 7.3", "A block hides the letters the person's address sends after it, old email too, and leaves those that came before it where they were: L1 in the Mailbox, O1 in Old Email. A letter came before the block if the first own device stored it (received) before the block's stamp.",
+			vstate(letters...), contact(&Contact{Blocked: sAt(3)}),
+			&Must{Contacts: []MustContact{{Address: vX, Relation: RelationBlocked}}, Letters: []MustLetter{
+				{ID: vEnv("L1"), Section: SectionMailbox, Photos: ptrB(true)}, {ID: vEnv("O1"), Section: SectionOldEmail},
+				{ID: vEnv("L2"), Section: SectionHidden}, {ID: vEnv("O2"), Section: SectionHidden}}}))
+		add(mergeCase("unblock-keeps-the-relation", "6.2; 6.6", "Unblocking lifts the block and nothing else: Xenia is a contact again, and L2, which came while she was blocked, shows in the Mailbox like L1.",
+			vstate(append(letters, withContact(vX, &Contact{Blocked: sAt(3)}))...), contact(&Contact{Blocked: sAt(3), Unblocked: sAt(3)}),
+			&Must{Contacts: []MustContact{{Address: vX, Relation: RelationContact}}, Letters: []MustLetter{
+				{ID: vEnv("L1"), Section: SectionMailbox}, {ID: vEnv("L2"), Section: SectionMailbox}, {ID: vEnv("O2"), Section: SectionOldEmail}}}))
+		add(mergeCase("a-blocked-person-never-writes-to-requests", "7.3", "A letter of a blocked contact that would be in Requests does not show, also one received before the block: L3, signed by a key Xenia's contact does not trust, came at minute 2, before the block of minute 3. (A device that held it when the owner blocked deleted it.)",
+			vstate(append(letters, withLetter("L3", &Letter{Head: parsedHead(vHead(TypeLetter, vX, "K2", "", "L3")), Received: sAt(2)}),
+				withContact(vX, &Contact{Keys: keys(map[string]*KeyEntry{"K2": {Mail: mail(2, "L3")}})}))...),
+			contact(&Contact{Blocked: sAt(3)}),
+			&Must{Contacts: []MustContact{{Address: vX, Relation: RelationBlocked}}, Letters: []MustLetter{
+				{ID: vEnv("L1"), Section: SectionMailbox}, {ID: vEnv("L3"), Section: SectionHidden}}}))
+	}
 	add(mergeCase("verdicts-equal-stamps-refuse-wins", "5.3", "Equal stamps: refuse beats accept.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Mail: mail(1, "L1"), Verdict: known(2, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Verdict: known(2, VerdictRefuse)}})}),
 		contactMust(MustContact{Address: vX, Keys: ks(map[string]string{"K2": StatusRefused})})))
-	add(mergeCase("vouched-key-beats-a-later-unvouched-key", "7.2", "A key compared in person wins over a key accepted later without a check; the other key waits with a warning.",
+	add(mergeCase("vouched-key-beats-a-later-unvouched-key", "7.2", "A key compared by the code wins over a key accepted later without a check; the other key waits with a warning.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(5)})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Person: sAt(3), Verdict: known(3, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K2"), Verified: ptrB(true), Awaiting: ptrB(true), Warning: ptrB(true), Keys: ks(map[string]string{"K1": StatusPending})})))
-	add(mergeCase("key-compared-in-person-beats-a-later-invitation", "7.2 current key", "K1 was compared in person at minute 3; K2 is vouched only by an invitation link opened at minute 5. The comparison ranks first: K1 stays current and verified, and K2 waits with a warning. (Earlier drafts let the later link win, so a forged link could replace a checked key.)",
+	add(mergeCase("key-compared-by-the-code-beats-a-later-invitation", "7.2 current key", "K1 was compared by the code at minute 3; K2 is vouched only by an invitation link opened at minute 5. The comparison ranks first: K1 stays current and verified, and K2 waits with a warning. (Earlier drafts let the later link win, so a forged link could replace a checked key.)",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": {Mail: mail(1, "L1"), Person: sAt(3), Verdict: known(3, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Mail: mail(2, "L2"), Invite: sAt(5), Verdict: known(5, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K1"), Verified: ptrB(true), InvitationMatched: ptrB(false), Warning: ptrB(true), Keys: ks(map[string]string{"K2": StatusPending})})))
@@ -762,15 +794,15 @@ func mergeCases() []MergeCase {
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(3), "K2": {Mail: mail(4, "L4")}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": {Person: sAt(6), Verdict: known(6, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K1"), Verified: ptrB(true), Warning: ptrB(false), Keys: ks(map[string]string{"K2": StatusRefused})})))
-	add(mergeCase("scan-brings-back-a-refused-key", "7.2 rule S", "A key refused at minute 4 and compared in person at minute 6 is current; the key before it is retired.",
+	add(mergeCase("scan-brings-back-a-refused-key", "7.2 rule S", "A key refused at minute 4 and compared by the code at minute 6 is current; the key before it is retired.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(3), "K2": {Mail: mail(2, "L2"), Verdict: known(4, VerdictRefuse)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Person: sAt(6), Verdict: known(6, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K2"), Verified: ptrB(true), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})})))
-	add(mergeCase("refusal-without-seeing-the-scan-does-not-overrule-it", "7.2 in-person comparison", "One device compares K2 in person at minute 5; another, which has not seen that, refuses K2 at minute 6. The comparison stands: K2 is current and verified.",
+	add(mergeCase("refusal-without-seeing-the-scan-does-not-overrule-it", "7.2 comparison by the code", "One device compares K2 by the code at minute 5; another, which has not seen that, refuses K2 at minute 6. The comparison stands: K2 is current and verified.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(1), "K2": {Person: sAt(5), Verdict: known(5, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(1), "K2": {Mail: mail(4, "L4"), Verdict: known(6, VerdictRefuse)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K2"), Verified: ptrB(true), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired})})))
-	add(mergeCase("refusal-after-seeing-the-scan-overrules-it", "7.2 in-person comparison; 6.3", "A device that showed the comparison of minute 5 refuses K2 at minute 6 and writes overruled = 5. The refusal stands, and K1, which the comparison had retired, is current again only through the owner's next choice: nothing is current, K1 stays retired.",
+	add(mergeCase("refusal-after-seeing-the-scan-overrules-it", "7.2 comparison by the code; 6.3", "A device that showed the comparison of minute 5 refuses K2 at minute 6 and writes overruled = 5. The refusal stands, and K1, which the comparison had retired, is current again only through the owner's next choice: nothing is current, K1 stays retired.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": accepted(1), "K2": {Person: sAt(5), Verdict: known(5, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Person: sAt(5), Overruled: sAt(5), Verdict: known(6, VerdictRefuse)}})}),
 		contactMust(MustContact{Address: vX, Current: cur(""), Verified: ptrB(false), Warning: ptrB(false), Keys: ks(map[string]string{"K1": StatusRetired, "K2": StatusRefused})})))
@@ -804,9 +836,9 @@ func mergeCases() []MergeCase {
 		vstate(withInvitation("I1", claim(1+181*24*60, vC, "K3", "LC")), withLetter("LC", letterFrom("LC", vC, "K3")),
 			withContact(vC, &Contact{Keys: keys(map[string]*KeyEntry{"K3": {Mail: mail(1+181*24*60, "LC")}})})),
 		&Must{Contacts: []MustContact{{Address: vC, Relation: RelationNone, Current: cur("K3"), InvitationMatched: ptrB(false)}}, Letters: []MustLetter{{ID: vEnv("LC"), Section: SectionRequests}}}))
-	add(mergeCase("answer-never-lifts-a-block", "7.2 relation", "The owner blocked the address after making the invitation; the answer does not lift the block.",
+	add(mergeCase("answer-never-lifts-a-block", "7.2 relation", "The owner blocked the address after making the invitation; the answer, which came after the block, does not lift it.",
 		vstate(withInvitation("I1", created(1)), withContact(vX, &Contact{Blocked: sAt(3)})),
-		vstate(withInvitation("I1", claim(5, vX, "K1", "LX")), withLetter("LX", letterFrom("LX", vX, "K1"))),
+		vstate(withInvitation("I1", claim(5, vX, "K1", "LX")), withLetter("LX", &Letter{Head: letterFrom("LX", vX, "K1").Head, Received: sAt(5)})),
 		&Must{Contacts: []MustContact{{Address: vX, Relation: RelationBlocked}}, Letters: []MustLetter{{ID: vEnv("LX"), Section: SectionHidden}}}))
 	add(mergeCase("answer-counts-from-the-invitation", "7.2 relation", "An answer makes the address a contact as of the invitation's creation: a decline made after the invitation was created wins over it.",
 		vstate(withInvitation("I1", created(1)), withContact(vX, &Contact{Relation: known(3, RelationDeclined)})),
@@ -950,11 +982,11 @@ func mergeCases() []MergeCase {
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K1": {Mail: mail(1, "L1"), Invite: sAt(3), Verdict: known(3, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Mail: mail(2, "L2"), Verdict: known(5, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("K1"), InvitationMatched: ptrB(true), Warning: ptrB(true), Keys: ks(map[string]string{"K2": StatusPending})})))
-	add(mergeCase("decision-in-the-same-millisecond-as-a-comparison", "7.2 rule S", "R was compared in person at minute 5, and on another device K2 was trusted at the same stamp. K2's activity is not earlier than the comparison, so it is not settled: R is current and verified, and K2 waits.",
+	add(mergeCase("decision-in-the-same-millisecond-as-a-comparison", "7.2 rule S", "R was compared by the code at minute 5, and on another device K2 was trusted at the same stamp. K2's activity is not earlier than the comparison, so it is not settled: R is current and verified, and K2 waits.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"R": {Person: sAt(5), Verdict: known(5, VerdictAccept)}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"K2": {Mail: mail(1, "L1"), Verdict: known(5, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("R"), Verified: ptrB(true), Warning: ptrB(true), Keys: ks(map[string]string{"K2": StatusPending})})))
-	add(mergeCase("activity-counts-the-latest-letter", "7.2 activity", "F1 was looked up at minute 1 and its first letter came at minute 4; R was compared in person at minute 3. F1 was active after the comparison, so it is not settled: it waits with a warning.",
+	add(mergeCase("activity-counts-the-latest-letter", "7.2 activity", "F1 was looked up at minute 1 and its first letter came at minute 4; R was compared by the code at minute 3. F1 was active after the comparison, so it is not settled: it waits with a warning.",
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"F1": {Look: sAt(1), Mail: mail(4, "L4")}})}),
 		contact(&Contact{Keys: keys(map[string]*KeyEntry{"R": {Person: sAt(3), Verdict: known(3, VerdictAccept)}})}),
 		contactMust(MustContact{Address: vX, Current: cur("R"), Verified: ptrB(true), Warning: ptrB(true), Keys: ks(map[string]string{"F1": StatusPending})})))
@@ -1127,8 +1159,8 @@ func BuildVectors() *Vectors {
 	for _, l := range vectorKeyLabels {
 		v.Keys[l] = VectorKey(l)
 	}
-	v.Merge = append(mergeCases(), moveMerges()...)
-	v.Scenarios = append(append(scenarios(), randomScenarios()...), moveScenarios()...)
+	v.Merge = append(append(mergeCases(), moveMerges()...), blockMerges()...)
+	v.Scenarios = append(append(append(scenarios(), randomScenarios()...), moveScenarios()...), blockScenarios()...)
 	v.Decoding = append(append(decodingCases(), scheduleDecoding()...), moveDecoding()...)
 	v.Schedule = scheduleVectors()
 	v.Transport = BuildTransportVector()

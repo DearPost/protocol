@@ -133,7 +133,8 @@ func TestLetterAloneMovesNoContact(t *testing.T) {
 
 // A blocked person moves, and the owner then refuses their key. The new
 // address stays blocked, at the post office too, and so do its letters.
-// Unblocking it lifts the block that caused it.
+// The block deleted the request that came before it. Unblocking the new
+// address lifts the block that caused it.
 func TestRefusingABlockedKeyUnblocksNothing(t *testing.T) {
 	const bob, moved = "bob@a.test", "bob.new@b.test"
 	kB := testKey("bob")
@@ -153,12 +154,15 @@ func TestRefusingABlockedKeyUnblocksNothing(t *testing.T) {
 			t.Fatalf("%s is %+v after refusing the key of a blocked person", a, c)
 		}
 	}
-	for _, id := range []string{"B1", "B2", "B3"} {
+	if l := d.State.Letters[vEnv("B1")]; !l.Deleted {
+		t.Fatal("the block did not delete the request that came before it")
+	}
+	for _, id := range []string{"B2", "B3"} {
 		if l, _ := v.Letter(vEnv(id)); l.Section != SectionHidden {
 			t.Fatalf("letter %s of the blocked person is in %s", id, l.Section)
 		}
 	}
-	d.SetRelation(now+40, moved, RelationDeclined)
+	d.Unblock(now+40, moved)
 	v = d.View()
 	for _, a := range []string{bob, moved} {
 		if c, _ := v.Contact(a); c.Relation == RelationBlocked {

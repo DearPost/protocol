@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -20,16 +21,165 @@ const (
 // after seeing another one wins over it on every device.
 type event struct {
 	id    int
-	kind  string // rel, key, name, devname, sched
+	kind  string // rel, block, key, name, devname, sched
 	addr  string // "*": an invitation, which may decide for any address
 	value string
 	fp    Fingerprint
 	token Token
 	owner bool // false: made by an invitation
 	over  map[int]bool
-	// For relation decisions: a block's own stamp, or the latest block
-	// the deciding device held.
+	// For block decisions: a block's own stamp, or the latest block the
+	// lifting device held.
 	block Stamp
+}
+
+// The owner's decisions about the relation with a contact (SYNC.md 6.6),
+// as the simulations make them.
+const (
+	opBlockAndDelete = "block-and-delete"
+	opUnblock        = "unblock"
+	// liftsBlocks is the value of a block event that lifts blocks: an
+	// unblock or an acceptance.
+	liftsBlocks = "lift"
+)
+
+var relationOps = []string{RelationContact, RelationDeclined, RelationBlocked, opBlockAndDelete, opUnblock}
+
+// placements are where letters go on d, as d derives it from everything
+// it holds, with the letters it holds for the delivery hour, and the
+// contacts whose letters a decision about addr deletes.
+func placements(d *Replica, addr string, letters map[EnvelopeID]*Letter) (map[EnvelopeID]placed, []*analysis) {
+	p, analyses, targets := d.deletionTargets(addr)
+	out := map[EnvelopeID]placed{}
+	for id, l := range letters {
+		out[id] = placeLetter(l, analyses, p.blockedKeys)
+	}
+	return out, targets
+}
+
+// apart is the relation with the contact of addr apart from a block, as
+// the device shows it.
+func apart(d *Replica, addr string) string { return apartOf(d.State.Filter(d.visible()), addr) }
+
+func apartOf(s *State, addr string) string {
+	if a := peopleOf(s).analyze(s)[addr]; a != nil {
+		return a.relation
+	}
+	return RelationNone
+}
+
+// deletes tells whether a decision op about the contacts in targets
+// deletes the letter (SYNC.md 6.6): a block every letter of the person in
+// Requests, a block and delete every letter of the person, a decline every
+// request from the contact's addresses.
+func deletes(op string, pl placed, l *Letter, targets []*analysis) bool {
+	for _, a := range targets {
+		switch {
+		case op == opBlockAndDelete && pl.of(l, a),
+			op == RelationBlocked && pl.of(l, a) && pl.base == SectionRequests,
+			op == RelationDeclined && l.Head.Type == TypeLetter && pl.from == a && pl.base == SectionRequests:
+			return true
+		}
+	}
+	return false
+}
+
+// relate is the owner's decision op about the contact of addr on d, at
+// now: one of relationOps. It checks at once what the decision did on d,
+// and returns the events it makes: a "rel" event for an acceptance or a
+// decline, a "block" event for a block or for what lifts blocks, which
+// holds the block it made or the latest block d held at addrs. name names
+// the contact in the events.
+func (s *sim) relate(d *simDevice, now Stamp, addr, op, name string, addrs []string) []*event {
+	held := func() (t Stamp) {
+		for _, a := range addrs {
+			if c := d.State.Contacts[a]; c != nil {
+				t = max(t, ptrStamp(c.Blocked))
+			}
+		}
+		return t
+	}
+	shown := d.View()
+	cvBefore, known := shown.Contact(addr)
+	relBefore := apart(d.Replica, addr)
+	// A decline deletes what was in Requests before it.
+	letters := map[EnvelopeID]*Letter{}
+	for id, l := range d.State.Letters {
+		if !l.Deleted && l.Head != nil {
+			c := *l
+			letters[id] = &c
+		}
+	}
+	before, targets := placements(d.Replica, addr, letters)
+	// A block deletes what is in Requests once the block is written and
+	// the person's keys are known as blocked.
+	blocked, blockedTargets := before, targets
+	if op == RelationBlocked || op == opBlockAndDelete {
+		c := &Replica{State: d.State.Clone(), HLC: d.HLC, Hidden: maps.Clone(d.Hidden), Arrived: maps.Clone(d.Arrived)}
+		c.writeBlock(now, addr)
+		blocked, blockedTargets = placements(c, addr, letters)
+	}
+	var out []*event
+	switch op {
+	case RelationContact, RelationDeclined:
+		out = append(out, &event{kind: "rel", addr: name, value: op, owner: true})
+		if op == RelationContact {
+			out = append(out, &event{kind: "block", addr: name, value: liftsBlocks, owner: true, block: held()})
+		}
+		d.SetRelation(now, addr, op)
+	case RelationBlocked, opBlockAndDelete:
+		if op == RelationBlocked {
+			d.Block(now, addr)
+		} else {
+			d.BlockAndDelete(now, addr)
+		}
+		out = append(out, &event{kind: "block", addr: name, value: RelationBlocked, owner: true, block: held()})
+	case opUnblock:
+		out = append(out, &event{kind: "block", addr: name, value: liftsBlocks, owner: true, block: held()})
+		d.Unblock(now, addr)
+	}
+	view := d.View()
+	for id, was := range before {
+		l := letters[id]
+		judged, by := blocked[id], blockedTargets
+		// The decision deletes what it deletes, and nothing else.
+		gone := d.State.Letters[id].Deleted
+		if want := deletes(op, judged, l, by); gone != want {
+			s.fail("%s: letter %x deleted %v, want %v", op, id[:2], gone, want)
+		}
+		// What is in the Mailbox or Old Email stays there, but for the
+		// letters of a contact the owner declines.
+		lv, ok := shown.Letter(id)
+		if !ok || gone || lv.Section != SectionMailbox && lv.Section != SectionOldEmail || op == RelationDeclined && was.from != nil && slices.Contains(targets, was.from) {
+			continue
+		}
+		if now, ok := view.Letter(id); !ok || now.Section != lv.Section {
+			s.fail("%s moved letter %x from %s to %q", op, id[:2], lv.Section, now.Section)
+		}
+	}
+	cv, _ := view.Contact(addr)
+	want := ""
+	switch op {
+	case RelationBlocked, opBlockAndDelete:
+		want = RelationBlocked
+	case RelationContact:
+		want = RelationContact
+	case RelationDeclined:
+		// Declining lifts no block.
+		want = RelationDeclined
+		if known && cvBefore.Relation == RelationBlocked {
+			want = RelationBlocked
+		}
+	case opUnblock:
+		// Unblocking leaves the relation as it was.
+		if known {
+			want = relBefore
+		}
+	}
+	if want != "" && cv.Relation != want {
+		s.fail("%s: relation %s, want %s", op, cv.Relation, want)
+	}
+	return out
 }
 
 type simDevice struct {
@@ -156,7 +306,11 @@ func (s *sim) step() {
 		}
 		m := map[string]any{"type": TypeLetter, "content": sha256Of(id[:]), "size": uint64(100), "from": addr,
 			"to": "owner@mail.example", "written": uint64(now / 1000), "sender": fp[:]}
-		if r.IntN(3) == 0 && len(d.State.Invitations) > 0 {
+		if r.IntN(6) == 0 {
+			// Old email from the address.
+			m["type"] = TypeOldEmail
+			delete(m, "sender")
+		} else if r.IntN(3) == 0 && len(d.State.Invitations) > 0 {
 			var toks []Token
 			for t := range d.State.Invitations {
 				toks = append(toks, t)
@@ -164,6 +318,11 @@ func (s *sim) step() {
 			sort.Slice(toks, func(i, j int) bool { return bytes.Compare(toks[i][:], toks[j][:]) < 0 })
 			t := pick(r, toks)
 			m["token"] = t[:]
+		}
+		if m["type"] == TypeLetter && r.IntN(10) == 0 {
+			// A forged letter: the device that opened it wrote the
+			// head without a sender (SYNC.md 6.1).
+			delete(m, "sender")
 		}
 		tree, _ := decodeTree(enc(m))
 		head, err := parseHead(tree)
@@ -177,7 +336,11 @@ func (s *sim) step() {
 		if r.IntN(2) == 0 {
 			d.Hidden[id] = true
 		}
-		s.logf("d%d receives %x from %s key %x", di, id[:2], head.From, head.Sender[:2])
+		if head.Sender != nil {
+			s.logf("d%d receives %x from %s key %x", di, id[:2], head.From, head.Sender[:2])
+		} else {
+			s.logf("d%d receives %x, %s from %s", di, id[:2], head.Type, head.From)
+		}
 	case 3:
 		d.LookUp(now, addr, fp)
 		s.logf("d%d looks up %s: key %x", di, addr, fp[:2])
@@ -221,17 +384,11 @@ func (s *sim) step() {
 		s.decide(d, &event{kind: "key", addr: addr, value: value, fp: fp, owner: true})
 		s.logf("d%d opens %s invitation with key %x (%s)", di, addr, fp[:2], value)
 	case 10, 11:
-		rel := pick(r, []string{RelationContact, RelationDeclined, RelationBlocked})
-		var held Stamp
-		if c := d.State.Contacts[addr]; c != nil && c.Blocked != nil {
-			held = *c.Blocked
+		op := pick(r, relationOps)
+		for _, e := range s.relate(d, now, addr, op, addr, []string{addr}) {
+			s.decide(d, e)
 		}
-		d.SetRelation(now, addr, rel)
-		if rel == RelationBlocked {
-			held = *d.State.Contacts[addr].Blocked
-		}
-		s.decide(d, &event{kind: "rel", addr: addr, value: rel, owner: true, block: held})
-		s.logf("d%d sets %s %s", di, addr, rel)
+		s.logf("d%d sets %s %s", di, addr, op)
 	case 12:
 		name := pick(r, poolNames)
 		d.Rename(now, addr, name)
@@ -314,10 +471,16 @@ func (s *sim) checkHidden(i int, d *simDevice) {
 			s.fail("device %d shows hidden letter %x", i, id[:2])
 		}
 	}
+	// out: what the letter caused may show, it is not held or it is
+	// deleted.
+	out := func(id EnvelopeID) bool {
+		l := d.State.Letters[id]
+		return !d.Hidden[id] || l != nil && l.Deleted
+	}
 	// shown tells whether the device may know the key at the address.
 	shown := func(addr string, fp Fingerprint) bool {
 		if c := d.State.Contacts[addr]; c != nil {
-			if k := c.Keys[fp]; k != nil && (k.Look != nil || k.Verdict != nil || (k.Mail != nil && !d.Hidden[k.Mail.Via])) {
+			if k := c.Keys[fp]; k != nil && (k.Look != nil || k.Verdict != nil || (k.Mail != nil && out(k.Mail.Via))) {
 				return true
 			}
 		}
@@ -327,7 +490,7 @@ func (s *sim) checkHidden(i int, d *simDevice) {
 			}
 		}
 		for _, inv := range d.State.Invitations {
-			if inv.Claim != nil && inv.Claim.Address == addr && inv.Claim.Key == fp && !d.Hidden[inv.Claim.Via] {
+			if inv.Claim != nil && inv.Claim.Address == addr && inv.Claim.Key == fp && out(inv.Claim.Via) {
 				return true
 			}
 		}
@@ -417,37 +580,32 @@ func (s *sim) checkLaterWins() {
 	}
 	for _, addr := range poolAddr {
 		cv, _ := view.Contact(addr)
-		if m := maximal("rel", addr); len(m) > 0 {
-			var owner, invitations []*event
-			for _, e := range m {
-				if e.owner {
-					owner = append(owner, e)
-				} else if e.value == "create" {
-					invitations = append(invitations, e)
-				}
-			}
-			switch {
-			case len(m) == 1 && len(owner) == 1 && cv.Relation != owner[0].value:
-				s.fail("%s: relation %s, the last decision was %s", addr, cv.Relation, owner[0].value)
-			case len(owner) == 1 && len(owner)+len(invitations) == len(m) && owner[0].value == RelationBlocked && cv.Relation != RelationBlocked:
-				s.fail("%s: invitation answer lifted a block", addr)
+		blocked := cv.Relation == RelationBlocked
+		if m := maximal("rel", addr); len(m) == 1 && m[0].owner {
+			// The relation apart from the block; an invitation answer is
+			// a decision too.
+			if got := apartOf(st, addr); got != m[0].value {
+				s.fail("%s: relation %s, the last decision was %s", addr, got, m[0].value)
 			}
 		}
 		// Whatever the clocks: a block that no later decision held on its
-		// device holds.
+		// device holds, and one that was lifted after every block does not.
 		for _, b := range s.events {
-			if b.kind != "rel" || b.addr != addr || b.value != RelationBlocked {
+			if b.kind != "block" || b.addr != addr || b.value != RelationBlocked {
 				continue
 			}
 			lifted := false
 			for _, e := range s.events {
-				if e.kind == "rel" && e.addr == addr && e.value != RelationBlocked && e.block >= b.block {
+				if e.kind == "block" && e.addr == addr && e.value == liftsBlocks && e.block >= b.block {
 					lifted = true
 				}
 			}
-			if !lifted && cv.Relation != RelationBlocked {
+			if !lifted && !blocked {
 				s.fail("%s: relation %s, a block no decision saw was lifted", addr, cv.Relation)
 			}
+		}
+		if m := maximal("block", addr); len(m) == 1 && blocked != (m[0].value == RelationBlocked) {
+			s.fail("%s: blocked %v, the last decision was %s", addr, blocked, m[0].value)
 		}
 		if m := maximal("key", addr); len(m) == 1 && m[0].owner && len(claimed[addr]) == 0 {
 			e := m[0]
@@ -505,8 +663,22 @@ func (s *sim) finalDecisions() {
 		w := want{}
 		switch r.IntN(6) {
 		case 0:
-			w.relation = pick(r, []string{RelationContact, RelationDeclined, RelationBlocked})
-			d.SetRelation(now, addr, w.relation)
+			op := pick(r, relationOps)
+			cv, _ := d.View().Contact(addr)
+			switch w.relation = op; op {
+			case opBlockAndDelete:
+				w.relation = RelationBlocked
+			case opUnblock:
+				w.relation = ""
+				if _, known := d.View().Contact(addr); known {
+					w.relation = apart(d.Replica, addr)
+				}
+			case RelationDeclined:
+				if cv.Relation == RelationBlocked {
+					w.relation = RelationBlocked
+				}
+			}
+			s.relate(d, now, addr, op, addr, []string{addr})
 		case 1:
 			w.name = pick(r, poolNames[:4])
 			d.Rename(now, addr, w.name)

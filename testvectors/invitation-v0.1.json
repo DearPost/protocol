@@ -1,0 +1,91 @@
+{
+  "description": "Invitation links (PROTOCOL.md, section 7.5). A reader takes every link of valid and gets the address, the identity fingerprint, the token (hex, empty if absent) and the QR mark; it refuses every link of invalid. reencodes: the invitation, encoded again with the base https://dearpost.app/invite, gives the same link. Byte strings are hex.",
+  "invalid": [
+    {
+      "link": "https://dearpost.app/invite#pGJxcvRldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "why": "\"qr\" false: the mark is true or absent"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxcvZldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "why": "\"qr\" null"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxcgFldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "why": "\"qr\" 1"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxcmR0cnVlZXRva2VuUJc22ebQ49y4tiixPWEfGR5nYWRkcmVzc2xhbGljZUBhLnRlc3R0aWRlbnRpdHlfZmluZ2VycHJpbnRYIFHJ4crNtfd85sBhG12WRUvvwGnv48YgE1YcRJoIFMR9",
+      "why": "\"qr\" the text \"true\""
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxckBldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "why": "\"qr\" an empty byte string"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH1icXL1ZXRva2VuUJc22ebQ49y4tiixPWEfGR4",
+      "why": "keys out of the deterministic order"
+    },
+    {
+      "link": "https://dearpost.app/invite#pWJxcvVicXL1ZXRva2VuUJc22ebQ49y4tiixPWEfGR5nYWRkcmVzc2xhbGljZUBhLnRlc3R0aWRlbnRpdHlfZmluZ2VycHJpbnRYIFHJ4crNtfd85sBhG12WRUvvwGnv48YgE1YcRJoIFMR9",
+      "why": "\"qr\" twice"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxcvVldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFgfUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxA",
+      "why": "an identity fingerprint of 31 bytes"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxcvVldG9rZW5PlzbZ5tDj3Li2KLE9YR8ZZ2FkZHJlc3NsYWxpY2VAYS50ZXN0dGlkZW50aXR5X2ZpbmdlcnByaW50WCBRyeHKzbX3fObAYRtdlkVL78Bp7-PGIBNWHESaCBTEfQ",
+      "why": "a token of 15 bytes"
+    },
+    {
+      "link": "https://dearpost.app/invite#o2JxcvVldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdA",
+      "why": "no identity fingerprint"
+    },
+    {
+      "link": "https://dearpost.app/invite#pGJxcvVldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbEFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "why": "an address that is not normalised"
+    },
+    {
+      "link": "https://dearpost.app/invite",
+      "why": "no #"
+    }
+  ],
+  "valid": [
+    {
+      "address": "alice@a.test",
+      "identity_fingerprint": "51c9e1cacdb5f77ce6c0611b5d96454befc069efe3c62013561c449a0814c47d",
+      "link": "https://dearpost.app/invite#o2V0b2tlblCXNtnm0OPcuLYosT1hHxkeZ2FkZHJlc3NsYWxpY2VAYS50ZXN0dGlkZW50aXR5X2ZpbmdlcnByaW50WCBRyeHKzbX3fObAYRtdlkVL78Bp7-PGIBNWHESaCBTEfQ",
+      "qr": false,
+      "reencodes": true,
+      "token": "9736d9e6d0e3dcb8b628b13d611f191e",
+      "why": "the link of the Invite button: it only invites"
+    },
+    {
+      "address": "alice@a.test",
+      "identity_fingerprint": "51c9e1cacdb5f77ce6c0611b5d96454befc069efe3c62013561c449a0814c47d",
+      "link": "https://dearpost.app/invite#pGJxcvVldG9rZW5QlzbZ5tDj3Li2KLE9YR8ZHmdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "qr": true,
+      "reencodes": true,
+      "token": "9736d9e6d0e3dcb8b628b13d611f191e",
+      "why": "the link a QR code on the screen holds: opened by any means, it compares the key by the code"
+    },
+    {
+      "address": "alice@a.test",
+      "identity_fingerprint": "51c9e1cacdb5f77ce6c0611b5d96454befc069efe3c62013561c449a0814c47d",
+      "link": "https://dearpost.app/invite?lang=ru#omdhZGRyZXNzbGFsaWNlQGEudGVzdHRpZGVudGl0eV9maW5nZXJwcmludFggUcnhys2193zmwGEbXZZFS-_Aae_jxiATVhxEmggUxH0",
+      "qr": false,
+      "reencodes": false,
+      "token": "",
+      "why": "the link of a refusal of old email: no token, a language before the #"
+    },
+    {
+      "address": "alice@a.test",
+      "identity_fingerprint": "51c9e1cacdb5f77ce6c0611b5d96454befc069efe3c62013561c449a0814c47d",
+      "link": "https://dearpost.app/invite#pWJxcvVjZXh0ZWxhdGVyZXRva2VuUJc22ebQ49y4tiixPWEfGR5nYWRkcmVzc2xhbGljZUBhLnRlc3R0aWRlbnRpdHlfZmluZ2VycHJpbnRYIFHJ4crNtfd85sBhG12WRUvvwGnv48YgE1YcRJoIFMR9",
+      "qr": true,
+      "reencodes": false,
+      "token": "9736d9e6d0e3dcb8b628b13d611f191e",
+      "why": "a field of a later version: ignored"
+    }
+  ]
+}

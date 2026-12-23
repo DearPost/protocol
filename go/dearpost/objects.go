@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/fxamacker/cbor/v2"
 )
 
 // Object type names used for domain separation of signatures.
@@ -717,11 +719,29 @@ type FederatedReturn struct {
 // absent in links that a post office puts into refusals of old email
 // (section 12.3): such a link lets anyone write, and the letter goes to
 // Requests like any first letter.
+//
+// QR marks the link that an app shows as a QR code on its owner's screen:
+// whoever opens such a link, with any camera or from a picture, compares
+// the key by the code. A link shared as text never carries it, and only
+// invites.
 type Invitation struct {
 	Address             string `cbor:"address"`
 	IdentityFingerprint []byte `cbor:"identity_fingerprint"`
 	Token               []byte `cbor:"token,omitempty"`
+	QR                  bool   `cbor:"qr,omitempty"`
 }
+
+// invitationFields reads an invitation as it came, to tell an absent "qr"
+// from one with a value other than true, null included.
+type invitationFields struct {
+	Address             string          `cbor:"address"`
+	IdentityFingerprint []byte          `cbor:"identity_fingerprint"`
+	Token               []byte          `cbor:"token"`
+	QR                  cbor.RawMessage `cbor:"qr"`
+}
+
+// cborTrue is the encoding of true.
+const cborTrue = 0xf5
 
 // InviteLinkBase is the default prefix of invitation links.
 const InviteLinkBase = "https://dearpost.app/invite"
@@ -768,17 +788,20 @@ func ParseInvitationLink(link string) (Invitation, error) {
 	if err != nil {
 		return Invitation{}, err
 	}
-	var inv Invitation
-	if err := Unmarshal(raw, &inv); err != nil {
+	if err := CheckDeterministic(raw); err != nil {
 		return Invitation{}, err
 	}
-	if a, err := NormalizeAddress(inv.Address); err != nil || a != inv.Address {
+	var f invitationFields
+	if err := Unmarshal(raw, &f); err != nil {
+		return Invitation{}, err
+	}
+	if a, err := NormalizeAddress(f.Address); err != nil || a != f.Address {
 		return Invitation{}, ErrAddressSyntax
 	}
-	if len(inv.IdentityFingerprint) != 32 || (inv.Token != nil && len(inv.Token) != 16) {
+	if len(f.IdentityFingerprint) != 32 || (f.Token != nil && len(f.Token) != 16) || (f.QR != nil && !bytes.Equal(f.QR, []byte{cborTrue})) {
 		return Invitation{}, errors.New("dearpost: malformed invitation")
 	}
-	return inv, nil
+	return Invitation{Address: f.Address, IdentityFingerprint: f.IdentityFingerprint, Token: f.Token, QR: f.QR != nil}, nil
 }
 
 // PrekeyBundle is the answer to a prekey claim: one prekey per active device.

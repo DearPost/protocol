@@ -43,7 +43,7 @@ type ContactView struct {
 	// Awaiting: the current key is known only by its fingerprint (a QR code
 	// or an invitation); no letter or lookup has shown the key yet.
 	Awaiting bool `json:"awaiting"`
-	// Verified: the current key was compared in person.
+	// Verified: the current key was compared by the code.
 	Verified bool `json:"verified"`
 	// InvitationMatched: an invitation vouches for the current key.
 	InvitationMatched bool `json:"invitation_matched"`
@@ -65,6 +65,10 @@ type LetterView struct {
 	// Warning: the letter is not signed by a key the owner trusts, or by a
 	// device its sender revoked.
 	Warning bool `json:"warning"`
+	// Forged: a letter of type letter whose head names no sender, because
+	// the device that opened it found it forged (SYNC.md 6.1). It shows in
+	// Requests with a warning, and the owner can only delete it.
+	Forged bool `json:"forged,omitempty"`
 	// Photos: the letter's photos are shown.
 	Photos bool `json:"photos"`
 	// EarlierCopy: a returned letter whose earlier copy may have reached
@@ -116,11 +120,17 @@ func textOf(l *LWW) string {
 // Filter leaves out what a letter caused while that letter may not be
 // shown yet on this device: the letter itself, a key first seen in it,
 // and an invitation answer it carried. Decisions of the owner and
-// observations by the owner's own actions are never left out.
+// observations by the owner's own actions are never left out. A deleted
+// letter shows nothing, and what it caused is not left out: deleting
+// letters never makes a key the owner saw unseen.
 func (s *State) Filter(vis Visible) *State {
 	out := s.Clone()
 	if vis == nil {
 		return out
+	}
+	shown := func(id EnvelopeID) bool {
+		l := s.Letters[id]
+		return vis(id) || l != nil && l.Deleted
 	}
 	for id := range out.Letters {
 		if !vis(id) {
@@ -141,7 +151,7 @@ func (s *State) Filter(vis Visible) *State {
 	}
 	for addr, c := range out.Contacts {
 		for fp, k := range c.Keys {
-			if k.Mail != nil && !vis(k.Mail.Via) && !signed[addr][fp] {
+			if k.Mail != nil && !shown(k.Mail.Via) && !signed[addr][fp] {
 				k.Mail = nil
 			}
 			if k.Mail == nil && k.Look == nil && k.Found == nil && k.Person == nil && k.Invite == nil && k.Verdict == nil && len(k.Ext) == 0 {
@@ -150,14 +160,14 @@ func (s *State) Filter(vis Visible) *State {
 		}
 	}
 	for _, inv := range out.Invitations {
-		if inv.Claim != nil && !vis(inv.Claim.Via) {
+		if inv.Claim != nil && !shown(inv.Claim.Via) {
 			inv.Claim = nil
 		}
 	}
 	return out
 }
 
-// settleBeforeScan decides the keys the latest in-person comparison
+// settleBeforeScan decides the keys the latest comparison by the code
 // settled, as the owner's devices showed them just before it: a key the
 // owner trusted or retired is retired, every other key is refused.
 func settleBeforeScan(infos map[Fingerprint]*keyInfo, scanAt Stamp) {
@@ -239,7 +249,15 @@ type analysis struct {
 	who       *person
 	current   *keyInfo
 	pending   []*keyInfo
-	blocked   bool
+	// relation is the owner's relation with the contact apart from a
+	// block: none, contact or declined.
+	relation string
+	blocked  bool
+	// blockedAt is when the block of a blocked contact was made: the
+	// letters it received before stay where they were (SYNC.md 7.3).
+	blockedAt Stamp
+	// keys are the keys of a blocked contact (SYNC.md 6.8).
+	keys map[Fingerprint]bool
 	// byKeys: the contact is blocked only because blocked keys signed all
 	// its letters; blockedBy are the addresses whose blocks those are.
 	byKeys    bool
@@ -275,7 +293,7 @@ func (a *analysis) seenKeys() []Fingerprint {
 // analyze derives one contact from a filtered state. p are the people of
 // that state.
 func analyze(s *State, p *people, who *person) *analysis {
-	c, blocked := who.facts(s)
+	c, blocked, blockedAt := who.facts(s)
 	claims := validClaims(s, who.addrs)
 	v := ContactView{FormerAddresses: []string{}, Name: textOf(c.Name), Keys: map[string]string{}, Pending: []string{}}
 
@@ -289,13 +307,13 @@ func analyze(s *State, p *people, who *person) *analysis {
 			v.FormerEmail = *inv.OldEmail
 		}
 	}
-	switch {
-	case blocked:
+	apart := RelationNone
+	if relation != nil {
+		apart = relation.V
+	}
+	v.Relation = apart
+	if blocked {
 		v.Relation = RelationBlocked
-	case relation != nil:
-		v.Relation = relation.V
-	default:
-		v.Relation = RelationNone
 	}
 
 	infos := map[Fingerprint]*keyInfo{}
@@ -326,7 +344,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 		}
 	}
 
-	// The latest in-person comparison settles everything that happened
+	// The latest comparison by the code settles everything that happened
 	// before it, also when the owner later overruled it.
 	var scanAt Stamp
 	for _, k := range infos {
@@ -374,7 +392,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 			// The compared key's activity is never before the comparison.
 			k.status = "settled"
 		case e.scanCounts():
-			// An in-person comparison the owner has not overruled keeps the
+			// A comparison by the code the owner has not overruled keeps the
 			// key, whatever was decided without seeing it.
 			k.status = "positive"
 		case k.verdict == VerdictAccept:
@@ -408,7 +426,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 	var current *keyInfo
 	var pending []*keyInfo
 	if len(positives) > 0 {
-		// A key compared in person first, then a key someone vouched for,
+		// A key compared by the code first, then a key someone vouched for,
 		// then the later decision.
 		current = positives[0]
 		for _, k := range positives[1:] {
@@ -485,7 +503,7 @@ func analyze(s *State, p *people, who *person) *analysis {
 	sort.Strings(v.FormerAddresses)
 	present := len(statuses) > 0 || relation != nil || c.Blocked != nil || c.Name != nil || c.AnswerToken != nil
 	return &analysis{view: v, statuses: statuses, retiredAt: retiredAt, present: present, infos: infos, who: who, current: current, pending: pending,
-		blocked: blocked, scanAt: scanAt}
+		relation: apart, blocked: blocked, blockedAt: blockedAt, scanAt: scanAt}
 }
 
 // mailKeys are the keys that signed a letter from any of the addresses.
@@ -522,23 +540,24 @@ func (p *people) analyze(s *State) map[string]*analysis {
 	// or an answer showed, and each that signed a letter from one of its
 	// addresses, whatever the owner decided about it later.
 	p.blockedKeys = map[Fingerprint]bool{}
-	keysOf := map[*analysis]map[Fingerprint]bool{}
+	var blocked []*analysis
 	for _, a := range homes {
 		if !a.blocked {
 			continue
 		}
-		keys := mailKeys(s, a.who.addrs)
+		a.keys = mailKeys(s, a.who.addrs)
 		for _, fp := range a.seenKeys() {
-			keys[fp] = true
+			a.keys[fp] = true
 		}
-		for fp := range keys {
+		for fp := range a.keys {
 			p.blockedKeys[fp] = true
 		}
-		keysOf[a] = keys
+		blocked = append(blocked, a)
 	}
 	// A contact without a current key whose letters blocked keys signed,
 	// all of them, is blocked too: refusing the key of a blocked person
-	// does not unblock the addresses it wrote from.
+	// does not unblock the addresses it wrote from. Its block is the
+	// earliest of the blocks that block it.
 	for _, a := range homes {
 		mail := mailKeys(s, a.who.addrs)
 		if a.blocked || a.current != nil || len(mail) == 0 {
@@ -552,15 +571,92 @@ func (p *people) analyze(s *State) map[string]*analysis {
 			continue
 		}
 		a.blocked, a.byKeys, a.view.Relation = true, true, RelationBlocked
-		for b, keys := range keysOf {
+		for _, b := range blocked {
 			for fp := range mail {
-				if keys[fp] {
+				if b.keys[fp] {
+					if a.blockedBy == nil || b.blockedAt < a.blockedAt {
+						a.blockedAt = b.blockedAt
+					}
 					a.blockedBy = append(a.blockedBy, b.who.addrs...)
 					break
 				}
 			}
 		}
 		slices.Sort(a.blockedBy)
+	}
+	return out
+}
+
+// placed is where a letter goes, and whose it is (SYNC.md 7.3).
+type placed struct {
+	view LetterView
+	// base is the section the letter would be in if nobody were blocked;
+	// "" for a letter of a type the device does not know.
+	base string
+	// from is the contact of the letter's address, nil if there is none.
+	from *analysis
+	// trusted: a letter signed by a key that the contact of its address
+	// trusts for it.
+	trusted bool
+}
+
+// of reports whether the letter is a letter of the contact a, as a block
+// of a sees it (SYNC.md 7.3): it comes from one of a's addresses, or it
+// is a letter signed by one of the keys of a blocked a and the contact
+// of its address does not trust it. A returned letter is the owner's.
+func (pl *placed) of(l *Letter, a *analysis) bool {
+	switch l.Head.Type {
+	case TypeOldEmail:
+		return pl.from == a
+	case TypeLetter:
+		return pl.from == a || !pl.trusted && l.Head.Sender != nil && a.keys[*l.Head.Sender]
+	}
+	return false
+}
+
+// placeLetter derives where a letter goes: its section if nobody were blocked,
+// and then the blocks. A letter of a blocked contact shows only if it
+// would be in the Mailbox or Old Email and it was received before the
+// block; a letter signed by a blocked key that the contact of its address
+// does not trust never shows.
+func placeLetter(l *Letter, analyses map[string]*analysis, blockedKeys map[Fingerprint]bool) placed {
+	out := placed{view: LetterView{Opened: l.Opened, EarlierCopy: l.EarlierCopy, MayHaveArrived: l.MayHaveArrived}}
+	out.from = analyses[l.Head.From]
+	var block *analysis
+	switch l.Head.Type {
+	case TypeOldEmail:
+		out.base = SectionOldEmail
+		if out.from != nil && out.from.blocked {
+			block = out.from
+		}
+	case TypeReturned:
+		out.base, out.view.Photos = SectionReturned, true
+	case TypeLetter:
+		a := out.from
+		out.view.Forged = l.Head.Sender == nil
+		out.trusted = a != nil && l.Head.Sender != nil && !l.RevokedDevice && a.trusts(*l.Head.Sender, ptrStamp(l.Received))
+		if out.trusted && a.relation == RelationContact {
+			out.base, out.view.Photos = SectionMailbox, true
+		} else {
+			out.base, out.view.Warning = SectionRequests, !out.trusted
+		}
+		if a != nil && a.blocked {
+			block = a
+		} else if !out.trusted && l.Head.Sender != nil && blockedKeys[*l.Head.Sender] {
+			// A block holds for the person, whatever address they
+			// write from. Another contact's trusted letters are not
+			// touched: a thief's blocked address hides no letter the
+			// person wrote with the same key before.
+			out.view.Section, out.view.Photos, out.view.Warning, out.view.Forged = SectionHidden, false, false, false
+			return out
+		}
+	default:
+		out.view.Section = SectionHidden
+		return out
+	}
+	out.view.Section = out.base
+	if block != nil && !((out.base == SectionMailbox || out.base == SectionOldEmail) && *l.Received < block.blockedAt) {
+		out.view.Section, out.view.Photos, out.view.Warning, out.view.Forged = SectionHidden, false, false, false
 	}
 	return out
 }
@@ -584,40 +680,8 @@ func ViewOf(state *State, vis Visible) View {
 		if l.Deleted || l.Head == nil {
 			continue
 		}
-		lv := LetterView{ID: hex.EncodeToString(id[:]), Opened: l.Opened, EarlierCopy: l.EarlierCopy, MayHaveArrived: l.MayHaveArrived}
-		switch l.Head.Type {
-		case TypeOldEmail:
-			// Old email from an address the owner blocked is not shown:
-			// the post office cannot refuse it by the block list.
-			if a := analyses[l.Head.From]; a != nil && a.view.Relation == RelationBlocked {
-				lv.Section = SectionHidden
-			} else {
-				lv.Section = SectionOldEmail
-			}
-		case TypeReturned:
-			lv.Section, lv.Photos = SectionReturned, true
-		case TypeLetter:
-			a := analyses[l.Head.From]
-			rel := RelationNone
-			if a != nil {
-				rel = a.view.Relation
-			}
-			trusted := a != nil && l.Head.Sender != nil && !l.RevokedDevice && a.trusts(*l.Head.Sender, ptrStamp(l.Received))
-			switch {
-			case rel == RelationBlocked || !trusted && l.Head.Sender != nil && blockedKeys[*l.Head.Sender]:
-				// A block holds for the person, whatever address they
-				// write from. Another contact's trusted letters are not
-				// touched: a thief's blocked address hides no letter the
-				// person wrote with the same key before.
-				lv.Section = SectionHidden
-			case trusted && rel == RelationContact:
-				lv.Section, lv.Photos = SectionMailbox, true
-			default:
-				lv.Section, lv.Warning = SectionRequests, !trusted
-			}
-		default:
-			lv.Section = SectionHidden
-		}
+		lv := placeLetter(l, analyses, blockedKeys).view
+		lv.ID = hex.EncodeToString(id[:])
 		out.Letters = append(out.Letters, lv)
 	}
 	sort.Slice(out.Letters, func(i, j int) bool { return out.Letters[i].ID < out.Letters[j].ID })

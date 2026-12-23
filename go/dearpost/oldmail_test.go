@@ -404,6 +404,51 @@ func TestInvitationLink(t *testing.T) {
 	}
 }
 
+// TestInvitationQRMark: the link a QR code carries has "qr": true, which
+// the text link lacks; any other value of "qr" makes the link malformed,
+// and fields a reader does not know are ignored.
+func TestInvitationQRMark(t *testing.T) {
+	inv := Invitation{Address: "bob@b.test", IdentityFingerprint: bytes.Repeat([]byte{7}, 32), Token: bytes.Repeat([]byte{9}, 16)}
+	plain := MustMarshal(inv)
+	if bytes.Contains(plain, []byte("qr")) {
+		t.Fatal("a link without the mark encodes it")
+	}
+	inv.QR = true
+	marked := MustMarshal(inv)
+	if !bytes.HasPrefix(marked, []byte{0xa4, 0x62, 'q', 'r', 0xf5}) {
+		t.Fatalf("marked invitation %x", marked)
+	}
+	back, err := ParseInvitationLink(inv.Link(""))
+	if err != nil || !back.QR || !bytes.Equal(back.Token, inv.Token) {
+		t.Fatalf("%v %+v", err, back)
+	}
+	if back, err := ParseInvitationLink(InviteLinkBase + "#" + B64(plain)); err != nil || back.QR {
+		t.Fatalf("%v %+v", err, back)
+	}
+	fields := map[string]any{"address": inv.Address, "identity_fingerprint": inv.IdentityFingerprint, "token": inv.Token}
+	for _, v := range []any{false, uint64(1), "true", nil, []byte{1}} {
+		fields["qr"] = v
+		if _, err := ParseInvitationLink(InviteLinkBase + "#" + B64(MustMarshal(fields))); err == nil {
+			t.Errorf("\"qr\": %#v accepted", v)
+		}
+	}
+	fields["qr"] = true
+	fields["later"] = []any{uint64(1), map[string]any{"x": nil}}
+	if back, err := ParseInvitationLink(InviteLinkBase + "#" + B64(MustMarshal(fields))); err != nil || !back.QR {
+		t.Fatalf("a field of a later version: %v %+v", err, back)
+	}
+	// The encoding must be deterministic, as everywhere (section 3.2).
+	loose := append([]byte{0xa3}, MustMarshal(map[string]any{"identity_fingerprint": inv.IdentityFingerprint})[1:]...)
+	loose = append(loose, MustMarshal(map[string]any{"address": inv.Address})[1:]...)
+	loose = append(loose, MustMarshal(map[string]any{"token": inv.Token})[1:]...)
+	if err := Unmarshal(loose, new(Invitation)); err != nil {
+		t.Fatalf("the loose encoding does not decode: %v", err)
+	}
+	if _, err := ParseInvitationLink(InviteLinkBase + "#" + B64(loose)); err == nil {
+		t.Error("an invitation with its keys out of order accepted")
+	}
+}
+
 func TestEnvelopeKinds(t *testing.T) {
 	e := Envelope{V: Version, EnvelopeID: make([]byte, 16), To: "bob@b.test", Keys: []SealedKey{{DeviceID: make([]byte, 16)}}, Nonce: make([]byte, 12)}
 	if err := e.CheckShape(); err != nil {

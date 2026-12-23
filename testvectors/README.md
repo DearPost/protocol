@@ -16,6 +16,7 @@ These files let an implementation of a DearPost client or post office check that
 | [Service addresses](#service-addresses) | `service-v0.1.json` |
 | [The writer's name](#the-writers-name) | `name-v0.1.json` |
 | [Formatting](#formatting) | `format-v0.1.json` |
+| [Invitation links](#invitation-links) | `invitation-v0.1.json` |
 | [Changing and deleting an address](#changing-and-deleting-an-address) | `change-v0.1.json` |
 | [Key transparency](#key-transparency) | `kt-v0.1.json` |
 | [Old email, settings, acceptances and reports](#old-email-settings-acceptances-and-reports) | `oldmail-v0.1.json` |
@@ -96,6 +97,13 @@ A client that seals a letter with a name can check it with `go run ./cmd/dearpos
 4. Discard each letter of `discarded`: move notices and device setups that carry `format`, whatever its value.
 
 A client that seals a letter with formatting can check it with `go run ./cmd/dearpost-vectors open <file>`, which prints the spans it shows.
+
+## Invitation links
+
+`invitation-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-invitation`. It covers invitation links and the QR mark ([PROTOCOL.md, section 7.5](../PROTOCOL.md#75-invitations)). Every client, and the invitation page of the website, must:
+
+1. For each of `valid`, take `link` and read `address`, `identity_fingerprint` and `token` (empty: none), and the QR mark `qr`. Where `reencodes` is true, the invitation encoded again with the base `https://dearpost.app/invite` is exactly `link`. A client opens a link with the mark as a comparison by the code and one without it as an invitation ([SYNC.md, section 6.6](../SYNC.md#66-operations)); the website shows both the same way and ignores `qr` and the field of a later version.
+2. Refuse every link of `invalid`.
 
 ## Changing and deleting an address
 

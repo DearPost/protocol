@@ -410,7 +410,7 @@ Each person has one identity key: a hybrid signing key pair. The private part is
 
 A person may have several addresses. Each has its own identity key, recovery root and device keys, also when one app on one device holds them all, so contacts cannot tell from the keys that two addresses belong to one person. A post office that limits addresses per account ([section 9.1](#91-registration)) knows which of its addresses one account registered. Only a change of the address ([section 6.8](#68-changing-the-address)) takes an identity key to another address.
 
-An **identity fingerprint** is `SHA-256(cbor(identity_public_key))`, shown to people as a QR code and as 12 groups of 5 digits.
+An **identity fingerprint** is `SHA-256(cbor(identity_public_key))`, shown to people inside the QR code of their invitation link ([section 7.5](#75-invitations)) and as the safety code, 12 groups of 5 digits.
 
 Each person also has a **recovery root**: 32 random bytes made on the first device together with the identity key. It is kept and travels like the identity key: in the platform keychain, in the recovery code (section 6.7), and to a new device from the device that confirms it (section 6.5). It is never sent to a post office. Device synchronisation derives its keys from it ([SYNC.md section 4.1](SYNC.md#41-keys)).
 
@@ -677,7 +677,7 @@ address-change = {
 2. a letter signed under that identity key, which comes from the new address;
 3. a **move notice**: a letter of type `move` from the new address, with the old one in `moved_from`, an empty body and no photos. The client of a person who changed the address sends one to each contact, unless the person leaves some out. It shows no letter, only that the contact now writes from the new address. `moved_from` only helps to find the contact; the identity key decides. A notice from someone who is no contact is dropped.
 
-The contact keeps its letters, its name, the result of a compared safety code, and the acceptances exchanged under either address ([section 13.2](#132-first-letters)). A different identity key changes nothing: the old contact stays as it is, and the letter is treated as a stranger's. A block holds for the person, not only for the address: a client treats letters signed under the identity key of a blocked contact as blocked, whatever address they come from, and blocks the new address at its post office too.
+The contact keeps its letters, its name, the result of a compared safety code, and the acceptances exchanged under either address ([section 13.2](#132-first-letters)). A different identity key changes nothing: the old contact stays as it is, and the letter is treated as a stranger's. A block holds for the person, not only for the address: a client treats letters signed under the identity key of a blocked contact as blocked, whatever address they come from, and blocks the new address at its post office too. A block covers what comes after it: on the devices of the person who blocks, letters received before it stay where they were ([SYNC.md section 7.3](SYNC.md#73-letters)).
 
 **To another post office.** The client registers the new address there with the same identity key ([section 9.1](#91-registration)), adds the owner's other devices to the record, and then sends `POST /v0/address/change` without `record` to the post office it leaves. That post office keeps the last record and the pointer, tells the other devices with an item of kind `address` that carries the pointer, hands out the items that still wait for at most 7 days, and then forgets the devices.
 
@@ -860,7 +860,8 @@ https://dearpost.app/invite#<base64url(cbor(invitation))>
 invitation = {
   "address": tstr,
   "identity_fingerprint": bstr .size 32,
-  "token": bstr .size 16               ; random, one-time; absent in refusals of old email (section 12.3)
+  "token": bstr .size 16,              ; random, one-time; absent in refusals of old email (section 12.3)
+  ? "qr": true                         ; the QR mark: only in the link the app shows as a QR code
 }
 ```
 
@@ -869,6 +870,10 @@ The part after `#` is never sent to a web server. The link in a refusal of old e
 When the invited person installs a client, the inviter is added to their contacts and the fingerprint protects the first letter against key substitution. The first letter carries `invite_token` inside the ciphertext, so the inviter's client recognises the invited person and places the letter in the Mailbox instead of Requests. Post offices are not involved.
 
 A link without a token still adds the inviter to the invited person's contacts and protects the first letter, but the inviter's client cannot recognise who answered.
+
+**The QR mark.** The app shows a person's invitation link as a QR code on their screen with `"qr": true`; the link sent with Invite and the link of a refusal never carry it. A client that opens a link with the mark compares the identity key by the code, as with the safety code: the contact shows as verified ([SYNC.md section 6.6](SYNC.md#66-operations)). A link without the mark adds the contact and protects the first letter, but compares nothing: if the client already trusts another key for the address, the owner chooses which to trust. What a link does depends only on the link, not on how it reached the client: the phone's camera, the app's camera, a picture and a tap all open the same link, so the person can scan a code with any camera. A reader refuses a link whose encoding is not deterministic ([section 3.2](#32-encoding)) or whose `qr` is anything but `true`.
+
+The mark is after the `#`, so no web server sees it. It is not secret and not signed: a person who passes on a picture of their QR code vouches for it as if they showed it, and the lookup that precedes every link and code still keeps it from naming another person's address ([SYNC.md section 6.6](SYNC.md#66-operations)). The page at `https://dearpost.app/invite` reads `address`, `identity_fingerprint` and `token`, and ignores `qr` and every field it does not know, like any reader ([section 3.2](#32-encoding)).
 
 ## 8. Delivery
 
@@ -1369,7 +1374,7 @@ The `acceptances` of a letter are the post offices' statements that its sender w
 
 ### 9.8. Block and report
 
-- `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes. `POST /v0/blocks/remove` takes it off.
+- `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes that arrive from then on; letters the devices already fetched stay with them ([SYNC.md section 6.2](SYNC.md#62-contacts)). `POST /v0/blocks/remove` takes it off.
 - `POST /v0/reports` reports a letter from Requests:
 
   ```

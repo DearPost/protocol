@@ -56,6 +56,7 @@ type MustLetter struct {
 	Warning *bool      `json:"warning,omitempty"`
 	Photos  *bool      `json:"photos,omitempty"`
 	Opened  *bool      `json:"opened,omitempty"`
+	Forged  *bool      `json:"forged,omitempty"`
 	// Returned letters.
 	EarlierCopy    *bool `json:"earlier_copy,omitempty"`
 	MayHaveArrived *bool `json:"may_have_arrived,omitempty"`
@@ -133,7 +134,7 @@ func (m *Must) Check(v View) []string {
 		if ml.Section != "" && lv.Section != ml.Section {
 			f("letter %x: section %s, want %s", ml.ID[:4], lv.Section, ml.Section)
 		}
-		for name, pair := range map[string][2]*bool{"warning": {ml.Warning, &lv.Warning}, "photos": {ml.Photos, &lv.Photos}, "opened": {ml.Opened, &lv.Opened}, "earlier_copy": {ml.EarlierCopy, &lv.EarlierCopy}, "may_have_arrived": {ml.MayHaveArrived, &lv.MayHaveArrived}} {
+		for name, pair := range map[string][2]*bool{"warning": {ml.Warning, &lv.Warning}, "photos": {ml.Photos, &lv.Photos}, "opened": {ml.Opened, &lv.Opened}, "forged": {ml.Forged, &lv.Forged}, "earlier_copy": {ml.EarlierCopy, &lv.EarlierCopy}, "may_have_arrived": {ml.MayHaveArrived, &lv.MayHaveArrived}} {
 			if pair[0] != nil && *pair[0] != *pair[1] {
 				f("letter %x: %s %v, want %v", ml.ID[:4], name, *pair[1], *pair[0])
 			}
@@ -198,12 +199,15 @@ type Step struct {
 	Head     HexBytes     `json:"head,omitempty"`
 	HeadDiag string       `json:"head_diag,omitempty"`
 	Hidden   bool         `json:"hidden,omitempty"`
-	OldEmail string       `json:"old_email,omitempty"`
-	DeviceID *DeviceID    `json:"device_id,omitempty"`
-	Schedule *Schedule    `json:"schedule,omitempty"`
-	Field    string       `json:"field,omitempty"`
-	Value    HexBytes     `json:"value,omitempty"`
-	Must     *Must        `json:"must,omitempty"`
+	// QR: the invitation link of an open_invitation step has the QR mark
+	// (PROTOCOL.md 7.5).
+	QR       bool      `json:"qr,omitempty"`
+	OldEmail string    `json:"old_email,omitempty"`
+	DeviceID *DeviceID `json:"device_id,omitempty"`
+	Schedule *Schedule `json:"schedule,omitempty"`
+	Field    string    `json:"field,omitempty"`
+	Value    HexBytes  `json:"value,omitempty"`
+	Must     *Must     `json:"must,omitempty"`
 	// Office is the device's clock corrected to its post office's time,
 	// when it differs from the device's own clock now: the step runs at
 	// Now(office, now).
@@ -358,11 +362,20 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 		case "scan":
 			d.ScanInPerson(s.Now, s.Address, key)
 		case "open_invitation":
-			d.OpenInvitation(s.Now, s.Address, key, s.Token)
+			d.OpenLink(s.Now, s.Address, key, s.Token, s.QR)
 		case "use_answer_token":
 			d.UseAnswerToken(s.Now, s.Address)
 		case "relation":
-			d.SetRelation(s.Now, s.Address, s.Relation)
+			switch s.Relation {
+			case RelationContact, RelationDeclined, RelationBlocked:
+				d.SetRelation(s.Now, s.Address, s.Relation)
+			default:
+				return nil, fmt.Errorf("step %d: relation %q", i, s.Relation)
+			}
+		case "block_and_delete":
+			d.BlockAndDelete(s.Now, s.Address)
+		case "unblock":
+			d.Unblock(s.Now, s.Address)
 		case "rename":
 			d.Rename(s.Now, s.Address, s.Name)
 		case "create_invitation":

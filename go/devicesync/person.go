@@ -18,8 +18,8 @@ type sight struct {
 	// first is when the key was first seen at the address: in a letter, a
 	// lookup or an answer to an invitation. 0: never.
 	first Stamp
-	// named is the latest time an invitation link or an in-person
-	// comparison named the key together with the address. 0: never.
+	// named is the latest time an invitation link or a comparison by the
+	// code named the key together with the address. 0: never.
 	named Stamp
 	// found is when a check last found the person at the address.
 	found Stamp
@@ -234,18 +234,21 @@ func peopleOf(s *State) *people {
 	return p
 }
 
-// facts are the joined facts of every address of the contact, and whether
-// the owner blocked any of them. A block is never joined with what lifted
-// another address's block.
-func (c *person) facts(s *State) (joined *Contact, blocked bool) {
+// facts are the joined facts of every address of the contact, whether
+// the owner blocked any of them, and the stamp of that block: the
+// earliest `blocked` of the addresses that are blocked (SYNC.md 6.2). A
+// block is never joined with what lifted another address's block.
+func (c *person) facts(s *State) (joined *Contact, blocked bool, blockedAt Stamp) {
 	joined = &Contact{}
 	for _, a := range c.addrs {
 		if x := s.Contacts[a]; x != nil {
 			joined = joinContact(joined, x)
-			blocked = blocked || x.isBlocked()
+			if x.isBlocked() && (!blocked || *x.Blocked < blockedAt) {
+				blocked, blockedAt = true, *x.Blocked
+			}
 		}
 	}
-	return joined, blocked
+	return joined, blocked, blockedAt
 }
 
 // present is the address letters go to: where a check last found the

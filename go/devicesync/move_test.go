@@ -302,8 +302,7 @@ func (s *moveSim) step(mode moveMode) {
 		}
 		s.checks[d] = nil
 	case op < 14 && len(list) == 1:
-		rel := pick(r, []string{RelationContact, RelationDeclined, RelationBlocked})
-		s.decideRelation(d, p, list[0].Address, rel)
+		s.decideRelation(d, p, list[0].Address, pick(r, relationOps))
 	case op < 15 && len(list) == 1:
 		name := pick(r, poolNames)
 		d.Rename(now, pick(r, append([]string{list[0].Address}, list[0].FormerAddresses...)), name)
@@ -378,24 +377,11 @@ func (s *moveSim) reachable(cv ContactView, p *mover) bool {
 	return false
 }
 
-func (s *moveSim) decideRelation(d *simDevice, p *mover, addr, rel string) {
-	// The latest block the device holds when the owner decides, or the one
-	// this decision makes.
-	held := func() (t Stamp) {
-		for _, a := range p.addrs {
-			if c := d.State.Contacts[a]; c != nil {
-				t = max(t, ptrStamp(c.Blocked))
-			}
-		}
-		return t
+func (s *moveSim) decideRelation(d *simDevice, p *mover, addr, op string) {
+	for _, e := range s.relate(d, s.clock(d), addr, op, p.name, p.addrs) {
+		s.decide(d, e)
 	}
-	e := &event{kind: "rel", addr: p.name, value: rel, owner: true, block: held()}
-	d.SetRelation(s.clock(d), addr, rel)
-	if rel == RelationBlocked {
-		e.block = held()
-	}
-	s.decide(d, e)
-	s.logf("sets %s (%s) %s", p.name, addr, rel)
+	s.logf("sets %s (%s) %s", p.name, addr, op)
 }
 
 // settlePending: the owner knows the person, and trusts the key they have
@@ -481,15 +467,20 @@ func runMoveSim(t *testing.T, seed uint64, steps int, mode moveMode) {
 			if m := s.maximal("name", p.name); len(m) == 1 && list[0].Name != m[0].value {
 				s.fail("%s is named %q, the last name was %q", p.name, list[0].Name, m[0].value)
 			}
-			m := s.maximal("rel", p.name)
-			if len(m) == 1 && list[0].Relation != m[0].value {
-				s.fail("%s is %s, the last decision was %s", p.name, list[0].Relation, m[0].value)
+			if m := s.maximal("rel", p.name); len(m) == 1 {
+				if got := apartOf(s.devs[0].State, list[0].Address); got != m[0].value {
+					s.fail("%s is %s apart from a block, the last decision was %s", p.name, got, m[0].value)
+				}
+			}
+			blocked := list[0].Relation == RelationBlocked
+			if m := s.maximal("block", p.name); len(m) == 1 && blocked != (m[0].value == RelationBlocked) {
+				s.fail("%s: blocked %v, the last decision was %s", p.name, blocked, m[0].value)
 			}
 			for _, b := range s.events {
 				seen := func(e *event) bool {
-					return e.kind == "rel" && e.addr == p.name && e.value != RelationBlocked && e.block >= b.block
+					return e.kind == "block" && e.addr == p.name && e.value == liftsBlocks && e.block >= b.block
 				}
-				if b.kind == "rel" && b.addr == p.name && b.value == RelationBlocked && list[0].Relation != RelationBlocked && !slices.ContainsFunc(s.events, seen) {
+				if b.kind == "block" && b.addr == p.name && b.value == RelationBlocked && !blocked && !slices.ContainsFunc(s.events, seen) {
 					s.fail("%s is %s, but a block no decision saw was lifted", p.name, list[0].Relation)
 				}
 			}
@@ -543,14 +534,14 @@ func runMoveSim(t *testing.T, seed uint64, steps int, mode moveMode) {
 				if foreign(a) {
 					s.separated++
 					d.SeparateAddress(s.clock(d), a)
-					d.SetRelation(s.clock(d), a, RelationBlocked)
+					d.Block(s.clock(d), a)
 				}
 			}
 			s.converge()
 			list = s.contactsOf(s.devs[0].View(), p)
 		}
 		if len(list) == 1 && list[0].Relation == RelationBlocked {
-			s.decideRelation(d, p, list[0].Address, RelationContact)
+			s.decideRelation(d, p, list[0].Address, pick(r, []string{RelationContact, opUnblock}))
 		}
 		s.converge()
 		check()
@@ -560,15 +551,30 @@ func runMoveSim(t *testing.T, seed uint64, steps int, mode moveMode) {
 			s.fail("%s without the thief: %+v, before: %+v", p.name, after, before)
 		}
 		list = after
-		// A block made now holds for letters from any address, old or new.
-		s.decideRelation(d, p, pick(r, append([]string{list[0].Address}, list[0].FormerAddresses...)), RelationBlocked)
+		// A block made now holds for letters from any address, old or new:
+		// what came before stays in the Mailbox, nothing later shows. A
+		// block and delete removed every letter of the person the device
+		// held (relate checks it); a letter another device stored without
+		// knowing of the block, with an earlier stamp, came before it.
+		op := pick(r, []string{RelationBlocked, opBlockAndDelete})
+		s.decideRelation(d, p, pick(r, append([]string{list[0].Address}, list[0].FormerAddresses...)), op)
+		var at Stamp
+		for _, a := range p.addrs {
+			if c := d.State.Contacts[a]; c != nil && c.isBlocked() && (at == 0 || *c.Blocked < at) {
+				at = *c.Blocked
+			}
+		}
 		s.move(p)
 		s.mail(p.at, p.key)
 		s.converge()
+		view = s.devs[0].View()
 		for id, l := range s.devs[0].State.Letters {
-			lv, ok := s.devs[0].View().Letter(id)
-			if ok && lv.Section != SectionHidden && *l.Head.Sender == p.key {
-				s.fail("a letter from %s shows although %s is blocked", l.Head.From, p.name)
+			lv, ok := view.Letter(id)
+			if !ok || lv.Section == SectionHidden || l.Head.Sender == nil || *l.Head.Sender != p.key {
+				continue
+			}
+			if lv.Section != SectionMailbox || *l.Received >= at {
+				s.fail("a letter from %s, received at %d, shows in %s although %s is blocked since %d (%s)", l.Head.From, *l.Received, lv.Section, p.name, at, op)
 			}
 		}
 	}
@@ -614,6 +620,19 @@ func TestManyAddresses(t *testing.T) {
 		t.Fatalf("%d contacts, %d former addresses", len(v.Contacts), len(v.Contacts[0].FormerAddresses))
 	}
 	d.SetRelation(now, "many00@b.test", RelationBlocked)
+	for id, l := range d.State.Letters {
+		if !l.Deleted {
+			t.Fatalf("the block left the request %x", id[:2])
+		}
+	}
+	far := fmt.Sprintf("many%02d@b.test", 2*MaxAddressesRecorded)
+	m := map[string]any{"type": TypeLetter, "content": sha256Of([]byte(far)), "size": uint64(1), "from": far, "to": vOwn, "written": uint64(1), "sender": key[:]}
+	tree, _ := decodeTree(enc(m))
+	head, err := parseHead(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ReceiveLetter(now+1000, vEnv(far), head)
 	for _, l := range d.View().Letters {
 		if l.Section != SectionHidden {
 			t.Fatalf("a letter of a blocked person shows in %s", l.Section)

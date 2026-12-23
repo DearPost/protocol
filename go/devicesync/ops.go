@@ -349,7 +349,7 @@ func (r *Replica) settle(t Stamp, address string, fp Fingerprint, person bool) {
 }
 
 // against is a decision against a key at t. It overrules the key's
-// in-person comparison, which the owner sees on this device.
+// comparison by the code, which the owner sees on this device.
 func (r *Replica) against(address string, fp Fingerprint, t Stamp, verdict string) *KeyEntry {
 	k := &KeyEntry{Verdict: &Decision{T: t, V: verdict}}
 	if c := r.State.Contacts[address]; c != nil && c.Keys[fp] != nil && c.Keys[fp].Person != nil {
@@ -386,16 +386,34 @@ func (r *Replica) RefuseKey(now Stamp, address string, fp Fingerprint) {
 	}))
 }
 
-// ScanInPerson is the owner comparing fp with the contact face to face
-// (a QR code or the safety code). It settles every key toward fp, also a
-// key refused before. The code names the address and the key.
+// ScanInPerson is the owner comparing fp with the contact by the code: the
+// safety code, or an invitation link marked as shown in a QR code
+// (OpenLink). It settles every key toward fp, also a key refused before.
+// The code names the address and the key.
 func (r *Replica) ScanInPerson(now Stamp, address string, fp Fingerprint) {
 	r.settle(r.Stamp(now), address, fp, true)
 }
 
-// OpenInvitation is the owner opening the contact's invitation link, which
-// names fp and carries the token for the owner's first letter. A link
-// never brings back a key the owner refused or moved away from.
+// OpenLink is the owner opening an invitation link (PROTOCOL.md 7.5),
+// however it reached the app: a camera, a picture, or text. A link with
+// the QR mark is the one the person's app shows as a QR code on their
+// screen, so opening it compares the key by the code, as ScanInPerson,
+// and keeps the link's token for the owner's first letter. A link without
+// it only invites: OpenInvitation.
+func (r *Replica) OpenLink(now Stamp, address string, fp Fingerprint, token []byte, qr bool) {
+	if !qr {
+		r.OpenInvitation(now, address, fp, token)
+		return
+	}
+	t := r.Stamp(now)
+	r.settle(t, address, fp, true)
+	r.apply(one(address, &Contact{AnswerToken: &LWW{T: t, V: enc(append([]byte{}, token...))}}))
+}
+
+// OpenInvitation is the owner opening the contact's invitation link
+// without the QR mark, which names fp and carries the token for the
+// owner's first letter. Such a link only invites: it never brings back a
+// key the owner refused or moved away from. OpenLink takes either link.
 func (r *Replica) OpenInvitation(now Stamp, address string, fp Fingerprint, token []byte) {
 	t := r.Stamp(now)
 	k := &KeyEntry{Invite: stampPtr(t)}
@@ -420,35 +438,139 @@ func (r *Replica) UseAnswerToken(now Stamp, address string) {
 	r.apply(one(r.contact(address).who.home(), &Contact{AnswerToken: &LWW{T: t, V: enc([]byte{})}}))
 }
 
-// SetRelation is the owner accepting (contact), declining or unblocking
-// (declined), or blocking the contact. Accepting or declining a blocked
-// contact lifts every block the device holds for it, also the blocks of
-// another contact that make it blocked by its keys. A block goes to every
-// address; the relation, like the name, stays with the home, so it is not
-// lost if the addresses turn out to be two people.
+// SetRelation is the owner accepting (contact), declining or blocking the
+// contact (SYNC.md 6.6).
+//
+// A block goes to every address, and deletes every letter of the person
+// that is in Requests (Block). The relation, like the name, stays with
+// the home, so it is not lost if the addresses turn out to be two people.
+// Declining deletes every letter from the contact's addresses that is in
+// Requests, and lifts no block; accepting lifts every block the device
+// holds for the contact, as Unblock does.
 func (r *Replica) SetRelation(now Stamp, address, relation string) {
+	if relation == RelationBlocked {
+		r.block(now, address, false)
+		return
+	}
 	t := r.Stamp(now)
+	who := r.contact(address).who
+	switch relation {
+	case RelationContact:
+		r.lift(address)
+	case RelationDeclined:
+		// What was in Requests before the decision: a letter that was in
+		// the Mailbox moves to Requests and stays.
+		r.deleteLetters(address, func(pl *placed, l *Letter, a *analysis) bool {
+			return l.Head.Type == TypeLetter && pl.from == a && pl.base == SectionRequests
+		})
+	}
+	r.apply(one(who.home(), &Contact{Relation: &Decision{T: t, V: relation}}))
+}
+
+// Block is the owner blocking the contact: SetRelation with blocked. The
+// letters of the person received before the block stay where they were
+// if they are in the Mailbox or Old Email; every one in Requests is
+// deleted, and later ones do not show.
+func (r *Replica) Block(now Stamp, address string) { r.block(now, address, false) }
+
+// BlockAndDelete is the owner blocking the contact and deleting every
+// letter of the person, in any section.
+func (r *Replica) BlockAndDelete(now Stamp, address string) { r.block(now, address, true) }
+
+// block writes `blocked` at every address of the contact that this device
+// does not already hold as blocked: blocking again must not move the
+// block later, or the letters that came between would show.
+func (r *Replica) block(now Stamp, address string, all bool) {
+	r.writeBlock(now, address)
+	r.deleteLetters(address, func(pl *placed, l *Letter, a *analysis) bool {
+		return pl.of(l, a) && (all || pl.base == SectionRequests)
+	})
+}
+
+func (r *Replica) writeBlock(now Stamp, address string) {
+	t := r.Stamp(now)
+	s := NewState()
+	for _, a := range r.contact(address).who.addrs {
+		if c := r.State.Contacts[a]; c == nil || !c.isBlocked() {
+			s.Contacts[a] = &Contact{Blocked: stampPtr(t)}
+		}
+	}
+	r.apply(s)
+}
+
+// Unblock is the owner lifting the block of the contact. It writes
+// nothing else: a contact stays a contact, and a declined address stays
+// declined.
+func (r *Replica) Unblock(now Stamp, address string) {
+	r.Stamp(now)
+	r.lift(address)
+}
+
+// lift lifts every block the device holds for the contact: of each of its
+// addresses, also one that only a held letter connects with the contact,
+// and of every address whose block makes it blocked by its keys. Each
+// gets unblocked = the blocked the device holds there, the block the
+// owner saw.
+func (r *Replica) lift(address string) {
 	vis := r.State.Filter(r.visible())
 	p := peopleOf(vis)
 	a := p.analyze(vis)[address]
 	if a == nil {
 		a = analyze(vis, p, p.of(address))
 	}
-	who := a.who
-	if relation == RelationBlocked {
-		r.apply(everywhere(who.addrs, func(string) *Contact { return &Contact{Blocked: stampPtr(t)} }))
-		return
-	}
-	// Also addresses that join the contact only when a held letter shows.
 	held := peopleOf(r.State).of(address)
 	s := NewState()
-	for _, a := range slices.Concat(who.addrs, held.addrs, a.blockedBy) {
-		if cur := r.State.Contacts[a]; cur != nil && cur.isBlocked() {
-			s.Contacts[a] = &Contact{Blocked: stampPtr(*cur.Blocked), Unblocked: stampPtr(*cur.Blocked)}
+	for _, x := range slices.Concat(a.who.addrs, held.addrs, a.blockedBy) {
+		if cur := r.State.Contacts[x]; cur != nil && cur.isBlocked() {
+			s.Contacts[x] = &Contact{Blocked: stampPtr(*cur.Blocked), Unblocked: stampPtr(*cur.Blocked)}
 		}
 	}
 	r.apply(s)
-	r.apply(one(who.home(), &Contact{Relation: &Decision{T: t, V: relation}}))
+}
+
+// deleteLetters writes a deletion for every letter the device holds, also
+// one held for the delivery hour, that del picks for the contact of the
+// address. The contact is derived from everything the device holds, with
+// held letters, and every address of the contact as the owner sees it
+// counts, so a held letter that would split the contact misses nothing.
+func (r *Replica) deleteLetters(address string, del func(pl *placed, l *Letter, a *analysis) bool) {
+	p, analyses, targets := r.deletionTargets(address)
+	s := NewState()
+	for id, l := range r.State.Letters {
+		if l.Deleted || l.Head == nil {
+			continue
+		}
+		pl := placeLetter(l, analyses, p.blockedKeys)
+		for _, a := range targets {
+			if del(&pl, l, a) {
+				s.Letters[id] = &Letter{Deleted: true}
+				break
+			}
+		}
+	}
+	if len(s.Letters) > 0 {
+		r.apply(s)
+	}
+}
+
+// deletionTargets are the people of everything the device holds, with
+// held letters, and the contacts whose letters a decision about the
+// contact of the address deletes: the one at the address and the one at
+// each address of the contact as the owner sees it.
+func (r *Replica) deletionTargets(address string) (*people, map[string]*analysis, []*analysis) {
+	p := peopleOf(r.State)
+	analyses := p.analyze(r.State)
+	var targets []*analysis
+	for _, x := range slices.Concat([]string{address}, r.contact(address).who.addrs) {
+		a := analyses[x]
+		if a == nil {
+			a = analyze(r.State, p, p.of(x))
+		}
+		if !slices.Contains(targets, a) {
+			targets = append(targets, a)
+		}
+	}
+	return p, analyses, targets
 }
 
 // SeparateAddress is the owner saying that an address is not the
@@ -482,7 +604,7 @@ func (r *Replica) SeparateAddress(now Stamp, address string) {
 	}
 	out := NewState()
 	out.Contacts[address] = own
-	joined, _ := a.who.facts(s)
+	joined, _, _ := a.who.facts(s)
 	if a.current != nil {
 		keep := accept(t)
 		if e := joined.Keys[a.current.fp]; e != nil && e.Verdict != nil && e.Verdict.V == VerdictAccept {

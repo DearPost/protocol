@@ -1,7 +1,7 @@
 // Command dearpost-vectors writes the cross-implementation test vectors
 // (testvectors/v0.1.json, registration-v0.1.json, push-v0.1.json,
 // prekeys-v0.1.json, kt-v0.1.json, service-v0.1.json, change-v0.1.json,
-// oldmail-v0.1.json, directory-v0.1.json, unknown-fields-v0.1.json, name-v0.1.json and format-v0.1.json) and opens envelopes, old email
+// oldmail-v0.1.json, directory-v0.1.json, unknown-fields-v0.1.json, name-v0.1.json, format-v0.1.json and invitation-v0.1.json) and opens envelopes, old email
 // and push tokens sealed by other implementations.
 //
 //	dearpost-vectors gen > ../testvectors/v0.1.json
@@ -17,6 +17,7 @@
 //	dearpost-vectors gen-change > ../testvectors/change-v0.1.json
 //	dearpost-vectors gen-name > ../testvectors/name-v0.1.json
 //	dearpost-vectors gen-format > ../testvectors/format-v0.1.json
+//	dearpost-vectors gen-invitation > ../testvectors/invitation-v0.1.json
 //	dearpost-vectors oldmail > ../testvectors/oldmail-v0.1.json
 //	dearpost-vectors open-old-email <file with hex envelope>
 package main
@@ -214,7 +215,7 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | gen-name | gen-format | oldmail | open-old-email <hexfile> | gen-role-mail")
+		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | gen-name | gen-format | gen-invitation | oldmail | open-old-email <hexfile> | gen-role-mail")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -250,6 +251,8 @@ func main() {
 		genName()
 	case "gen-format":
 		genFormat()
+	case "gen-invitation":
+		genInvitation()
 	case "gen-prekeys":
 		genPrekeys()
 	case "oldmail":
