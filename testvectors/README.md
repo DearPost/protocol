@@ -283,6 +283,7 @@ A post office that seals old email can check its envelopes with `go run ./cmd/de
 3. Accept exactly the inputs of `decoding.json` marked valid.
 4. Give the delivery hours of every step of `schedule.json` and the letters each shows, and the one schedule of several addresses.
 5. Derive every output of `transport.json` from its inputs: the keys, the service name, the cloud copy's names and one handshake.
-6. Encode every letter content of `content.json` to exactly its `cbor`, carrying the letter's `format` byte for byte, and show the recorded spans; take exactly the contents marked valid, and serve one only if what it kept encodes to the same bytes.
+6. Pass `add-computer.json`, as the phone, the computer or both, whichever the client can be: the code, the names, the handshake, the setup, what each side refuses, and what a later record says about the computer ([SYNC.md, section 4.8](../SYNC.md#48-adding-a-computer)).
+7. Encode every letter content of `content.json` to exactly its `cbor`, carrying the letter's `format` byte for byte, and show the recorded spans; take exactly the contents marked valid, and serve one only if what it kept encodes to the same bytes.
 
 `go run ./cmd/dearpost-sync-vectors check results.json` compares an implementation's results with the files ([SYNC.md, section 11](../SYNC.md#11-conformance-vectors)).

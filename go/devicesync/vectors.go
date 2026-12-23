@@ -254,6 +254,7 @@ type Vectors struct {
 	Decoding  []DecodeCase           `json:"decoding"`
 	Schedule  ScheduleVectors        `json:"schedule"`
 	Transport *TransportVector       `json:"transport"`
+	Computer  *AddComputerVector     `json:"computer"`
 	Content   *ContentVectors        `json:"content"`
 }
 
@@ -516,6 +517,7 @@ func compareCheckpoint(what string, want, got Checkpoint) []string {
 func Compare(v *Vectors, r *Results) []string {
 	var bad []string
 	bad = append(bad, CheckTransport(v.Transport)...)
+	bad = append(bad, CheckAddComputer(v.Computer)...)
 	bad = append(bad, CheckContent(v.Content)...)
 	for _, c := range v.Merge {
 		got, ok := r.Merge[c.Name]
@@ -636,12 +638,13 @@ func hexOf(fp Fingerprint) string { return hex.EncodeToString(fp[:]) }
 
 // Vector file names in testvectors/sync.
 const (
-	FileMerge     = "merge.json"
-	FileScenarios = "scenarios.json"
-	FileDecoding  = "decoding.json"
-	FileSchedule  = "schedule.json"
-	FileTransport = "transport.json"
-	FileContent   = "content.json"
+	FileMerge       = "merge.json"
+	FileScenarios   = "scenarios.json"
+	FileDecoding    = "decoding.json"
+	FileSchedule    = "schedule.json"
+	FileTransport   = "transport.json"
+	FileAddComputer = "add-computer.json"
+	FileContent     = "content.json"
 )
 
 type mergeFile struct {
@@ -678,9 +681,10 @@ func VectorFiles(v *Vectors) map[string][]byte {
 			Keys: v.Keys, Cases: v.Scenarios}),
 		FileDecoding: marshalFile(decodingFile{Description: "SYNC.md 8: data must decode as a whole state or as one item (what) when valid is true, and be rejected otherwise.",
 			Cases: v.Decoding}),
-		FileSchedule:  marshalFile(v.Schedule),
-		FileTransport: marshalFile(v.Transport),
-		FileContent:   marshalFile(v.Content),
+		FileSchedule:    marshalFile(v.Schedule),
+		FileTransport:   marshalFile(v.Transport),
+		FileAddComputer: marshalFile(v.Computer),
+		FileContent:     marshalFile(v.Content),
 	}
 }
 
@@ -691,8 +695,9 @@ func ReadVectorFiles(read func(name string) ([]byte, error)) (*Vectors, error) {
 	var sf scenarioFile
 	var df decodingFile
 	tv := &TransportVector{}
+	av := &AddComputerVector{}
 	cv := &ContentVectors{}
-	for name, dst := range map[string]any{FileMerge: &mf, FileScenarios: &sf, FileDecoding: &df, FileSchedule: &v.Schedule, FileTransport: tv, FileContent: cv} {
+	for name, dst := range map[string]any{FileMerge: &mf, FileScenarios: &sf, FileDecoding: &df, FileSchedule: &v.Schedule, FileTransport: tv, FileAddComputer: av, FileContent: cv} {
 		b, err := read(name)
 		if err != nil {
 			return nil, err
@@ -701,7 +706,7 @@ func ReadVectorFiles(read func(name string) ([]byte, error)) (*Vectors, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	v.Keys, v.Merge, v.Scenarios, v.Decoding, v.Transport, v.Content = mf.Keys, mf.Cases, sf.Cases, df.Cases, tv, cv
+	v.Keys, v.Merge, v.Scenarios, v.Decoding, v.Transport, v.Computer, v.Content = mf.Keys, mf.Cases, sf.Cases, df.Cases, tv, av, cv
 	return v, nil
 }
 

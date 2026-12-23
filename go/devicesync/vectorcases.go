@@ -1165,6 +1165,7 @@ func BuildVectors() *Vectors {
 	v.Decoding = append(append(append(decodingCases(), scheduleDecoding()...), moveDecoding()...), doubtDecoding()...)
 	v.Schedule = scheduleVectors()
 	v.Transport = BuildTransportVector()
+	v.Computer = BuildAddComputerVector()
 	v.Content = BuildContentVectors()
 	names := map[string]bool{}
 	for _, n := range v.names() {

@@ -25,6 +25,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be int
    - 4.5. [Session](#45-session)
    - 4.6. [Store versions and cursors](#46-store-versions-and-cursors)
    - 4.7. [Cloud copy](#47-cloud-copy)
+   - 4.8. [Adding a computer](#48-adding-a-computer)
 5. [Clocks and registers](#5-clocks-and-registers)
    - 5.1. [Hybrid logical clock](#51-hybrid-logical-clock)
    - 5.2. [Last-writer-wins register](#52-last-writer-wins-register)
@@ -70,7 +71,7 @@ Not synchronised:
 - Letters in transit (the sender's copy "in transit" stays on the device that sent it).
 - Prekeys and their private parts.
 - Device keys.
-- The identity key and the recovery root (they travel through the platform keychain, [PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)).
+- The identity key and the recovery root (they travel through the platform keychain, [PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key), or reach a computer once, as section 4.8 says).
 - Push tokens.
 - Anything a device can fetch again from a post office (address records, the owner's own included, and lookup results).
 
@@ -111,7 +112,7 @@ A change goes this way:
 
 ### 4.1. Keys
 
-Each person's devices share a 32-byte **recovery root** ([PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)), kept in the platform's end-to-end encrypted keychain next to the identity key (iCloud Keychain, Block Store). From it:
+Each person's devices share a 32-byte **recovery root** ([PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)), kept in the platform's end-to-end encrypted keychain next to the identity key (iCloud Keychain, Block Store). A device on a platform without such a keychain (Windows, Linux) keeps it sealed by a key of the computer's TPM or by the data protection of the operating system, and gets it from another device of the person (section 4.8) or from the recovery code. From it:
 
 ```
 L = HKDF-SHA256(ikm = recovery root, salt = "DearPost-v0.1:recovery-root", info = "local-network", 32 bytes)
@@ -141,8 +142,9 @@ Notation in this section:
 
 ### 4.3. Where and when a device listens
 
-- A device advertises and accepts connections **only while its address record lists another own device**, and **only on its Wi-Fi interface**: the listener is bound to that interface, never to every interface. Without Wi-Fi it neither advertises nor listens.
-- **Port.** A random TCP port, chosen anew with every `r`, so on a public network (a café) the name and the port change each time the app comes to the foreground.
+- A device advertises and accepts connections **only while its address record lists another own device** (or to add a computer, section 4.8), and **only on its Wi-Fi and wired Ethernet interfaces**: the listener is bound to those interfaces, never to every interface. Without either it neither advertises nor listens. A device on both at once uses one service name on both.
+- **Never** on a VPN or another tunnel, on mobile data, or on a virtual interface or bridge of a virtual machine or container, as far as the platform can tell them from Ethernet. Those often have private addresses, so the address filter below does not catch them.
+- **Port.** A random TCP port, chosen anew with every `r`, so on a public network (a café) the name and the port change each time the app comes to the foreground. A device whose firewall rule has to name its ports (an app package on Windows) chooses at random from **61440 to 61503** instead, also anew with every `r`. If the port is taken it tries the others in random order; if all are, it does not listen and only connects.
 - **Addresses.** The device closes at once every connection whose remote address is not private or link-local IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`) or link-local or unique local IPv6 (`fe80::/10`, `fc00::/7`), so it cannot be reached over mobile data, a VPN or the internet. Strangers on the same network get no further than the handshake (section 4.4).
 
 ### 4.4. Handshake
@@ -315,6 +317,126 @@ When a device has written more than 256 segments since its newest snapshot, it w
 #### What the storage provider sees
 
 File names (keyed hashes and counters), sizes, and the times files are written and deleted. It does not see addresses, names, which letter a change concerns, or any content. The key never leaves the keychain.
+
+### 4.8. Adding a computer
+
+A person adds a computer to their address with a phone: the computer shows a QR code, the phone scans it, and the two talk on the local network. "The phone" is any device of the person that is active and not revoked in its own address record and can scan a code; "the computer" is the device being added. [PROTOCOL.md section 6.5](PROTOCOL.md#65-adding-a-device) says what the event means for the address. One code adds one address.
+
+#### The code
+
+The computer makes a device key `K` (a hybrid signing key) and a one-time secret `S` of 32 random bytes, and shows a QR code of
+
+```
+https://dearpost.app/computer#<base64url(cbor(computer-code))>
+
+computer-code = {
+  "v": 1,
+  "key": bstr .size 32,        ; SHA-256(cbor(public key of K))
+  "secret": bstr .size 32      ; S
+}
+```
+
+- Any camera opens the link in the app. The part after `#` never reaches a web server.
+- A reader takes the link only with the scheme `https`, the host `dearpost.app` and the path `/computer`, with or without a slash at the end; it ignores a query. It refuses base64url that is padded or not canonical, an encoding that is not deterministic, a fragment longer than 1024 characters, and a missing or wrong field. It ignores fields it does not know, and asks the person to update the app when `v` is higher. An invitation ([PROTOCOL.md section 7.5](PROTOCOL.md#75-invitations)) has another path and other fields, so neither reader takes the other's link.
+- A code is valid for 10 minutes and for one phone. It is used once a phone has proved that it knows `S` (step 2 below); a connection that fails before that does not use it up. A session that began in time goes on after the 10 minutes. A code that is used without a setup, or too old, is replaced by a new one with a new `K` and a new `S`.
+- `S` is never stored. `K` is stored only with a setup (step 6).
+- An app never opens such a link from a letter, and the page at `https://dearpost.app/computer` never asks for or shows what it holds.
+
+#### Finding each other
+
+- `D_a = HKDF(ikm = S, salt = empty, info = "DearPost-add-v1 discovery")`.
+- After the scan the phone advertises `_dearpost._tcp` without a TXT record, under the **service name** `"dc" || hex(r) || hex(t)`: `r` is 6 random bytes, chosen anew each time it advertises, and `t` the first 6 bytes of `HMAC-SHA256(D_a, "DearPost-add-v1 service" || r)`. Like a name of section 4.2 it has 26 characters and says nothing to anyone without `S`; the prefix keeps the two apart.
+- The computer browses while it shows the code, checks the tag in constant time, and **connects to the phone**. It never listens for this. If several names match, it tries them one after another.
+- The phone listens as section 4.3 says, on a random port, also when its record lists no other device, with the limits for strangers of section 4.4. It listens until a computer has completed the handshake, and at most 2 minutes. A connection that fails does not end that.
+
+#### Handshake
+
+Frames, notation and time limits are those of section 4.4; the computer is the initiator.
+
+```
+m1 = { "add": 1, "eph": bstr .size 1216 }                  ; computer -> phone, in clear
+
+k_hs = HKDF(ikm = ss || S, salt = sha(m1), info = "DearPost-add-v1 handshake")
+P2   = cbor({})
+th   = sha(m1 || enc || P2)
+m2   = { "enc": bstr .size 1120,
+         "box": AEAD(k_hs, 1, aad = sha(m1 || enc), cbor({ "p": P2 })) }
+
+P3   = cbor({ "key": hybrid-public-key, "name": tstr, "platform": tstr })
+th3  = sha(th || P3)
+m3   = { "box": AEAD(k_hs, 2, aad = th, cbor({ "p": P3, "sig": sign_K("DearPost-add-v1:computer" || th3) })) }
+
+k_c2p = HKDF(ikm = ss || S, salt = th3, info = "DearPost-add-v1 c2p")
+k_p2c = HKDF(ikm = ss || S, salt = th3, info = "DearPost-add-v1 p2c")
+```
+
+- `add` is the version of this handshake. A phone refuses any other, and a message without `add`, such as an `m1` of section 4.4.
+- A box of `m2` that opens shows the computer that the phone saw the code. The phone says nothing about the person yet: `P2` is an empty map, whose fields a reader ignores.
+- `key` is the public key of `K`. The phone accepts the computer only if `SHA-256(cbor(key))` is the `key` of the code **and** the signature verifies with it. Otherwise it closes the connection and goes on listening.
+- `name` is what the computer calls itself and `platform` is `"windows"`, `"linux"` or `"macos"`. Both are the computer's own claim. A name that breaks the rules of [PROTOCOL.md section 7.1.1](PROTOCOL.md#711-the-writers-name) counts as none, and another platform as unknown.
+
+#### Setup
+
+After the handshake every frame is sealed as in section 4.5, with the key of its direction and a counter from 0. A message with an unknown `t` and unknown fields are ignored.
+
+```
+setup  = { "t": "setup",                       ; phone -> computer
+           "address": tstr,
+           "recovery_root": bstr .size 32,
+           "certificate": device-certificate,
+           "record": address-record }
+stored = { "t": "stored" }                     ; computer -> phone
+added  = { "t": "added" }                      ; phone -> computer
+```
+
+1. The computer connects and sends `m1`.
+2. The phone answers with `m2`, the computer with `m3`. The computer asks the person to go on at the phone.
+3. **The phone asks the person**: it names the computer, by its name and platform, and the address that is open, says that the computer will read and write letters as that address, and that this is right only for a computer in front of them that shows the code. Then it asks for the device lock (face, fingerprint or PIN), as before it shows the recovery code. Without both it sends nothing and closes the connection.
+4. The phone looks its own address up. It goes on only if it is itself active and not revoked and no rebind is on hold. It makes the **certificate** of the computer: a random `device_id` that never stood for a device of the address, the device key `key`, and `created` and `active_from` both the present time of the post office. It stores the certificate as pending, durably, and sends `setup` with the record it just looked up.
+5. The computer checks the setup. All of this holds, or it closes the connection and keeps nothing:
+   - `address` is in normal form, and is that of the record and of the certificate; the computer does not have it already.
+   - The identity key derived from `recovery_root` ([PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key)) is the `identity_key` of the record and of the certificate.
+   - The certificate has `"v": "0.1"`, the public key of `K` as `device_key`, an `active_from` equal to its `created`, and a signature that verifies.
+   - The record verifies ([PROTOCOL.md section 6.4](PROTOCOL.md#64-address-record)), has no rebind that is still on hold at `created`, and holds the `device_id` neither in `devices` or `revoked` nor in a record that a rebind in it replaced.
+6. The computer stores the setup and `K` in one durable step, the root and `K` sealed as [PROTOCOL.md section 6.1](PROTOCOL.md#61-identity-key) says, and answers `stored`. It shows the address it is being added to.
+7. **Only after `stored`** the phone uploads the next version of the record with the certificate in it, and when the post office has taken it sends `added`. Both close the connection.
+8. The computer is added when its **own lookup** shows its certificate in the record, with a valid proof; `added` only tells it to look at once. Then it uploads its prekeys and starts to synchronise.
+
+The phone gives up on a connection without a `stored` 30 seconds after `setup`. The computer gives up 3 minutes after `m3` without a `setup`, and 2 minutes after `stored` without an `added`.
+
+#### When something breaks off
+
+A device that holds the recovery root is either in the address record or on its way into it, or it deletes the root. So the person always sees it.
+
+**The computer**, once it has stored a setup, looks the address up with a request signed by the identity key ([PROTOCOL.md section 9.3](PROTOCOL.md#93-look-up-an-address)): when it gets `added` or the connection ends, after 5 and 15 seconds, after a minute, then every 2 minutes, after a quarter of an hour every 15 minutes, and after a restart. Until it is listed it shows the address with "waiting for your phone", does nothing else for the address, and lets the person start over, which deletes the setup. By what the record shows:
+
+| The record | The computer |
+|---|---|
+| has a rebind on hold | keeps looking; it changes nothing |
+| lists its certificate, `active_from` no later than the setup's | is added |
+| lists its `device_id` with its key and `created` and a later `active_from` | waits as a device that added itself |
+| does not list it, and 15 minutes have passed since it stored the setup | **adds itself**: the steps of "Coming back with the recovery code" ([PROTOCOL.md section 6.5](PROTOCOL.md#65-adding-a-device)), with the same `device_id`, `device_key` and `created` as in the setup and an `active_from` at least 24 hours ahead |
+| revokes its `device_id` | deletes the setup and never adds itself again |
+| has another identity key with no rebind on hold, or gives its `device_id` to another device; or the address has moved or is closed | deletes the setup and shows a new code |
+
+A lookup that fails, or whose proof is not valid, changes nothing.
+
+**The phone** keeps the pending certificate for 24 hours from its `created`, also over a restart. A certificate does not name a version of the record, so it stays good when the record has changed:
+
+- After `stored`, the phone uploads as soon as it can. When the post office answers `409 conflict`, it looks its address up again and puts **the same certificate** into the version it finds, with every other certificate and `revoked` as they are there. It never makes a second certificate for one setup.
+- If the record lists the computer with a later `active_from`, because it added itself, the phone puts the certificate in place of that one, `stored` or not. The person has confirmed this very key, and this is the confirmation of [PROTOCOL.md section 6.5](PROTOCOL.md#65-adding-a-device), step 2.
+- Without `stored` the phone uploads nothing else. It says that the computer did not answer and that a computer that did get the address will appear among the devices.
+- While a rebind is on hold it uploads nothing.
+- It drops the certificate when the record lists or revokes the computer or has another identity key with no rebind on hold, or when the address has moved or the phone itself is no longer active, and tells the person when the computer was not added.
+
+| It breaks off | What is left | How it ends |
+|---|---|---|
+| before `setup` | nothing | the person scans a new code |
+| `setup` lost, or refused by the computer | a pending certificate on the phone | the phone drops it after 24 hours; no device was added |
+| after the computer stored, before the phone gets `stored` | the setup on the computer | the computer adds itself after 15 minutes, the phone confirms it at its next lookup |
+| after `stored`, before the upload | the setup on the computer, the certificate on the phone | the phone uploads when it can; otherwise as above |
+| after the upload, before `added` | everything | the computer finds its certificate |
+| the phone and the computer upload at once | one upload gets `409 conflict` | whoever gets it looks again and follows the rules above |
 
 ## 5. Clocks and registers
 
@@ -828,6 +950,7 @@ Items travel one by one in sessions and cloud files; each MUST also decode alone
 |---|---|---|
 | State and items | `"v": 1` in a state, cloud bodies and pointer | a field needs a join other than a register, or a meaning changes |
 | Handshake | `"v": 3` in `m1` | the handshake changes |
+| Adding a computer | `"v": 1` in the code, `"add": 1` in `m1` | the code, the handshake or the setup changes |
 | Cloud files | `"DPC1"` and the labels `DearPost-cloud-v1` | the file format changes |
 
 New session messages, new fields of an item written as registers, and new fields of a letter content (section 8.2) do not need a new version. A device that receives a state version it does not know stops synchronising with that device and asks the owner to update.
@@ -859,6 +982,11 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | Sessions after the handshake | 3 at once |
 | Unauthenticated connections | 8 at once, 2 per remote address |
 | Incoming connections | 20 per minute, 5 per minute per remote address |
+| Ports for a firewall rule | 61440 to 61503 |
+| Code of a computer | 10 minutes, one phone; fragment: 1024 characters |
+| Adding a computer: the phone listens; the computer waits for `setup`, for `added`; the phone waits for `stored` | 2 minutes; 3 minutes, 2 minutes; 30 seconds |
+| `setup` frame; other frames of section 4.8 | 1 MiB; 64 KiB |
+| A computer that is not listed adds itself; the phone keeps the certificate | after 15 minutes; 24 hours |
 | Cloud segment, snapshot part | 4 MiB of items |
 | Cloud segments before compaction | 256 |
 
@@ -873,6 +1001,7 @@ Counts of map entries are bounded where a device writes them, not when it decode
 | `decoding.json` | accept exactly the inputs marked valid, as a whole state or as one item. |
 | `schedule.json` | `clock`: give `due`, `next`, `shows_before` (section 6.7, step 7), `delivered` and `shown` at every step, for a device that starts with `schedule` chosen and taken at `since`, and with `last` if the case has it (as a device of an earlier version kept it), otherwise none. At a step the device first fetches the letters of `fetch`, each of which reached the owner at `accepted` (section 7.1), and holds each that step 7 does not show at once; then it runs: it carries out the delivery hour that came, if any, and then takes the schedule of `take`, if the step has it, chosen at `chosen` on another device if the step has that, otherwise now. At a step that takes another schedule, the delivery hour carried out is one that came by the old schedule by the moment the owner chose the new one (section 6.7, step 5); a time of the new one that came since is carried out at the next step. `due` is the time of the schedule of the delivery hour carried out, which becomes `last`, and 0 for none; `delivered` the letters that hour shows and marks `shown`; `shown` every letter fetched so far that shows after the step, also those shown at once by step 7; both sorted by `id`. `newest`: choose `schedule` for an app whose addresses have the `states`. |
 | `transport.json` | derive every output from the inputs above it: the keys of section 4.1, the service name, the cloud copy's names, and one handshake with fixed randomness. `sig2` and `sig3` are given, because hybrid signatures are randomized: verify them, then use them. |
+| `add-computer.json` | section 4.8, for both sides. Read every link of `links` with its `result` (`ok`, `later`: made by a later version, `no`) and write `link` from `key_hash` and `secret`; take exactly the service `names` marked `ok`. Derive every output of `handshake` from the inputs above it; `sig3` is given: verify it, then use it. As the phone that sent `m2`, refuse every `m1_refused` and take exactly the `m3` marked `ok`, showing `name` and `platform` (empty: none). As the computer that sent `m1`, refuse every `m2_refused`. `setup`: derive the identity seed from the root, encode the messages and open and seal the frames, of which the phone sends `later_frame`, `frame` and `added_frame`, in this order. As the computer, take exactly the `setups` marked `ok`. `places`: tell what each record says about the certificate of the setup at `now`; `next_signed` is what the signature of the phone's next version covers, empty where it uploads none. `self_added`: the certificate with which the computer adds itself at `now`, with 10 minutes for clocks. |
 | `content.json` | `contents`: encode the fields of each case to exactly `cbor` (section 6.1), whose `sha256` and `size` the head names, and show the spans of `shown` (PROTOCOL.md section 7.1.2); where `letter` is given, `format` is the encoding of its item `format`, byte for byte. `decoding`: take exactly the contents marked valid; `rebuilt` is the encoding of what this version takes of one, and a device that keeps only that serves the content only where `rebuilt` is `cbor`. |
 
 The steps of `scenarios.json` are:
@@ -889,7 +1018,7 @@ A step with `office` runs at `now_ms` = min(`office`, `now` + 24 hours).
 
 The cases cover every join, every rule of section 7, the places where a design that merges whole contacts goes wrong, and runs a random search found to break such a design (`random-*`). A view is compared as JSON: fingerprints and ids in lowercase hex, keys as `{fingerprint: status}`, and a letter's `forged` only when it is true.
 
-To check another implementation, write its outputs as `results.json` (format in `go/cmd/dearpost-sync-vectors/main.go`) and run, in `go/`, `go run ./cmd/dearpost-sync-vectors check results.json`. The file is read strictly: an unknown or missing field fails the check. A client checks `transport.json` and `content.json` in its own tests. `go run ./cmd/dearpost-sync-vectors self` checks the reference implementation against the files.
+To check another implementation, write its outputs as `results.json` (format in `go/cmd/dearpost-sync-vectors/main.go`) and run, in `go/`, `go run ./cmd/dearpost-sync-vectors check results.json`. The file is read strictly: an unknown or missing field fails the check. A client checks `transport.json`, `add-computer.json` and `content.json` in its own tests. `go run ./cmd/dearpost-sync-vectors self` checks the reference implementation against the files.
 
 ## 12. Rationale
 
@@ -929,7 +1058,20 @@ Once a letter shows on one device, it shows on all of them as soon as they have 
 
 **Cloud copy.** One record per item would leave concurrent saves to the provider's change tags, which providers do differently. Per-device files need no locking on any provider, show the provider less (not which item changed when, so not when a given letter was opened), and the signatures keep a revoked device from changing anything although it still knows the key. Both platforms use the same format, so one implementation serves both.
 
-**Local network.** The handshake has no nonces, since the ephemeral key and the encapsulation are fresh in every session, and sends `P2` and `P3` as the very bytes that are signed, so nothing is re-encoded to check a signature. Only Wi-Fi: a wired Ethernet interface on a computer is also a local network and may be added later without a format change.
+**Local network.** The handshake has no nonces, since the ephemeral key and the encapsulation are fresh in every session, and sends `P2` and `P3` as the very bytes that are signed, so nothing is re-encoded to check a signature. Wi-Fi and wired Ethernet are the networks a person is on; a computer at a desk often has only the cable, and reaches the phone on Wi-Fi through the same router. A VPN, a tunnel or the bridge of a virtual machine leads elsewhere, often under private addresses, so it is left out by its kind and not by its address.
+
+**Ports from a range.** The firewall of Windows lets an app package accept connections only by a rule that names ports, so a random port would never be reachable. The range is in the part that is never assigned to a service (49152 to 65535), above the ports Linux gives to outgoing connections by default (up to 60999), so that a clash comes only from Windows and macOS, which give out ports from all of that part. There a few of 64 ports may be taken, or on Windows a whole block reserved for virtual machines; a device that finds no free one still connects to the others (section 4.2). A stranger who sees one of 64 ports learns only what the service type says already.
+
+**Adding a computer.** The public key is too large for a QR code that reads well from a screen, so the code carries its hash, and the key follows on the local network.
+
+- *Who may photograph the code.* The phone gives the recovery root only to the holder of the key whose hash it scanned, so `S` alone does not get it. Someone who has `S` can pose as the phone and give the computer an address of their own; the computer shows which address it was added to, and nothing of the person was on it before.
+- *The phone does not sign, and does not say who it is.* A signature of the identity key in `m2` would tell anyone who photographed the code whose phone it is, before the computer has proved itself, and the computer could compare it with nothing: it learns the address only now. The setup binds the address to the session by itself. The recovery root is the private identity key, sent under keys that only this session has, and the computer checks that the record and its own certificate are signed by that very key. A signature over the transcript would prove less. The certificate names `K`, which was made for this code, so a setup recorded or made for another computer does not pass.
+- *The confirmation comes after the handshake.* Only then does the phone know the computer's name, and that it is the computer that showed the code. Nothing about the person has left the phone by then.
+- *A code from someone else.* A person can be talked into opening the code of a stranger's computer. The stranger has to be on the same local network within the 10 minutes, the link does nothing without the confirmation and the device lock, and the app takes none from a letter. What remains is what the confirmation asks: whether the computer is in front of the person.
+- *Everything the recovery code holds.* The computer gets the recovery root, as every device of the person has it. Revoking the computer stops it as section 4.1 says, but does not take back the root.
+- *`stored` before the upload.* The other way round, a computer that lost the connection would be listed for ever without a key, and letters would wait for it. This way it can only be the computer that has the key and is not listed yet, and that ends by itself: with the same `device_id`, key and `created`, the phone's upload and the computer's own are two versions of one entry, whichever comes first.
+- *24 hours only as a fallback.* A computer that adds itself waits like any device without a confirmation, since the post office cannot tell it from a thief who has the root. The phone that holds the pending certificate ends the wait.
+- *No clock of the computer.* The clock of a computer can be hours off, so the setup is checked without it.
 
 **Bad items are skipped.** A batch that ended the session at a malformed item would stop synchronisation with that device for good, because the next session sends the same item again. Skipping it loses only that item, and the local report makes the bug visible.
 
@@ -945,7 +1087,6 @@ Once a letter shows on one device, it shows on all of them as soon as they have 
 
 Open items:
 
-- Wired Ethernet on computers (section 4.3).
 - Integer map keys to save space, together with PROTOCOL.md.
 
 Future work:
