@@ -293,7 +293,7 @@ func (s *sim) step() {
 	now := s.clock(d)
 	addr := pick(r, poolAddr)
 	fp := simKey(addr, r.IntN(4))
-	switch op := r.IntN(23); op {
+	switch op := r.IntN(24); op {
 	case 0, 1, 2:
 		var id EnvelopeID
 		if r.IntN(4) == 0 || s.nextEnv == 0 {
@@ -430,6 +430,12 @@ func (s *sim) step() {
 		// The delivery hour of this device comes.
 		d.Deliver(0, afterEveryLetter)
 		s.logf("d%d delivery hour", di)
+	case 23:
+		// A code or a link names another key for the address than the
+		// lookup it starts returns, fp (SYNC.md 6.6).
+		d.Mismatch(now, addr, fp)
+		s.decide(d, &event{kind: "key", addr: addr, value: "doubt", fp: fp, owner: true})
+		s.logf("d%d: a code or a link for %s names another key than %x", di, addr, fp[:2])
 	case 20, 21, 22:
 		b := s.devs[r.IntN(len(s.devs))]
 		if b != d {
@@ -621,6 +627,12 @@ func (s *sim) checkLaterWins() {
 			case "refuse":
 				if cv.Keys[h] != StatusRefused {
 					s.fail("%s: key %.8s is %s, the last decision refused it", addr, h, cv.Keys[h])
+				}
+			case "doubt":
+				// A key a code or a link contradicted after every
+				// decision is never current.
+				if cv.Current == h {
+					s.fail("%s: key %.8s is current, a code or a link contradicted it last", addr, h)
 				}
 			}
 		}

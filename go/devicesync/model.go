@@ -209,6 +209,12 @@ type KeyEntry struct {
 	// Invite is the latest time the owner opened an invitation link that
 	// names this key.
 	Invite *Stamp
+	// Contradicted is the latest code or link the owner opened that named
+	// another key for the address while a lookup of the address returned
+	// this one. It comes with Look. While it is later than the verdict and
+	// the latest comparison by the code, the key is doubted: never current,
+	// and it waits for the owner's decision (SYNC.md 7.2).
+	Contradicted *Stamp
 	// Verdict is the owner's decision about the key.
 	Verdict *Decision
 	Ext     Ext
@@ -223,14 +229,15 @@ func (k *KeyEntry) clone() *KeyEntry {
 
 func joinKey(a, b *KeyEntry) *KeyEntry {
 	return &KeyEntry{
-		Mail:      joinMail(a.Mail, b.Mail),
-		Look:      minStamp(a.Look, b.Look),
-		Found:     maxStampPtr(a.Found, b.Found),
-		Person:    maxStampPtr(a.Person, b.Person),
-		Overruled: maxStampPtr(a.Overruled, b.Overruled),
-		Invite:    maxStampPtr(a.Invite, b.Invite),
-		Verdict:   joinDecision(a.Verdict, b.Verdict, verdictStrength),
-		Ext:       joinExt(a.Ext, b.Ext),
+		Mail:         joinMail(a.Mail, b.Mail),
+		Look:         minStamp(a.Look, b.Look),
+		Found:        maxStampPtr(a.Found, b.Found),
+		Person:       maxStampPtr(a.Person, b.Person),
+		Overruled:    maxStampPtr(a.Overruled, b.Overruled),
+		Invite:       maxStampPtr(a.Invite, b.Invite),
+		Contradicted: maxStampPtr(a.Contradicted, b.Contradicted),
+		Verdict:      joinDecision(a.Verdict, b.Verdict, verdictStrength),
+		Ext:          joinExt(a.Ext, b.Ext),
 	}
 }
 
@@ -241,7 +248,7 @@ func (k *KeyEntry) scanCounts() bool {
 }
 
 func (k *KeyEntry) maxStamp() Stamp {
-	m := max(ptrStamp(k.Look), ptrStamp(k.Found), ptrStamp(k.Person), ptrStamp(k.Overruled), ptrStamp(k.Invite), k.Verdict.stamp(), k.Ext.maxStamp())
+	m := max(ptrStamp(k.Look), ptrStamp(k.Found), ptrStamp(k.Person), ptrStamp(k.Overruled), ptrStamp(k.Invite), ptrStamp(k.Contradicted), k.Verdict.stamp(), k.Ext.maxStamp())
 	if k.Mail != nil {
 		m = max(m, k.Mail.T)
 	}

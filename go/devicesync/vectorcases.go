@@ -1147,6 +1147,7 @@ func fullState() *State {
 	r.SetSchedule(tick(), Twice(480, 1140))
 	r.SetExt(tick(), vB, "x_color", "blue")
 	r.SetRelation(tick(), "dora@mail.example", RelationBlocked)
+	r.Mismatch(tick(), vC, VectorKey("K1"))
 	s := r.State
 	s.Others[OtherKey{Kind: "reminder", ID: string(enc(uint64(7)))}] = Ext{"text": {T: tick(), V: enc("call")}}
 	return s
@@ -1159,9 +1160,9 @@ func BuildVectors() *Vectors {
 	for _, l := range vectorKeyLabels {
 		v.Keys[l] = VectorKey(l)
 	}
-	v.Merge = append(append(mergeCases(), moveMerges()...), blockMerges()...)
-	v.Scenarios = append(append(append(scenarios(), randomScenarios()...), moveScenarios()...), blockScenarios()...)
-	v.Decoding = append(append(decodingCases(), scheduleDecoding()...), moveDecoding()...)
+	v.Merge = append(append(append(mergeCases(), moveMerges()...), blockMerges()...), doubtMerges()...)
+	v.Scenarios = append(append(append(append(scenarios(), randomScenarios()...), moveScenarios()...), blockScenarios()...), doubtScenarios()...)
+	v.Decoding = append(append(append(decodingCases(), scheduleDecoding()...), moveDecoding()...), doubtDecoding()...)
 	v.Schedule = scheduleVectors()
 	v.Transport = BuildTransportVector()
 	v.Content = BuildContentVectors()

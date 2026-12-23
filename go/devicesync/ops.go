@@ -275,6 +275,22 @@ func (r *Replica) LookUp(now Stamp, address string, fp Fingerprint) {
 	r.apply(one(address, keyOnly(fp, &KeyEntry{Look: stampPtr(t)})))
 }
 
+// Mismatch records that a code or a link named a key for the address that
+// the lookup it started did not return: the lookup returned fp instead
+// (SYNC.md 6.6). The device writes the lookup and contradicted on fp,
+// and nothing of the code or the link: anyone can make one that names an
+// address with another person's key. fp is then doubted on every device
+// until the owner trusts or refuses it, keeps another key, or compares fp
+// by the code. A link or a code kept on the device while it was offline
+// is looked up, and this written, once the device can look the address up.
+func (r *Replica) Mismatch(now Stamp, address string, fp Fingerprint) {
+	t := r.Stamp(now)
+	if !r.mayRecord(address, fp) {
+		return
+	}
+	r.apply(one(address, keyOnly(fp, &KeyEntry{Look: stampPtr(t), Contradicted: stampPtr(t)})))
+}
+
 // FindPerson records where a person is now: a check found address alive
 // under the identity key fp (SYNC.md 6.8), also when the check found the
 // person still at the present address. It writes nothing unless fp is the
@@ -389,7 +405,8 @@ func (r *Replica) RefuseKey(now Stamp, address string, fp Fingerprint) {
 // ScanInPerson is the owner comparing fp with the contact by the code: the
 // safety code, or an invitation link marked as shown in a QR code
 // (OpenLink). It settles every key toward fp, also a key refused before.
-// The code names the address and the key.
+// The code names the address and the key, and a lookup of the address
+// returned fp; if it returned another key, the device writes Mismatch.
 func (r *Replica) ScanInPerson(now Stamp, address string, fp Fingerprint) {
 	r.settle(r.Stamp(now), address, fp, true)
 }

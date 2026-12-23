@@ -1,5 +1,5 @@
 {
-  "description": "SYNC.md 11: replay the steps on fresh devices; every expect step records that device's encoded state and view. A receive step with hidden false means the letter arrived and its delivery hour has come.",
+  "description": "SYNC.md 11: replay the steps on fresh devices; every expect step records that device's encoded state and view. A receive step with hidden false means the letter arrived and its delivery hour has come. A scan or open_invitation step with lookup starts a lookup of the address that returns the key lookup: if it is not key, the device writes the mismatch of SYNC.md 6.6 (the lookup and contradicted on that key) and nothing of the code or link; if it is key, it writes the lookup and then the code or link.",
   "keys": {
     "F1": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
     "F2": "a7b62dd6b17293de3eca351aa2e5a0d6a6c4be4da1827a94e07bdc62499e6b3a",
@@ -27457,6 +27457,3000 @@
                 "opened": false,
                 "warning": false,
                 "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-a-link-that-names-another-key",
+      "covers": "6.6 a code or a link; 7.2 doubted",
+      "notes": "The owner opens Xenia's invitation link, without the QR mark, on the phone. It names F1, but the lookup of her address returns K1. The phone writes the lookup and contradicted on K1, and nothing of the link: no F1, no answer token, no contact. On both devices the contact has no current key and K1 waits with the warning: the contact awaits the owner's decision, and no letter is sealed for K1 until then.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c50006c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c50006c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-a-link-kept-offline",
+      "covers": "6.6 a code or a link; 7.2 doubted",
+      "notes": "The owner added Xenia on the phone: the lookup returned K1, trusted on first use, and her letter L1 reached the Mac, in Requests without a warning. Later the phone, offline, opens an invitation link that names F1 and keeps it; nothing is written yet. Once it can look the address up, the lookup still returns K1, and only then the phone writes contradicted on K1, with the stamp of that time: the open_invitation step is the lookup. It writes nothing of the link: no answer token, and Xenia does not become a contact. From then on K1 is doubted on both devices, and L1 shows the warning.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "lookup",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "receive",
+          "device": 1,
+          "now": 1800000060000,
+          "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"xenia@mail.example\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e', \"content\": h'af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3', \"written\": 1800000000}"
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": false,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a26468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": false,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000120000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185e24c0",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185e24c0",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-a-forged-link-makes-no-contact",
+      "covers": "6.6 a code or a link; 7.2 doubted",
+      "notes": "Bob wrote the owner a request, signed by his key K3, and the owner declined him. Then Bob sends a link he made: it names his own address with Xenia's key F1. The owner opens it on the phone, and the lookup of Bob's address returns K3. The phone writes the lookup and contradicted on K3, and nothing of the link: no answer token, and Bob stays declined, on both devices. K3 waits with the warning, and Bob's next letter waits in Requests with it. When the owner trusts K3, the warning goes, and Bob is still declined: his letter stays in Requests, without a warning.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "receive",
+          "device": 0,
+          "now": 1800000000000,
+          "id": "292564c3281d5a68b2b2f9b63168e02b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d6a626f6240622e746573746473697a651903ea6474797065666c65747465726673656e646572582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f67636f6e74656e745820ba3029f085bb0c6d77985d17cd0df96d2af2195c6623be3d20029e61387c0b6d677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"bob@b.test\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f', \"content\": h'ba3029f085bb0c6d77985d17cd0df96d2af2195c6623be3d20029e61387c0b6d', \"written\": 1800000000}"
+        },
+        {
+          "op": "relation",
+          "device": 0,
+          "now": 1800000060000,
+          "address": "bob@b.test",
+          "relation": "declined"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000120000,
+          "address": "bob@b.test",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "e2e80aa5416db7061aac0507c49ecb7d",
+          "lookup": "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f"
+        },
+        {
+          "op": "receive",
+          "device": 1,
+          "now": 1800000180000,
+          "id": "a028a71b3620c9f7cc43f67d53997d20",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d6a626f6240622e746573746473697a651903ea6474797065666c65747465726673656e646572582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f67636f6e74656e745820f86af8548002f435aa039d51cb88d188d07b00b7dd49fee7b9e14af3ab69e4b0677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"bob@b.test\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f', \"content\": h'f86af8548002f435aa039d51cb88d188d07b00b7dd49fee7b9e14af3ab69e4b0', \"written\": 1800000000}"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "relation": "declined",
+                "current": "",
+                "warning": true,
+                "keys": {
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": "",
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "pending"
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "292564c3281d5a68b2b2f9b63168e02b",
+                "absent": true
+              },
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7383a362696450292564c3281d5a68b2b2f9b63168e02b646b696e64666c65747465726576616c7565a16764656c65746564f5a362696450a028a71b3620c9f7cc43f67d53997d20646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d6a626f6240622e746573746473697a651903ea6474797065666c65747465726673656e646572582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f67636f6e74656e745820f86af8548002f435aa039d51cb88d188d07b00b7dd49fee7b9e14af3ab69e4b0677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185f0f20a36269646a626f6240622e74657374646b696e6467636f6e746163746576616c7565a2646b657973a1582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029fa3646c6f6f6b1b000001a3185e24c0646d61696c821b000001a3185c500050292564c3281d5a68b2b2f9b63168e02b6c636f6e7472616469637465641b000001a3185e24c06872656c6174696f6e821b000001a3185d3a60686465636c696e6564",
+          "view": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "former_addresses": [],
+                "name": "",
+                "relation": "declined",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f"
+                ],
+                "warning": true,
+                "keys": {
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "relation": "declined",
+                "current": "",
+                "warning": true,
+                "keys": {
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": "",
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "pending"
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "292564c3281d5a68b2b2f9b63168e02b",
+                "absent": true
+              },
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7383a362696450292564c3281d5a68b2b2f9b63168e02b646b696e64666c65747465726576616c7565a16764656c65746564f5a362696450a028a71b3620c9f7cc43f67d53997d20646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d6a626f6240622e746573746473697a651903ea6474797065666c65747465726673656e646572582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f67636f6e74656e745820f86af8548002f435aa039d51cb88d188d07b00b7dd49fee7b9e14af3ab69e4b0677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185f0f20a36269646a626f6240622e74657374646b696e6467636f6e746163746576616c7565a2646b657973a1582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029fa3646c6f6f6b1b000001a3185e24c0646d61696c821b000001a3185c500050292564c3281d5a68b2b2f9b63168e02b6c636f6e7472616469637465641b000001a3185e24c06872656c6174696f6e821b000001a3185d3a60686465636c696e6564",
+          "view": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "former_addresses": [],
+                "name": "",
+                "relation": "declined",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f"
+                ],
+                "warning": true,
+                "keys": {
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "trust",
+          "device": 1,
+          "now": 1800000240000,
+          "address": "bob@b.test",
+          "key": "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "relation": "declined",
+                "current": "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f",
+                "warning": false,
+                "keys": {
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": "",
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "current"
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "warning": false,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7383a362696450292564c3281d5a68b2b2f9b63168e02b646b696e64666c65747465726576616c7565a16764656c65746564f5a362696450a028a71b3620c9f7cc43f67d53997d20646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d6a626f6240622e746573746473697a651903ea6474797065666c65747465726673656e646572582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f67636f6e74656e745820f86af8548002f435aa039d51cb88d188d07b00b7dd49fee7b9e14af3ab69e4b0677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185f0f20a36269646a626f6240622e74657374646b696e6467636f6e746163746576616c7565a2646b657973a1582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029fa4646c6f6f6b1b000001a3185e24c0646d61696c821b000001a3185c500050292564c3281d5a68b2b2f9b63168e02b6776657264696374821b000001a3185ff980666163636570746c636f6e7472616469637465641b000001a3185e24c06872656c6174696f6e821b000001a3185d3a60686465636c696e6564",
+          "view": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "former_addresses": [],
+                "name": "",
+                "relation": "declined",
+                "current": "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "opened": false,
+                "warning": false,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "relation": "declined",
+                "current": "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f",
+                "warning": false,
+                "keys": {
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": "",
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "current"
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "warning": false,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7383a362696450292564c3281d5a68b2b2f9b63168e02b646b696e64666c65747465726576616c7565a16764656c65746564f5a362696450a028a71b3620c9f7cc43f67d53997d20646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d6a626f6240622e746573746473697a651903ea6474797065666c65747465726673656e646572582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f67636f6e74656e745820f86af8548002f435aa039d51cb88d188d07b00b7dd49fee7b9e14af3ab69e4b0677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185f0f20a36269646a626f6240622e74657374646b696e6467636f6e746163746576616c7565a2646b657973a1582073f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029fa4646c6f6f6b1b000001a3185e24c0646d61696c821b000001a3185c500050292564c3281d5a68b2b2f9b63168e02b6776657264696374821b000001a3185ff980666163636570746c636f6e7472616469637465641b000001a3185e24c06872656c6174696f6e821b000001a3185d3a60686465636c696e6564",
+          "view": {
+            "contacts": [
+              {
+                "address": "bob@b.test",
+                "former_addresses": [],
+                "name": "",
+                "relation": "declined",
+                "current": "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "73f8770eaaef5098f29a00cc3d5efc0d64788ceda06909237da2dcfd0e59029f": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "a028a71b3620c9f7cc43f67d53997d20",
+                "section": "requests",
+                "opened": false,
+                "warning": false,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-a-letter-of-the-doubted-key-stays-in-requests",
+      "covers": "7.3 trusted; 7.2 doubted",
+      "notes": "After the mismatch on the phone, Xenia's letter L1, signed by K1, comes to the Mac. It shows in Requests with the warning and without photos on both devices, and it stays there after the owner accepts Xenia: a letter signed by a doubted key is not trusted, also from a contact.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "receive",
+          "device": 1,
+          "now": 1800000060000,
+          "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"xenia@mail.example\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e', \"content\": h'af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3', \"written\": 1800000000}"
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a26468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "relation",
+          "device": 1,
+          "now": 1800000120000,
+          "address": "xenia@mail.example",
+          "relation": "contact"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-trusting-the-key-clears-it",
+      "covers": "6.6 trust; 7.2 doubted",
+      "notes": "As in doubt-a-letter-of-the-doubted-key-stays-in-requests. Then the owner trusts K1 on the Mac: its accept is later than contradicted, so K1 is current again on both devices, nothing waits, and L1 moves to the Mailbox with photos.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "receive",
+          "device": 1,
+          "now": 1800000060000,
+          "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"xenia@mail.example\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e', \"content\": h'af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3', \"written\": 1800000000}"
+        },
+        {
+          "op": "relation",
+          "device": 1,
+          "now": 1800000120000,
+          "address": "xenia@mail.example",
+          "relation": "contact"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "trust",
+          "device": 1,
+          "now": 1800000180000,
+          "address": "xenia@mail.example",
+          "key": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "warning": false,
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185f0f20666163636570746c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "warning": false,
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185f0f20666163636570746c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-comparing-the-key-clears-it",
+      "covers": "6.6 compare by the code; 7.2 doubted",
+      "notes": "The safety code the owner compares on the phone names F1, but the lookup returns K1: K1 is doubted, and Xenia's letter L1, signed by K1, waits in Requests with the warning. Later Xenia shows the QR code of her app, which the Mac opens: it names K1, and the lookup returns K1, so the Mac writes the lookup and then the comparison, and makes Xenia a contact. The comparison is later than contradicted: K1 is current and verified on both devices, nothing waits, and L1 is in the Mailbox.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "scan",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "receive",
+          "device": 1,
+          "now": 1800000060000,
+          "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"xenia@mail.example\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e', \"content\": h'af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3', \"written\": 1800000000}"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "open_invitation",
+          "device": 1,
+          "now": 1800000120000,
+          "address": "xenia@mail.example",
+          "key": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "qr": true,
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "relation",
+          "device": 1,
+          "now": 1800000180000,
+          "address": "xenia@mail.example",
+          "relation": "contact"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "verified": true,
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a3646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea5646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b66706572736f6e1b000001a3185e24c16776657264696374821b000001a3185e24c1666163636570746c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185f0f2067636f6e746163746c616e737765725f746f6b656e821b000001a3185e24c15078f8e2e29b4b64b25e8734b1feb84a5b",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": true,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "verified": true,
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a3646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea5646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b66706572736f6e1b000001a3185e24c16776657264696374821b000001a3185e24c1666163636570746c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185f0f2067636f6e746163746c616e737765725f746f6b656e821b000001a3185e24c15078f8e2e29b4b64b25e8734b1feb84a5b",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": true,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-refusing-the-key",
+      "covers": "6.6 refuse; 7.2 doubted",
+      "notes": "As in doubt-a-letter-of-the-doubted-key-stays-in-requests. Then the owner refuses K1 on the Mac. K1 is refused on both devices and the warning goes: the contact has no current key and no key that waits. L1, signed by K1, stays in Requests with the warning.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "receive",
+          "device": 1,
+          "now": 1800000060000,
+          "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"xenia@mail.example\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e', \"content\": h'af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3', \"written\": 1800000000}"
+        },
+        {
+          "op": "relation",
+          "device": 1,
+          "now": 1800000120000,
+          "address": "xenia@mail.example",
+          "relation": "contact"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea3646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "refuse",
+          "device": 1,
+          "now": 1800000180000,
+          "address": "xenia@mail.example",
+          "key": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185f0f20667265667573656c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185d3a60a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185c5000646d61696c821b000001a3185d3a60501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185f0f20667265667573656c636f6e7472616469637465641b000001a3185c50006872656c6174696f6e821b000001a3185e24c067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-a-later-comparison-of-another-key-settles-it",
+      "covers": "7.2 rule S; 7.2 doubted",
+      "notes": "The phone casts doubt on K1: a link names F1, and the lookup returns K1. The Mac, before it synchronises, compares Xenia's key R by the code, and the lookup it starts returns R. Merged, K1 was seen before the comparison, and contradicted is not activity, so rule S settles K1: it is refused, and R is current and verified with nothing waiting, on both devices.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "open_invitation",
+          "device": 0,
+          "now": 1800000000000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c50006c636f6e7472616469637465641b000001a3185c5000",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "scan",
+          "device": 1,
+          "now": 1800000060000,
+          "address": "xenia@mail.example",
+          "key": "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6",
+          "lookup": "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "current": "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6",
+                "verified": true,
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": "",
+                  "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6": "current"
+                }
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c50006c636f6e7472616469637465641b000001a3185c5000582058a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6a3646c6f6f6b1b000001a3185d3a6066706572736f6e1b000001a3185d3a616776657264696374821b000001a3185d3a6166616363657074",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6",
+                "awaiting": false,
+                "verified": true,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused",
+                  "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "current": "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6",
+                "verified": true,
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": "",
+                  "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6": "current"
+                }
+              }
+            ]
+          },
+          "state": "a2617601656974656d7381a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a1646b657973a258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646c6f6f6b1b000001a3185c50006c636f6e7472616469637465641b000001a3185c5000582058a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6a3646c6f6f6b1b000001a3185d3a6066706572736f6e1b000001a3185d3a616776657264696374821b000001a3185d3a6166616363657074",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "none",
+                "current": "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6",
+                "awaiting": false,
+                "verified": true,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "refused",
+                  "58a974f49cc5b4104500ced363764193653d5f48563ca0a9db68249a2310eba6": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "doubt-a-key-the-owner-trusted-before",
+      "covers": "7.2 doubted; 7.3 trusted",
+      "notes": "Xenia is a contact and the owner trusted her key K1; her letter L1 is in the Mailbox. On the Mac the owner opens a link with the QR mark that names F1, and the lookup returns K1. Contradicted is later than the owner's trust, so K1 is doubted: on both devices the contact has no current key, K1 waits with the warning, and L1 is in Requests with the warning until the owner decides again. The owner trusts K1 on the phone, and L1 is back in the Mailbox.",
+      "devices": 2,
+      "converge": true,
+      "steps": [
+        {
+          "op": "receive",
+          "device": 0,
+          "now": 1800000000000,
+          "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+          "head": "a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d200",
+          "head_diag": "{\"to\": \"owner@mail.example\", \"from\": \"xenia@mail.example\", \"size\": 1002, \"type\": \"letter\", \"sender\": h'2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e', \"content\": h'af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3', \"written\": 1800000000}"
+        },
+        {
+          "op": "relation",
+          "device": 0,
+          "now": 1800000060000,
+          "address": "xenia@mail.example",
+          "relation": "contact"
+        },
+        {
+          "op": "trust",
+          "device": 0,
+          "now": 1800000120000,
+          "address": "xenia@mail.example",
+          "key": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185c5000a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea2646d61696c821b000001a3185c5000501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185e24c0666163636570746872656c6174696f6e821b000001a3185d3a6067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "open_invitation",
+          "device": 1,
+          "now": 1800000180000,
+          "address": "xenia@mail.example",
+          "key": "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579",
+          "token": "78f8e2e29b4b64b25e8734b1feb84a5b",
+          "qr": true,
+          "lookup": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185c5000a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185f0f20646d61696c821b000001a3185c5000501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185e24c0666163636570746c636f6e7472616469637465641b000001a3185f0f206872656c6174696f6e821b000001a3185d3a6067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "warning": true,
+                "photos": false
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185c5000a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185f0f20646d61696c821b000001a3185c5000501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185e24c0666163636570746c636f6e7472616469637465641b000001a3185f0f206872656c6174696f6e821b000001a3185d3a6067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+                ],
+                "warning": true,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "pending"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "requests",
+                "opened": false,
+                "warning": true,
+                "photos": false,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "trust",
+          "device": 0,
+          "now": 1800000240000,
+          "address": "xenia@mail.example",
+          "key": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e"
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "sync",
+          "device": 1,
+          "from": 0
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "sync",
+          "device": 0,
+          "from": 1
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "deliver",
+          "device": 0
+        },
+        {
+          "op": "expect",
+          "device": 0,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185c5000a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185f0f20646d61696c821b000001a3185c5000501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185ff980666163636570746c636f6e7472616469637465641b000001a3185f0f206872656c6174696f6e821b000001a3185d3a6067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
+                "earlier_copy": false,
+                "may_have_arrived": false
+              }
+            ],
+            "devices": [],
+            "schedule": null,
+            "own_addresses": []
+          }
+        },
+        {
+          "op": "deliver",
+          "device": 1
+        },
+        {
+          "op": "expect",
+          "device": 1,
+          "must": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current",
+                  "4010b8066a09e50a7d54cdb48fe81e20795767a199c3bfbe69dab20088eba579": ""
+                }
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "photos": true
+              }
+            ]
+          },
+          "state": "a2617601656974656d7382a3626964501a769a14a5445fe9b6114e6ee70b6f6b646b696e64666c65747465726576616c7565a36468656164a762746f726f776e6572406d61696c2e6578616d706c656466726f6d7278656e6961406d61696c2e6578616d706c656473697a651903ea6474797065666c65747465726673656e64657258202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e67636f6e74656e745820af97aa244f507e0e3fc838803f53ab71d541c33da008a3839e281d2c61ff37d3677772697474656e1a6b49d2006573686f776ef56872656365697665641b000001a3185c5000a36269647278656e6961406d61696c2e6578616d706c65646b696e6467636f6e746163746576616c7565a2646b657973a158202818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141ea4646c6f6f6b1b000001a3185f0f20646d61696c821b000001a3185c5000501a769a14a5445fe9b6114e6ee70b6f6b6776657264696374821b000001a3185ff980666163636570746c636f6e7472616469637465641b000001a3185f0f206872656c6174696f6e821b000001a3185d3a6067636f6e74616374",
+          "view": {
+            "contacts": [
+              {
+                "address": "xenia@mail.example",
+                "former_addresses": [],
+                "name": "",
+                "relation": "contact",
+                "current": "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e",
+                "awaiting": false,
+                "verified": false,
+                "invitation_matched": false,
+                "pending": [],
+                "warning": false,
+                "keys": {
+                  "2818240dc7cc285190d1009c375dd1544d04515b2fe8702d46fc57b4f4a1141e": "current"
+                },
+                "former_email": ""
+              }
+            ],
+            "letters": [
+              {
+                "id": "1a769a14a5445fe9b6114e6ee70b6f6b",
+                "section": "mailbox",
+                "opened": false,
+                "warning": false,
+                "photos": true,
                 "earlier_copy": false,
                 "may_have_arrived": false
               }

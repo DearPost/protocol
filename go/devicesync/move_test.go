@@ -310,14 +310,17 @@ func (s *moveSim) step(mode moveMode) {
 		s.logf("d%d names %s %q", di, p.name, name)
 	case op < 16 && len(list) > 0:
 		// The safety code or the QR code of the person's phone, written
-		// once a lookup of the address returned the key it names.
+		// once a lookup of the address returned the key it names. A
+		// lookup that returns another key casts doubt on that key.
 		key, _, live, ok := s.answer(p.at, mode.lies && r.IntN(4) == 0)
-		if ok && live {
+		switch {
+		case ok && live && key == p.key:
 			d.LookUp(now, p.at, key)
-		}
-		if ok && live && key == p.key {
 			d.ScanInPerson(now, p.at, p.key)
 			s.logf("d%d compares %s in person", di, p.name)
+		case ok && live:
+			d.Mismatch(now, p.at, key)
+			s.logf("d%d: the code of %s names another key than %x", di, p.name, key[:2])
 		}
 	case op < 17 && mode.newKeys:
 		if r.IntN(3) == 0 {

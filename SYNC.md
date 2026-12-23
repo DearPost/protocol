@@ -344,7 +344,7 @@ The owner's decision about a relation or a key is `decision = [stamp, tstr]`. Of
 | Kind of field | Join |
 |---|---|
 | First time (`look`, `created`, `received`) | minimum |
-| Latest time (`found`, `person`, `overruled`, `invite`, `blocked`, `unblocked`, `taken`) | maximum |
+| Latest time (`found`, `person`, `overruled`, `invite`, `contradicted`, `blocked`, `unblocked`, `taken`) | maximum |
 | First letter (`mail`) | minimum by stamp, then by envelope id |
 | Mark (`opened`, `revoked_device`, `earlier_copy`, `may_have_arrived`) | or |
 | Deletion of a letter | absorbing: a deleted letter is a tombstone with nothing else, for good |
@@ -436,6 +436,7 @@ key-entry = {
   ? "person": stamp,               ; the latest comparison of it by the code (the QR code, the safety code)
   ? "overruled": stamp,            ; the latest comparison by the code that the owner overruled after seeing it
   ? "invite": stamp,               ; the latest invitation link the owner opened that names it
+  ? "contradicted": stamp,         ; the latest code or link the owner opened that named another key for this address while a lookup returned this one
   ? "verdict": decision,           ; the owner's decision: "accept", "retire", "refuse"
   * ext
 }
@@ -444,11 +445,13 @@ key-entry = {
 A key entry has these properties, and the joins of section 5.4 keep them:
 
 - Every entry has `mail`, `look` or `verdict`.
-- `found` comes only with `look` and is never earlier than it.
+- `found` and `contradicted` come only with `look` and are never earlier than it.
 - `person` and `invite` come only with a verdict.
 - `overruled` comes only with `person` and is never later than it.
 
 Only a lookup the owner started (writing to the address, adding it as a contact) writes `look`. A fetch of the sender's record to open or check a letter writes nothing: it would show the letter's key on the other devices before their delivery hour (section 7.1). The check that finds where a contact is now writes `look` and `found`, at the time section 6.8 says.
+
+`contradicted` is written with the lookup that a code or a link starts, when the lookup returns another key than the one they name (section 6.6); while it is later than the owner's decisions about the key, the key is doubted (section 7.2). A device of an earlier version does not know it, and it is not a register (section 8.2): that device does not decode a contact item that carries it and skips the whole item (section 4.5), so until it is updated it gets no later change to that address through sync.
 
 ### 6.4. Recording keys
 
@@ -485,6 +488,7 @@ With one address all of these are the same.
 |---|---|---|
 | Letter fetched from the post office | own | the letter's `head` and `received = t`; for type `letter` with a sender: the key's `mail = [t, id]` (section 6.4), and a claim if it answers an invitation (section 6.5) |
 | A lookup the owner started returns a key | own | `look = t` (sections 6.3, 6.4) |
+| The lookup that a code or a link starts returns another key K than they name (below) | own | K: `look = t`, `contradicted = t` (section 6.4 bounds it like a lookup) |
 | A check finds a contact at an address | own | the current key: `look = t`, `found = t` (section 6.8) |
 | Owner trusts key K | every | K: `verdict = accept@t`; every other visible key: if current, `retire@t`, if pending, `refuse@t`, each with *against* (below) |
 | Owner keeps the current key | every | the same, for the current key |
@@ -509,7 +513,7 @@ With one address all of these are the same.
 
 *Against* a key: a decision against key K (retire or refuse) also writes `person = p` and `overruled = p`, where `p` is the latest comparison of K by the code the device holds, if any. The owner saw that comparison when deciding against K, so the decision overrules it; a comparison the device had not seen stays in force (section 7.2).
 
-*A code or a link.* A safety code and an invitation link name an address and a key, and anyone can make one that names their own address with another person's key. So the device first looks the address up. Only if the lookup returns the key named does it write the comparison or the link, after the lookup's `look`. If it returns another key, the device writes that lookup like any other, writes nothing of the code or link, and tells the owner that they do not match. Offline, it keeps the code or link on the device until it can look the address up.
+*A code or a link.* A safety code and an invitation link name an address and a key, and anyone can make one that names their own address with another person's key. So the device first looks the address up. Only if the lookup returns the key named does it write the comparison or the link, after the lookup's `look`. If it returns another key K, the device writes that lookup with `contradicted = t` on K, and nothing of the code or link: no comparison, no `invite`, no `answer_token`, and the app does not make the person a contact. K is then doubted (section 7.2): unless the owner already refused or retired it, K is pending, and every device that shows the contact shows the warning and asks whether to trust K. No letter is sealed for K while it is doubted: until the owner trusts or refuses K, keeps another key, or compares a key by the code. Nothing of the code or link is written because nothing confirms it: anyone can make one that names an address with another key, for example their own address with the key of a person the owner trusts. Making such an address a contact would undo the owner's decline of it, and the link's token, sent with the owner's first letter, would reach whoever holds K, who could answer the person's invitation with it. Once the owner trusts K, their first letter makes the person a contact, as any first letter does. Offline, the device keeps the code or link until it can look the address up, and then writes the lookup, and the comparison, the link or `contradicted`, at that time.
 
 *The QR mark.* What opening an invitation link does depends only on the link, not on how it reached the app: the app's camera, the phone's camera, a picture and text all open the same link. A link with the QR mark ([PROTOCOL.md section 7.5](PROTOCOL.md#75-invitations)) is the one the person's app shows as a QR code on its screen, and opening it compares the key by the code. A link without it, sent with Invite, only invites: it vouches for the key (`invite`), and if the contact has another key the owner trusts, one of the two waits with the warning until the owner chooses (section 7.2).
 
@@ -706,18 +710,22 @@ For a contact, with the joined facts of its addresses (section 6.8), after leavi
    - `K` is **vouched** if its comparison counts (below), it has `invite`, or a valid claim names it; **invited** if it has `invite` or a valid claim;
    - its **first sight** is the earliest of `mail`, `look` and the stamps of valid claims naming it;
    - its **activity** is the latest of `mail`, `look`, `person`, `invite`, its verdict's stamp if the verdict is `accept`, and the stamps and `created` of valid claims naming it. A refusal or a retirement says nothing new about the key, so it does not lift a key out of an earlier comparison's reach.
+   - `K` is **doubted** while its `contradicted` is later than its verdict's stamp, if it has a verdict, and later than its `person`, if it has one: a code or a link named another key for the address after the owner's last decision about `K` and its last comparison by the code. `contradicted` is not activity, so a later comparison of another key settles `K` by rule S as before.
    - Its comparison **counts** when it has `person` and either no `overruled` or `person` > `overruled`.
 4. **The latest comparison.** `T_scan` is the largest `person` of any key, counted or overruled (0 if none).
 5. **Status of each key:**
    1. a key whose activity is earlier than `T_scan` is **settled** (step 6); a compared key's activity is never earlier than its comparison;
    2. else a key whose comparison counts is **positive**: a comparison by the code is kept against every decision that did not see it;
    3. else, by its verdict: `accept` → positive; `retire` → **retired** (since the verdict's stamp); `refuse` → **refused**;
-   4. else a key with a first sight is **unvetted**; any other key has no status.
+   4. else a key with a first sight is **unvetted**; any other key has no status;
+   5. a key that is positive or unvetted by 2 to 4 and doubted is **doubted** instead. A doubt only takes trust away: a key the owner refused or retired, or that rule S settled, stays so.
 6. **Rule S, the comparison settles what came before it.** Of the settled keys: one with verdict `retire` stays retired (since the verdict's stamp); one with verdict `accept` is retired (since `T_scan`); every other one is refused. So once the owner compares a key by the code, every key that came before it is decided as the devices showed it then, and nothing from before warns again.
 7. **First use.** Of a list of keys, the one first seen earliest (ties: the smaller fingerprint).
-8. **Current key.** If there are positive keys, the current key is one whose comparison counts before any other, then a vouched one before an unvouched one, then the one with the later verdict stamp, then the larger fingerprint. Otherwise the current key is the first use among the unvetted keys.
-9. **Pending** are the other positive keys and the unvetted keys other than the current one. A **warning** shows exactly while a key is pending.
+8. **Current key.** A doubted key is never current. If there are positive keys, the current key is one whose comparison counts before any other, then a vouched one before an unvouched one, then the one with the later verdict stamp, then the larger fingerprint. Otherwise the current key is the first use among the unvetted keys.
+9. **Pending** are the other positive keys, the unvetted keys other than the current one, and the doubted keys. A **warning** shows exactly while a key is pending.
 10. The view also shows: **awaiting** (the current key has no first sight yet: known only from a code or a link), **verified** (the current key's comparison counts), **invitation matched** (the current key is invited), and the old email address of the first valid claim (step 1) that has one.
+
+A contact with no current key and a pending key is **awaiting a decision**: only a doubted key can wait without a current key, and a contact whose only key is doubted has no current key and that one pending key. This is not awaiting in the sense of step 10, where the current key is known only from a code or a link. A client MUST NOT seal a letter for a doubted key; it shows the warning and asks the owner whether to trust the key (section 6.6), and the owner's letter waits until they decide.
 
 A contact shows when it has a key with a status, a relation, a name or an answer token. It shows once, at its present address, with its former addresses. While letters are held, a device may know a contact's name from another device but not yet the key that connects two addresses; what it shows then comes together at its delivery hour.
 
@@ -736,7 +744,7 @@ A letter is shown when the device holds its head and content, it is not deleted,
 
 The sender is a contact when the contact of the letter's address has the relation `contact` apart from blocks (section 7.2).
 
-A letter is **trusted** when it has a sender, it is not `revoked_device`, and its sender key is the current key of the contact that its address belongs to, or a retired key and the letter's `received` is not later than the time the key was retired (step 5 and 6 of section 7.2). A letter that a key the owner moved away from signs afterwards therefore never reaches the Mailbox.
+A letter is **trusted** when it has a sender, it is not `revoked_device`, and its sender key is the current key of the contact that its address belongs to, or a retired key and the letter's `received` is not later than the time the key was retired (step 5 and 6 of section 7.2). A letter that a key the owner moved away from signs afterwards therefore never reaches the Mailbox, and a letter signed by a doubted key is in Requests with the warning, also from a contact, until the owner decides about the key.
 
 **Blocks.** The **letters of a person** are the letters of type `letter` and `old-email` from one of their addresses and, while they are blocked, the letters of type `letter` that are not trusted and are signed by one of their blocked keys (section 6.8). A returned letter is no one's. A letter of a blocked person shows only if its section apart from blocks is the Mailbox or Old Email and its `received` is earlier than the time of the block (section 7.2); otherwise it is not shown. So a block keeps where they were the letters that came before it, old email too, which the post office's block list does not cover, and nothing that comes later shows. The rule uses two facts, so every device places every letter the same, in any order of merges and with any clocks: every letter the device held when the owner blocked, shown or held, has the earlier stamp, and every letter a device stores after it has the block has the later one (section 5.1). A letter that another own device stored concurrently, without knowing of the block, is placed by its stamp.
 
@@ -749,7 +757,7 @@ A letter is **trusted** when it has a sender, it is not `revoked_device`, and it
 Every state, merged or not, with any set of held letters, keeps these. `devicesync.CheckInvariants` checks them; the simulations in `sim_test.go` and `move_test.go` check them after every step of random runs on two to six devices with skewed clocks.
 
 1. A positive key whose comparison counts never waits while a key whose comparison does not count is current, and a vouched positive key never waits while a key nobody vouched for is current.
-2. If nothing happened after the latest comparison by the code and it counts, its key is current and verified, and nothing waits.
+2. If nothing happened after the latest comparison by the code, not even a code or a link that named another key for its key's address, and it counts, its key is current and verified, and nothing waits.
 3. A key whose comparison counts is never refused or retired, unless a later comparison of another key settled it.
 4. A block holds until a decision that saw it, accepting or unblocking the person, lifts it; an invitation answer or a decline never lifts it.
 5. A warning shows exactly while a key is pending; the current key is never pending.
@@ -757,6 +765,7 @@ Every state, merged or not, with any set of held letters, keeps these. `devicesy
 7. Every address is in exactly one contact, and an address joins others only through a key trusted at both. A contact is shown at an address where its current key was seen, if there is one. A key the owner refused or retired at an address where it was seen is not current at another contact where it was first seen later, unless the owner decided for it there.
 8. A letter of a blocked person shows only in the Mailbox or Old Email, and only if it was received before the block. A letter signed by a blocked key never shows with a warning: it shows only as a letter that a contact trusts.
 9. A letter of type `letter` without `sender` shows only in Requests, as forged, with the warning and without photos.
+10. A doubted key is never current. It is pending, with the warning, unless the owner refused or retired it, or a later comparison of another key settled it.
 
 ## 8. Encoding
 
@@ -794,7 +803,7 @@ A decoder MUST reject:
 - a verdict other than `accept`, `retire` or `refuse`;
 - a schedule not in one of the three forms of section 6.7;
 - an `unblocked` without `blocked` or later than it;
-- a `found` without `look` or earlier than it;
+- a `found` or a `contradicted` without `look` or earlier than it;
 - a decision, key entry, claim or letter not in the form above.
 
 After decoding, encoding the result MUST give the input byte for byte; a state with the same item twice fails this.
@@ -869,6 +878,7 @@ Counts of map entries are bounded where a device writes them, not when it decode
 The steps of `scenarios.json` are:
 
 - the operations of section 6.6: `relation` accepts (`contact`), declines (`declined`) or blocks (`blocked`) a person, `block_and_delete` and `unblock` are the other decisions about a person, and `open_invitation` opens an invitation link, with the QR mark when the step has `qr`;
+- `scan` (the safety code) and `open_invitation` with `lookup`: the code or link starts a lookup of the address, which returns the key `lookup`. If it is not `key`, the device writes the mismatch of section 6.6 (`look` and `contradicted` on that key) and nothing of the code or link; if it is `key`, it writes the lookup and then the code or link. Without `lookup` the step writes the code or link alone;
 - `found`: a check finds a contact at `address`;
 - `take_address`: the owner changes the address from `left` to `address`;
 - `separate`: the owner says `address` is not the contact's;
@@ -890,6 +900,8 @@ To check another implementation, write its outputs as `results.json` (format in 
 **Comparison by the code.** A merge that lets a scan win by its time, with exceptions about who decided later, loses the scanned key when another device, unaware of the scan, refuses it, above all with skewed clocks. Here a decision against a key records the comparison it overrules (`overruled`), so only a decision that saw the comparison can undo it. That is a fact, not a time comparison, so clock skew cannot change the outcome. A compared key is also current before any key vouched only by an invitation link without the QR mark or an answer: anyone who can send as the address can forge those, while a comparison rests on the code the person showed the owner.
 
 **The QR mark.** The QR code on a person's screen and the link they send with Invite name the same address and key, and people open both the same ways: with the phone's camera, the app's camera, a picture or a tap. So what a link does depends only on the link: the one in the QR code carries the mark and compares the key, the one sent with Invite does not and only invites, and a camera is not needed to compare. The mark is not secret and is not signed: anyone can write it into a link that names their own address with their own key, and the lookup of section 6.6 still keeps a link from naming another person's address. A person who passes on a picture of their own QR code vouches for it as if they showed it, and an owner who opens a marked link someone sent trusts that sender like a person in front of them: a comparison overrides the owner's earlier refusal of the key (Rule S).
+
+**A code or a link that does not match.** When a code or a link names one key for an address and the lookup returns another, either the code or link is wrong or the post office substitutes the key, and the device cannot tell which. Writing only the lookup would leave the post office's key current, trusted on first use without a warning: its letters would count as trusted and the owner's first letter would go to it, so a post office that substitutes the key would undo what the link promises the first letter ([PROTOCOL.md section 7.5](PROTOCOL.md#75-invitations)). Writing the named key would trust what nothing confirms. So the device trusts neither, and the owner decides. The doubt is a fact like the others, the latest time a code or a link contradicted the key, so a decision of the owner after it, on any device, settles it, and so does a later comparison of another key, by rule S. It never brings back a key the owner refused or retired.
 
 **Rule S.** A comparison is the strongest evidence the owner can give, and it is given after looking at the person's phone, so everything before it is decided as the devices showed it at that moment: keys the owner trusted retire with their letters, other earlier keys are refused, and no warning about them returns from a device that synchronises later.
 

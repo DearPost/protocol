@@ -867,7 +867,7 @@ invitation = {
 
 The part after `#` is never sent to a web server. The link in a refusal of old email also names, before the `#`, the language the address's owner chose: `https://dearpost.app/invite?lang=<tag>#<...>` ([section 12.3](#123-recipients)). The page it opens shows the invitation in that language; the language is all that a web server learns from the link. Clients ignore the query.
 
-When the invited person installs a client, the inviter is added to their contacts and the fingerprint protects the first letter against key substitution. The first letter carries `invite_token` inside the ciphertext, so the inviter's client recognises the invited person and places the letter in the Mailbox instead of Requests. Post offices are not involved.
+When the invited person installs a client, the inviter is added to their contacts and the fingerprint protects the first letter against key substitution. If the lookup of the address returns another key, the client adds no contact and keeps no token, neither trusts that key nor seals a letter for it, and asks whether to trust it ([SYNC.md section 6.6](SYNC.md#66-operations)). The first letter carries `invite_token` inside the ciphertext, so the inviter's client recognises the invited person and places the letter in the Mailbox instead of Requests. Post offices are not involved.
 
 A link without a token still adds the inviter to the invited person's contacts and protects the first letter, but the inviter's client cannot recognise who answered.
 

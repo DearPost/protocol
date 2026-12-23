@@ -81,6 +81,9 @@ func randKey(r *rand.Rand) *KeyEntry {
 	if k.Look != nil && r.IntN(4) == 0 {
 		k.Found = stampPtr(*k.Look + Stamp(r.IntN(5)))
 	}
+	if k.Look != nil && r.IntN(4) == 0 {
+		k.Contradicted = stampPtr(*k.Look + Stamp(r.IntN(5)))
+	}
 	if r.IntN(4) == 0 {
 		k.Person = randStampPtr(r)
 	}

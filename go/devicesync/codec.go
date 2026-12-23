@@ -319,7 +319,7 @@ func parseDecision(v any, what string, values ...string) (*Decision, error) {
 	return nil, malformed("%s has the unknown value %q", what, val)
 }
 
-var keyFields = map[string]bool{"mail": true, "look": true, "found": true, "person": true, "overruled": true, "invite": true, "verdict": true}
+var keyFields = map[string]bool{"mail": true, "look": true, "found": true, "person": true, "overruled": true, "invite": true, "contradicted": true, "verdict": true}
 
 func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 	m, err := asFields(v, what)
@@ -342,7 +342,7 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 		}
 		k.Mail = &MailSeen{T: t, Via: via}
 	}
-	for name, dst := range map[string]**Stamp{"look": &k.Look, "found": &k.Found, "person": &k.Person, "overruled": &k.Overruled, "invite": &k.Invite} {
+	for name, dst := range map[string]**Stamp{"look": &k.Look, "found": &k.Found, "person": &k.Person, "overruled": &k.Overruled, "invite": &k.Invite, "contradicted": &k.Contradicted} {
 		if x, ok := m[name]; ok {
 			t, err := asStamp(x, what+"."+name)
 			if err != nil {
@@ -370,6 +370,9 @@ func parseKeyEntry(v any, what string) (*KeyEntry, error) {
 	}
 	if k.Found != nil && (k.Look == nil || *k.Found < *k.Look) {
 		return nil, malformed("%s was found without a lookup", what)
+	}
+	if k.Contradicted != nil && (k.Look == nil || *k.Contradicted < *k.Look) {
+		return nil, malformed("%s was contradicted without a lookup", what)
 	}
 	if k.Mail == nil && k.Look == nil && k.Verdict == nil {
 		return nil, malformed("%s has neither an observation nor a verdict", what)
@@ -914,6 +917,9 @@ func keyValue(k *KeyEntry) map[string]any {
 	}
 	if k.Invite != nil {
 		m["invite"] = uint64(*k.Invite)
+	}
+	if k.Contradicted != nil {
+		m["contradicted"] = uint64(*k.Contradicted)
 	}
 	if k.Verdict != nil {
 		m["verdict"] = decisionValue(k.Verdict)

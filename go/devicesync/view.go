@@ -154,7 +154,7 @@ func (s *State) Filter(vis Visible) *State {
 			if k.Mail != nil && !shown(k.Mail.Via) && !signed[addr][fp] {
 				k.Mail = nil
 			}
-			if k.Mail == nil && k.Look == nil && k.Found == nil && k.Person == nil && k.Invite == nil && k.Verdict == nil && len(k.Ext) == 0 {
+			if k.Mail == nil && k.Look == nil && k.Found == nil && k.Person == nil && k.Invite == nil && k.Contradicted == nil && k.Verdict == nil && len(k.Ext) == 0 {
 				delete(c.Keys, fp)
 			}
 		}
@@ -208,7 +208,11 @@ type keyInfo struct {
 	observed bool
 	first    Stamp
 	activity Stamp
-	status   string // "positive", "unvetted", retired, refused, "" (no status)
+	// doubted: a code or a link named another key for the address after
+	// the owner's last decision about this key and its last comparison by
+	// the code (SYNC.md 7.2).
+	doubted bool
+	status  string // "positive", "unvetted", "doubted", retired, refused, "" (no status)
 	// retiredAt: letters of a retired key received later than this are
 	// not trusted.
 	retiredAt Stamp
@@ -386,6 +390,10 @@ func analyze(s *State, p *people, who *person) *analysis {
 		if e.Look != nil {
 			k.activity = max(k.activity, *e.Look)
 		}
+		// A code or a link that named another key after every decision
+		// about this one and every comparison of it. It is not activity:
+		// a later comparison of another key settles the key as before.
+		k.doubted = e.Contradicted != nil && *e.Contradicted > k.rank && *e.Contradicted > ptrStamp(e.Person)
 
 		switch {
 		case k.activity < scanAt:
@@ -404,17 +412,24 @@ func analyze(s *State, p *people, who *person) *analysis {
 		case k.observed:
 			k.status = "unvetted"
 		}
+		if k.doubted && (k.status == "positive" || k.status == "unvetted") {
+			// It is never current and waits for the owner's decision.
+			// A key the owner refused or moved away from stays so.
+			k.status = "doubted"
+		}
 	}
 
 	settleBeforeScan(infos, scanAt)
 
-	var positives, unvetted []*keyInfo
+	var positives, unvetted, doubted []*keyInfo
 	for _, k := range infos {
 		switch k.status {
 		case "positive":
 			positives = append(positives, k)
 		case "unvetted":
 			unvetted = append(unvetted, k)
+		case "doubted":
+			doubted = append(doubted, k)
 		}
 	}
 	byFP := func(list []*keyInfo) {
@@ -461,6 +476,9 @@ func analyze(s *State, p *people, who *person) *analysis {
 			}
 		}
 	}
+	// A doubted key is never current, and it waits: with no other key, the
+	// contact has no current key and awaits the owner's decision.
+	pending = append(pending, doubted...)
 	byFP(pending)
 
 	statuses := map[Fingerprint]string{}

@@ -29,8 +29,9 @@ func CheckInvariants(state *State, vis Visible) []string {
 				fail(addr, "current key %x beats a better vouched key %x", a.current.fp[:4], k.fp[:4])
 			}
 		}
-		// 2. The latest comparison by the code, if nothing followed it and
-		// it counts, leaves its key current and verified and nothing waits.
+		// 2. The latest comparison by the code, if nothing followed it, not
+		// even a code or a link that named another key, and it counts,
+		// leaves its key current and verified and nothing waits.
 		if a.scanAt > 0 {
 			var compared []*keyInfo
 			later := false
@@ -42,7 +43,7 @@ func CheckInvariants(state *State, vis Visible) []string {
 					later = true
 				}
 			}
-			if len(compared) == 1 && !later && compared[0].activity == a.scanAt && compared[0].entry.scanCounts() {
+			if len(compared) == 1 && !later && compared[0].activity == a.scanAt && compared[0].entry.scanCounts() && !contradictedAfter(compared[0]) {
 				if a.current != compared[0] || !a.view.Verified {
 					fail(addr, "compared key %x is not current and verified", compared[0].fp[:4])
 				}
@@ -83,6 +84,24 @@ func CheckInvariants(state *State, vis Visible) []string {
 		}
 		if v.Current != "" && v.Keys[v.Current] != StatusCurrent {
 			fail(addr, "current key has status %s", v.Keys[v.Current])
+		}
+		// 10. A doubted key is never current. It waits with the warning,
+		// unless the owner refused or retired it before or a later
+		// comparison of another key settled it.
+		for fp, k := range a.infos {
+			if !contradictedAfter(k) {
+				continue
+			}
+			settled := k.activity < a.scanAt
+			decided := (k.verdict == VerdictRefuse || k.verdict == VerdictRetire) && !k.entry.scanCounts()
+			switch st := a.statuses[fp]; {
+			case st == StatusCurrent:
+				fail(addr, "doubted key %x is current", fp[:4])
+			case st == StatusPending:
+			case (st == StatusRefused || st == StatusRetired) && (settled || decided):
+			default:
+				fail(addr, "doubted key %x is %q", fp[:4], st)
+			}
 		}
 	}
 	// 7. An address joins others only through a key that was trusted at it
@@ -160,4 +179,12 @@ func CheckInvariants(state *State, vis Visible) []string {
 		}
 	}
 	return bad
+}
+
+// contradictedAfter tells whether a code or a link named another key for
+// the key's address after the owner's last decision about the key and
+// its last comparison by the code: the key is doubted (SYNC.md 7.2).
+func contradictedAfter(k *keyInfo) bool {
+	c := k.entry.Contradicted
+	return c != nil && *c > k.rank && (k.entry.Person == nil || *c > *k.entry.Person)
 }

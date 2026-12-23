@@ -201,13 +201,19 @@ type Step struct {
 	Hidden   bool         `json:"hidden,omitempty"`
 	// QR: the invitation link of an open_invitation step has the QR mark
 	// (PROTOCOL.md 7.5).
-	QR       bool      `json:"qr,omitempty"`
-	OldEmail string    `json:"old_email,omitempty"`
-	DeviceID *DeviceID `json:"device_id,omitempty"`
-	Schedule *Schedule `json:"schedule,omitempty"`
-	Field    string    `json:"field,omitempty"`
-	Value    HexBytes  `json:"value,omitempty"`
-	Must     *Must     `json:"must,omitempty"`
+	QR bool `json:"qr,omitempty"`
+	// Lookup is the key the lookup of the address returns that a scan or
+	// open_invitation step starts (SYNC.md 6.6). If it is not Key, the
+	// device writes the mismatch and nothing of the code or link; if it is
+	// Key, it writes the lookup and then the code or link. Without it the
+	// step writes the code or link alone.
+	Lookup   *Fingerprint `json:"lookup,omitempty"`
+	OldEmail string       `json:"old_email,omitempty"`
+	DeviceID *DeviceID    `json:"device_id,omitempty"`
+	Schedule *Schedule    `json:"schedule,omitempty"`
+	Field    string       `json:"field,omitempty"`
+	Value    HexBytes     `json:"value,omitempty"`
+	Must     *Must        `json:"must,omitempty"`
 	// Office is the device's clock corrected to its post office's time,
 	// when it differs from the device's own clock now: the step runs at
 	// Now(office, now).
@@ -359,10 +365,21 @@ func RunScenario(c ScenarioCase) ([]Checkpoint, error) {
 			}
 		case "refuse":
 			d.RefuseKey(s.Now, s.Address, key)
-		case "scan":
-			d.ScanInPerson(s.Now, s.Address, key)
-		case "open_invitation":
-			d.OpenLink(s.Now, s.Address, key, s.Token, s.QR)
+		case "scan", "open_invitation":
+			// A code or a link is written only once the lookup it starts
+			// returns the key it names.
+			if s.Lookup != nil && *s.Lookup != key {
+				d.Mismatch(s.Now, s.Address, *s.Lookup)
+				break
+			}
+			if s.Lookup != nil {
+				d.LookUp(s.Now, s.Address, key)
+			}
+			if s.Op == "scan" {
+				d.ScanInPerson(s.Now, s.Address, key)
+			} else {
+				d.OpenLink(s.Now, s.Address, key, s.Token, s.QR)
+			}
 		case "use_answer_token":
 			d.UseAnswerToken(s.Now, s.Address)
 		case "relation":
@@ -657,7 +674,7 @@ func VectorFiles(v *Vectors) map[string][]byte {
 	return map[string][]byte{
 		FileMerge: marshalFile(mergeFile{Description: "SYNC.md 11: decode a and b, merge them, encode the result (merged) and derive the view with the hidden letters not visible (view). keys names the fingerprints used in the notes.",
 			Keys: v.Keys, Cases: v.Merge}),
-		FileScenarios: marshalFile(scenarioFile{Description: "SYNC.md 11: replay the steps on fresh devices; every expect step records that device's encoded state and view. A receive step with hidden false means the letter arrived and its delivery hour has come.",
+		FileScenarios: marshalFile(scenarioFile{Description: "SYNC.md 11: replay the steps on fresh devices; every expect step records that device's encoded state and view. A receive step with hidden false means the letter arrived and its delivery hour has come. A scan or open_invitation step with lookup starts a lookup of the address that returns the key lookup: if it is not key, the device writes the mismatch of SYNC.md 6.6 (the lookup and contradicted on that key) and nothing of the code or link; if it is key, it writes the lookup and then the code or link.",
 			Keys: v.Keys, Cases: v.Scenarios}),
 		FileDecoding: marshalFile(decodingFile{Description: "SYNC.md 8: data must decode as a whole state or as one item (what) when valid is true, and be rejected otherwise.",
 			Cases: v.Decoding}),
