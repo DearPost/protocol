@@ -6594,7 +6594,7 @@
     {
       "name": "refusing-a-compared-key-overrules-the-comparison",
       "covers": "6.6 refuse; 7.2",
-      "notes": "The owner compared K2 in person and later, on the same device, refuses it: the refusal saw the comparison, so it overrules it. K2 is refused on both devices, and K1 is current again.",
+      "notes": "The owner compared K2 in person and later, on the same device, refuses it: the refusal saw the comparison, so it overrules it. K2 is refused on both devices. K1, which the comparison retired, stays retired, so no key is current until the owner chooses one.",
       "devices": 2,
       "steps": [
         {

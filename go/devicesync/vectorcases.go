@@ -578,7 +578,7 @@ func scenarios() []ScenarioCase {
 	}
 	{
 		b := scenario("refusing-a-compared-key-overrules-the-comparison", "6.6 refuse; 7.2",
-			"The owner compared K2 in person and later, on the same device, refuses it: the refusal saw the comparison, so it overrules it. K2 is refused on both devices, and K1 is current again.", 2)
+			"The owner compared K2 in person and later, on the same device, refuses it: the refusal saw the comparison, so it overrules it. K2 is refused on both devices. K1, which the comparison retired, stays retired, so no key is current until the owner chooses one.", 2)
 		b.receive(0, "L1", vX, "K1", false)
 		b.rel(0, vX, RelationContact)
 		b.receive(0, "L2", vX, "K2", false)
