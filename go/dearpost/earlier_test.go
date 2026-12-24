@@ -212,7 +212,7 @@ func TestSealOpenWithEarlier(t *testing.T) {
 	for _, bad := range []any{"text", nil, []any{}, []any{[]byte{1}}, uint64(7)} {
 		// A prekey opens one letter: each case has a party of its own.
 		p := setup(t)
-		env, plaintext := sealRaw(t, raw(LetterTypeLetter, bad), p, now)
+		env, plaintext := sealRaw(t, raw(LetterTypeLetter, bad), p, time.Now())
 		opened, err := p.bob.Open(env)
 		if err != nil || len(opened.Letter.Earlier) != 0 || opened.Letter.Body != "Hello" || !bytes.Equal(opened.Bytes(), plaintext) {
 			t.Errorf("earlier %#v: %v", bad, err)
@@ -221,7 +221,7 @@ func TestSealOpenWithEarlier(t *testing.T) {
 	for _, typ := range []string{LetterTypeMove, LetterTypeDeviceSetup} {
 		for _, e := range []any{nil, []any{}, []any{[]byte(id[0])}} {
 			p := setup(t)
-			env, _ := sealRaw(t, raw(typ, e), p, now)
+			env, _ := sealRaw(t, raw(typ, e), p, time.Now())
 			if _, err := p.bob.Open(env); err == nil {
 				t.Errorf("opened a %s with earlier %#v", typ, e)
 			}

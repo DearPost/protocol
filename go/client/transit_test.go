@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ type transitWorld struct {
 	arrived []dearpost.Envelope // accepted, each once
 	saved   []byte              // the letter as the app stored it last
 	srv     *httptest.Server
+	serving sync.Mutex // held while a request is answered
 }
 
 func newTransitWorld(t *testing.T) *transitWorld {
@@ -66,6 +68,8 @@ func (w *transitWorld) refuse(rw http.ResponseWriter, r refusal) {
 }
 
 func (w *transitWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	w.serving.Lock()
+	defer w.serving.Unlock()
 	rw.Header().Set("Content-Type", dearpost.ContentType)
 	rw.Header().Set("Date", w.now.UTC().Format(http.TimeFormat))
 	switch r.URL.Path {
@@ -134,7 +138,11 @@ func (w *transitWorld) open(inboxRead bool) (Fate, error) {
 	c := New(w.srv.URL, w.sender)
 	c.Now = func() time.Time { return w.now }
 	tr := w.load()
-	return c.Deliver(context.Background(), tr, inboxRead, func() error { w.saved = dearpost.MustMarshal(tr); return nil })
+	f, err := c.Deliver(context.Background(), tr, inboxRead, func() error { w.saved = dearpost.MustMarshal(tr); return nil })
+	// A request that got no answer may still be on its way out.
+	w.serving.Lock()
+	defer w.serving.Unlock()
+	return f, err
 }
 
 // shown opens what arrived, in the order given, on a device that fetches it
