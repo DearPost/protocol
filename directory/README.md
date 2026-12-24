@@ -85,13 +85,13 @@ A post office that stops meeting the conditions above is delisted too. A person 
 ### Reviewing an application
 
 - [ ] `dearpost-directory check -online` passes on the branch of the request.
-- [ ] `dearpost-conformance` passes against every domain of the post office. By default it only reads.
+- [ ] `cd go && go run ./cmd/dearpost-conformance -domain example.org` passes against every domain of the post office. By default it only reads.
 - [ ] The privacy policy and the limits were read by a person, and they say what [a post office needs](#what-a-post-office-needs).
 - [ ] A letter to `abuse@` of each domain was answered by a person.
 - [ ] The witnesses run on servers of their own, by the applicant's word.
 - [ ] The daily look at listed post offices takes in this one, and its result was read every day of the first two weeks.
 
-The daily look asks every listed post office of another operator the same read-only questions as the conformance suite and tells the maintainers what failed. It decides nothing: it never changes, signs or removes an entry of the directory. A failed check may be an outage or an error of ours, so a person looks first, writes to the operator, and only then decides.
+The daily look ([`review` of `dearpost-watch`](https://github.com/DearPost/postoffice/blob/main/docs/watch.md#post-offices-of-others)) asks every listed post office of another operator the same read-only questions as the conformance suite and tells the maintainers what failed. It decides nothing: it never changes, signs or removes an entry of the directory. A failed check may be an outage or an error of ours, so a person looks first, writes to the operator, and only then decides.
 
 It cannot show what an operator does inside: whether they log who writes to whom, or which code they run. A changed server answers any question about itself as it likes, so we do not ask for a hash of its program. The apps protect the letters themselves from a post office they cannot trust.
 
