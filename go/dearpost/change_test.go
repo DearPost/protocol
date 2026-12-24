@@ -161,3 +161,82 @@ func TestAddressNoticeSizeHint(t *testing.T) {
 		}
 	}
 }
+
+// TestReturnRecord: the record of an address taken back after a stay at
+// another post office follows its last one, whatever became of the devices
+// meanwhile (section 6.8).
+func TestReturnRecord(t *testing.T) {
+	const here, there = "anna@a.test", "anna@b.test"
+	now := time.Unix(1_800_000_000, 0)
+	phone, err := NewDevice(here, nil, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func() *Device {
+		t.Helper()
+		d, err := NewDevice(here, phone.Identity, now.Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	at := func(d *Device) DeviceCertificate {
+		t.Helper()
+		m, err := d.At(there, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Cert
+	}
+	record := func(address string, version uint64, revoked [][]byte, certs ...DeviceCertificate) AddressRecord {
+		t.Helper()
+		r, err := NewRecord(phone.Identity, address, version, certs, revoked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	mac, lost, tablet := add(), add(), add()
+	gone := bytes.Repeat([]byte{7}, len(mac.ID))
+	last := record(here, 4, [][]byte{gone}, phone.Cert, mac.Cert, lost.Cert)
+	// The lost device was removed at the other post office, the tablet added.
+	current := record(there, 3, [][]byte{lost.ID}, at(phone), at(mac), at(tablet))
+
+	for _, tc := range []struct {
+		name          string
+		cert          DeviceCertificate
+		devices, away [][]byte
+	}{
+		{"a device it had", at(phone), [][]byte{phone.ID, mac.ID}, [][]byte{gone, lost.ID}},
+		{"a new device", tablet.Cert, [][]byte{tablet.ID, phone.ID, mac.ID}, [][]byte{gone, lost.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := ReturnRecord(phone.Identity, last, current, tc.cert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Verify(); err != nil {
+				t.Fatal(err)
+			}
+			if err := last.CheckNext(r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Address != here || r.Version != 5 || len(r.Devices) != len(tc.devices) || len(r.Revoked) != len(tc.away) {
+				t.Fatalf("%s version %d, %d devices, %d revoked", r.Address, r.Version, len(r.Devices), len(r.Revoked))
+			}
+			for i, id := range tc.devices {
+				if !bytes.Equal(r.Devices[i].DeviceID, id) || r.Devices[i].Address != here {
+					t.Fatalf("device %d is another one", i)
+				}
+			}
+			for _, id := range tc.away {
+				if !r.IsRevoked(id) {
+					t.Fatalf("%x is not revoked", id)
+				}
+			}
+		})
+	}
+	if _, err := ReturnRecord(tablet.Key, last, current, phone.Cert); err == nil {
+		t.Fatal("another identity key took the address back")
+	}
+}

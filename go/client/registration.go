@@ -34,6 +34,18 @@ type RegisterOptions struct {
 	// name it keeps, or at a post office whose registration is closed of
 	// any name.
 	Grant []byte
+
+	// For an address the person left at that post office and takes back
+	// (RegisterElsewhere): its last record, and the person's record now.
+	last, current *dearpost.AddressRecord
+}
+
+// record is the record of a register request.
+func (opt RegisterOptions) record(d *dearpost.Device) (dearpost.AddressRecord, error) {
+	if opt.last != nil {
+		return dearpost.ReturnRecord(d.Identity, *opt.last, *opt.current, d.Cert)
+	}
+	return dearpost.NewRecord(d.Identity, d.Address, 1, []dearpost.DeviceCertificate{d.Cert}, nil)
 }
 
 // certProbeAge is how old the device's certificate may be for an attested
@@ -106,7 +118,17 @@ func (c *Client) RegisterWith(ctx context.Context, opt RegisterOptions) (dearpos
 			return dearpost.AddressRecord{}, err
 		}
 	}
+	had := false // the device was one of an address taken back, and keeps the certificate it had
+	if opt.last != nil {
+		var cert dearpost.DeviceCertificate
+		if cert, had = opt.last.Device(c.Device.ID); had {
+			if err := c.Device.AdoptCert(cert); err != nil {
+				return dearpost.AddressRecord{}, err
+			}
+		}
+	}
 	switch af := int64(c.Device.Cert.ActiveFrom); {
+	case had:
 	case af < at.Add(-certProbeAge).Unix():
 		rec, err := c.registerOnce(ctx, opt, at, nil)
 		switch {
@@ -194,7 +216,7 @@ func (c *Client) officeTime(ctx context.Context) (time.Time, error) {
 // it is, with prekeys made at the office's time at, attests it if ch is
 // not nil, and sends it, keeping its bytes until the office answers.
 func (c *Client) registerOnce(ctx context.Context, opt RegisterOptions, at time.Time, ch *dearpost.RegisterChallenge) (dearpost.AddressRecord, error) {
-	rec, err := dearpost.NewRecord(c.Device.Identity, c.Device.Address, 1, []dearpost.DeviceCertificate{c.Device.Cert}, nil)
+	rec, err := opt.record(c.Device)
 	if err != nil {
 		return rec, err
 	}

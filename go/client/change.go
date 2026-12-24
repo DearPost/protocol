@@ -409,14 +409,17 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 // owner's other devices that are not revoked in its record. It is the
 // first step of a move there (section 6.8); LeaveFor is the second. The
 // client it returns is for the new address; this one still takes what
-// waits here. An error together with a client means that the address is
+// waits here. If the person left that address at that post office, they take
+// it back with it. An error together with a client means that the address is
 // registered and only the other devices are missing in its record.
 func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterOptions) (*Client, error) {
 	if c.Device.Identity == nil {
 		return nil, errors.New("dearpost: the device does not hold the identity key")
 	}
 	cur, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil {
+	if last, closed := closedRecord(err); closed {
+		cur = last
+	} else if err != nil {
 		return nil, err
 	}
 	dev, err := c.Device.At(to, c.Now())
@@ -427,6 +430,10 @@ func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterO
 	if err != nil {
 		return nil, err
 	}
+	if opt.last, err = next.leftThere(ctx); err != nil {
+		return nil, err
+	}
+	opt.current = &cur
 	rec, err := next.RegisterWith(ctx, opt)
 	if err != nil {
 		return nil, err
@@ -439,18 +446,36 @@ func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterO
 	}
 	devices := slices.Clone(rec.Devices)
 	for _, d := range all.Devices {
-		if _, has := rec.Device(d.DeviceID); !has {
+		if _, has := rec.Device(d.DeviceID); !has && !rec.IsRevoked(d.DeviceID) {
 			devices = append(devices, d)
 		}
 	}
 	if len(devices) == len(rec.Devices) {
 		return next, nil
 	}
-	full, err := dearpost.NewRecord(c.Device.Identity, rec.Address, rec.Version+1, devices, nil)
+	full, err := dearpost.NewRecord(c.Device.Identity, rec.Address, rec.Version+1, devices, rec.Revoked)
 	if err != nil {
 		return next, err
 	}
 	return next, next.UpdateRecord(ctx, full)
+}
+
+// leftThere returns the last record of the client's address if its person
+// left it at the client's post office, and nil if they never had it. Only
+// the identity key is told.
+func (c *Client) leftThere(ctx context.Context) (*dearpost.AddressRecord, error) {
+	_, err := c.LookupOwn(ctx)
+	var e *APIError
+	switch {
+	case IsCode(err, dearpost.ErrCodeAddressMoved) && errors.As(err, &e):
+		if !e.Record.IdentityKey.Equal(c.Device.Identity.Public()) {
+			return nil, nil // left before a rebind
+		}
+		return e.Record, nil
+	case err == nil || registrationRefused(err):
+		return nil, nil // the registration says what is wrong
+	}
+	return nil, err
 }
 
 // elsewhere returns a client for the post office of address with the same
