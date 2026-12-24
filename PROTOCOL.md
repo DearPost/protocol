@@ -1995,7 +1995,7 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 
 **Apple: the two notices.** Someone who swipes the app away would never learn of a letter, nor of an attempt to take their address. For these two cases, and only for them, the gateway sends an alert, if the post office may ask for one ([section 11.5](#115-gateway-api)):
 
-| | `letters` | `security` |
+| Notice | `letters` | `security` |
 |---|---|---|
 | When | A letter waited 24 hours and no device fetched it | A security warning waited 25 minutes on this device |
 | `apns-push-type` | `alert` | `alert` |
