@@ -20,6 +20,7 @@ A post office is listed when it:
    - Use at least 3 witnesses, each on a server of its own. With fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back.
    - Witnesses guard against a break-in on your post office, so give their servers credentials of their own (hosting accounts, SSH keys, administrators' machines).
 7. **Registers new addresses**: its descriptor does not say `"registration": "closed"`.
+8. **Wakes the apps through a push gateway**: its descriptor names one ([section 11.3](../PROTOCOL.md#113-gateway-descriptor)), and `dearpost-conformance` warns when it does not. Only the gateway of the DearPost apps, `https://push.dearpost.app`, can wake them; the reference post office uses it by default. Without it people learn of a letter only when they open the app.
 
 ## What to write
 
@@ -85,7 +86,7 @@ A post office that stops meeting the conditions above is delisted too. A person 
 ### Reviewing an application
 
 - [ ] `dearpost-directory check -online` passes on the branch of the request.
-- [ ] `cd go && go run ./cmd/dearpost-conformance -domain example.org` passes against every domain of the post office. By default it only reads.
+- [ ] `cd go && go run ./cmd/dearpost-conformance -domain example.org` passes against every domain of the post office, without the warning that it names no push gateway. By default it only reads.
 - [ ] The privacy policy and the limits were read by a person, and they say what [a post office needs](#what-a-post-office-needs).
 - [ ] A letter to `abuse@` of each domain was answered by a person.
 - [ ] The witnesses run on servers of their own, by the applicant's word.

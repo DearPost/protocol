@@ -205,8 +205,12 @@ func (r *runner) witnessReport(ctx context.Context, log string) (string, Status)
 // checkPushGateway fetches the descriptor of the push gateway the office
 // names (section 11.3), as the office itself does.
 func (r *runner) checkPushGateway(ctx context.Context) {
-	if r.desc == nil || r.desc.PushGateway == "" {
-		r.add("push.gateway", "11.3", Skip, "the descriptor names no push gateway")
+	if r.desc == nil {
+		r.add("push.gateway", "11.3", Skip, "no descriptor")
+		return
+	}
+	if r.desc.PushGateway == "" {
+		r.add("push.gateway", "11.3", Warn, "the descriptor names no push gateway: people here learn of a letter only when they open the app; the directory does not take such a post office")
 		return
 	}
 	gw, err := dearpost.NormalizeGatewayURL(r.desc.PushGateway)
