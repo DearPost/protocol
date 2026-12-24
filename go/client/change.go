@@ -31,9 +31,9 @@ func (c *Client) checkGone(address string, answer []byte, err error) error {
 	return c.checkMoved(address, answer, c.checkAbsent(address, err))
 }
 
-// closedRecord returns the last record of the device's own address from an
-// address-closed answer: a change to another address starts from it
-// (section 5.3).
+// closedRecord returns the last record of the device's own address from the
+// address-closed answer to a lookup, which checked it (checkMoved): a change
+// to another address and the cancel of a rebind start from it (section 5.3).
 func closedRecord(err error) (dearpost.AddressRecord, bool) {
 	var e *APIError
 	if !errors.As(err, &e) || e.Code != dearpost.ErrCodeAddressClosed || e.Record == nil {

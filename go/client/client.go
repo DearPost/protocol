@@ -37,7 +37,9 @@ type APIError struct {
 	// contact before using it. Follow does both.
 	Move *dearpost.MovePointer
 	// Record is the last record of an address its person left, with
-	// address-moved.
+	// address-moved, or of the device's own address, with address-closed.
+	// Lookup and LookupOwn have verified it; whatever else a closed address
+	// asks for gets it unverified.
 	Record *dearpost.AddressRecord
 	// Time is the post office's time with request-expired (section 9.1).
 	Time    time.Time

@@ -373,9 +373,14 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 // record as the next version. A device that is not active yet may not
 // cancel (section 6.5): it cancels with the identity key instead
 // (CancelRebindOwn), which it holds as every device of the person does.
+//
+// Both cancel also the rebind of an address whose hosted domain is
+// suspended or passed to another owner (section 5.3).
 func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, error) {
 	cur, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil {
+	if last, closed := closedRecord(err); closed {
+		cur = last
+	} else if err != nil {
 		return cur, err
 	}
 	rec, err := dearpost.CancelRebindRecord(cur, c.Device.Identity)
@@ -411,7 +416,9 @@ func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, erro
 // joins it afterwards like any new device (section 6.5).
 func (c *Client) CancelRebindOwn(ctx context.Context) (dearpost.AddressRecord, error) {
 	cur, err := c.LookupOwn(ctx)
-	if err != nil {
+	if last, closed := closedRecord(err); closed {
+		cur = last
+	} else if err != nil {
 		return cur, err
 	}
 	rec, err := dearpost.CancelRebindRecord(cur, c.Device.Identity)
