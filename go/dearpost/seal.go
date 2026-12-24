@@ -188,7 +188,7 @@ func sealContent(kind string, plaintext, envelopeID []byte, recipient AddressRec
 		return Envelope{}, errors.New("dearpost: no prekey for any recipient device")
 	}
 	if size := EncodedSize(env); size > MaxEnvelopeSize {
-		return Envelope{}, fmt.Errorf("dearpost: envelope is %d bytes, over the %d limit", size, MaxEnvelopeSize)
+		return Envelope{}, fmt.Errorf("%w: it has %d", ErrEnvelopeTooLarge, size)
 	}
 	return env, nil
 }

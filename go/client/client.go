@@ -231,13 +231,13 @@ func (c *Client) requestAs(ctx context.Context, method, path string, body []byte
 	}
 	resp, err := c.HTTP.Do(traceReach(req))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &noAnswerError{err}
 	}
 	defer resp.Body.Close()
 	noteAnswer(ctx)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
-		return resp, nil, err
+		return resp, nil, &noAnswerError{err}
 	}
 	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		c.dateMu.Lock()
@@ -508,8 +508,8 @@ func (c *Client) ServiceAddress(ctx context.Context, address string, lookupErr e
 // identity key: a changed identity key gives a *KeyChangedError. If the
 // letter sealed again is refused the same way, Send returns that
 // stale-record error with RetryAfter set: the app treats it like 503,
-// keeps the letter in transit, sends it again later and moves it to
-// Returned 7 days after it was written.
+// keeps the letter in transit and sends it again later. Deliver does that
+// for a letter the app keeps, and says when it goes to Returned instead.
 //
 // If the recipient left the address and shows where they went, Send
 // follows (Follow), to the same identity key only, and seals the letter
@@ -547,46 +547,15 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 	return c.sendOrWait(ctx, letter, opt)
 }
 
-// sendLetter is Send for a letter written already.
+// sendLetter is Send for a letter written already. It keeps nothing: an app
+// keeps a Transit and hands it to Deliver.
 func (c *Client) sendLetter(ctx context.Context, letter dearpost.Letter, opt SendOptions) (dearpost.Envelope, error) {
-	to := letter.To
-	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
-	if IsCode(err, dearpost.ErrCodeNoSuchAddress) && dearpost.IsServiceName(to) {
-		service, ok, serr := c.ServiceAddress(ctx, to, err)
-		if serr != nil {
-			return env, serr
-		}
-		if ok {
-			letter.To, letter.WrittenTo = service, to
-			env, identity, err = c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
-		}
+	t := Transit{Letter: letter, Identity: opt.ExpectedIdentity, Acceptances: opt.Acceptances}
+	err := c.try(ctx, &t, func() error { return nil })
+	if t.Envelope == nil {
+		return dearpost.Envelope{}, err
 	}
-	if hasMoved(err) {
-		env, identity, err = c.sealMoved(ctx, &letter, opt.ExpectedIdentity, opt.Acceptances, err)
-	}
-	if err != nil {
-		return env, err
-	}
-	err = c.Post(ctx, env, opt.Acceptances...)
-	if !IsCode(err, dearpost.ErrCodeStaleRecord) && !hasMoved(err) {
-		return env, err
-	}
-	// The recipient's devices or address changed since the record was
-	// fetched. The letter is sealed again only for the identity it was
-	// meant for.
-	again, _, serr := c.seal(ctx, letter, &identity, opt.Acceptances)
-	if hasMoved(serr) {
-		again, _, serr = c.sealMoved(ctx, &letter, &identity, opt.Acceptances, serr)
-	}
-	if serr != nil {
-		return env, serr
-	}
-	err = c.Post(ctx, again, opt.Acceptances...)
-	var ae *APIError
-	if errors.As(err, &ae) && ae.Code == dearpost.ErrCodeStaleRecord && ae.RetryAfter == 0 {
-		ae.RetryAfter = staleRetry
-	}
-	return again, err
+	return *t.Envelope, err
 }
 
 // seal claims the recipient's prekeys, with the acceptances the sender
