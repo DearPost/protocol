@@ -256,6 +256,7 @@ The owner of a domain can have it served by an existing post office, without a s
 - `GET /v0/domains/{domain}` answers `domain-status`, or `404 no-such-domain` if the owner has no such claim.
 - `POST /v0/domains/{domain}/verify` checks the DNS records now and answers `domain-status`. While another owner's claim of the domain is active or suspended, it makes no check and only answers the status (see [A new owner](#a-new-owner) below). A check asked for MUST NOT put off the next check the post office scheduled.
 - `POST /v0/domains/{domain}/grants` with `{ "address": tstr }` answers `grant = { "address": tstr, "grant": bstr, "expires": uint }`.
+- `POST /v0/domains/{domain}/hand-over` with `{ "to": tstr }` gives an active or suspended domain to the person of another address on it and answers `204` (see [Handing a domain over](#handing-a-domain-over) below).
 - `POST /v0/domains/{domain}/remove` gives the claim up. A served domain that has addresses cannot be removed (`409 conflict`).
 
 ```
@@ -350,9 +351,31 @@ Until then the new claim stays `pending` and its `problem` says what it waits fo
 
 If the previous owner's records come back first, their claim is active again, the other claims are dropped and nothing changes for their addresses. A removed claim passes nothing: a claim with addresses cannot be removed.
 
+#### A domain without an owner
+
+An owner who deletes their address ([section 6.9](#69-deleting-the-address)) leaves a domain that has addresses without an owner. The post office serves it on and checks its records as before, but nobody gives out new addresses on it.
+
+- A person with an address in use on that domain may claim it, with a TXT record of their own. The domain passes to them after the same 72 hours of checks as from a suspended claim (above), also while the claim without an owner is active, and with one difference: the answers must be fresh, but the zone need not be signed. Until then their claim is `pending`, like any other that waits.
+- The TXT record of the last owner may stay beside the new one. The client SHOULD tell the claimant to keep it until the domain has passed: without it the domain may be suspended for some hours before it passes, which does not break the run.
+- When the domain passes in this way, no address on it is closed. All of them, those the last owner gave out included, stay as they are, and count as the new owner's.
+- For everybody else the domain is in use, as it was. Once it is suspended, it passes to them by the rule above, which needs a signed zone and closes its addresses.
+- A claim without an owner ends when nobody has an address on the domain any more. The domain is then free to claim.
+
+**Why fresh answers are enough.** Suppose somebody controls what the zone answers for moments. They need an address in use on the domain, which the last owner gave them, and their record in place at 13 random times over three days, each compared with what the zone's own servers serve then. They would gain the right to give out names on the domain that nobody ever had. Whoever answers for the zone that well can already do this, by pointing the domain at a post office of their own. They close no address, change no key and read no letter, since an address belongs to its identity key. And they take the domain from nobody, since it has no owner.
+
+#### Handing a domain over
+
+The owner of an active or suspended domain can give it to a person who has an address in use on that domain, with `POST /v0/domains/{domain}/hand-over` and that address in `to`. The claim passes at once as it is: with its token, so the DNS records stay valid and need no change, with its state, and with the open grants the owner made. No address is closed, and no check is made. The new owner's limit of claims does not refuse it.
+
+- The answer is `204`. Afterwards the domain is no longer among the claims of the device that asked, so the request sent again gets `404 no-such-domain`. A client that lost the answer reads `GET /v0/domains/{domain}`: `404 no-such-domain` means it was done.
+- `400` says that `to` is not an address on this domain; `404 no-such-domain`, that the person has no such claim; `409 conflict`, that the claim was never verified, that `to` is not the address of another person in use there, that the new owner asked to delete it, or that a rebind of either address is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)): the devices the rebind is meant to stop could otherwise give the domain away.
+- The device that asks must be active. The client asks for the device's lock (face, fingerprint or code) first, as before a change of address, and names the person who gets the domain: only that person can give it back.
+- The other devices of the owner and all devices of the new one get an inbox item of kind `domain` with event `handed-over` at once.
+
 #### Alerts to the owner
 
 - The devices of the owner's address receive an inbox item of kind `domain` at once, not at the delivery hour ([section 9.6](#96-receive-envelopes)), when the domain is suspended, when another owner's records begin to check out for it (at most once a day for each claim), and when it passes to another owner. The app shows it as loudly as a rebind alert.
+- `handed-over` goes to the owner's other devices and to every device of the new owner, whose own address is the one in `to`. A client skips an event it does not know.
 - While another owner's records check out, the status of the suspended domain carries `takeover_since`; the domain passes no earlier than 72 hours later, unless the owner's records come back first.
 - The alert is stored with the change it tells about, in the part of the cache kept for alerts ([section 8.3](#83-bounded-cache-and-backpressure)); without room for it the change waits.
 
@@ -360,7 +383,8 @@ If the previous owner's records come back first, their claim is active again, th
   domain-alert = {
     "id": bstr .size 16,             ; acknowledged like an envelope id
     "domain": tstr,
-    "event": "suspended" / "takeover" / "passed",
+    "event": "suspended" / "takeover" / "passed" / "handed-over",
+    "to": tstr,                      ; only with "handed-over": the address of the new owner
     "at": uint
   }
   ```
@@ -370,8 +394,11 @@ If the previous owner's records come back first, their claim is active again, th
 When a domain passes to another owner, the addresses the previous owner gave out on it are **closed**:
 
 - They are never served under the new owner, do not count against the new owner's addresses and do not keep the new owner from removing the domain.
-- Lookups, prekey claims and envelopes for them are answered `410 address-closed`, never `no-such-address`, so senders do not fall back to ordinary email; envelopes waiting for them go back to their senders with reason `closed` ([section 8.4](#84-returns)).
-- Their devices are answered `410 address-closed` once their request verifies, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), except that for 30 days they may leave a move pointer ([section 6.8](#68-changing-the-address)), which the closed address then answers with until 90 days after the closure.
+- Lookups, prekey claims and envelopes of others for them are answered `410 address-closed`, never `no-such-address`, so senders do not fall back to ordinary email; envelopes waiting for them go back to their senders with reason `closed` ([section 8.4](#84-returns)).
+- Their devices are answered `410 address-closed` once their request verifies, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), except for this:
+  - For 30 days they may leave a move pointer ([section 6.8](#68-changing-the-address)), which the closed address then answers with until 90 days after the closure.
+  - They may change to a new address at this post office, or leave for another one, at any time, like the devices of an address in use ([section 6.8](#68-changing-the-address)). The change starts from the last record. So a lookup of the closed address by its own devices, or signed by its identity key ([section 9.3](#93-look-up-an-address)), is still answered `410 address-closed`, but with that record in `record` and its proof in `kt_proof`. Nobody else gets either.
+  - They may delete the address and cancel the deletion ([section 6.9](#69-deleting-the-address)).
 - Their names are never issued again ([section 4.3](#43-no-reuse)), and grants of the previous owner become void.
 
 If the domain passes back to that owner later, their closed addresses are served again as before. A domain that is only suspended closes nothing.
@@ -381,6 +408,8 @@ A sender's client that gets `address-closed` keeps the identity key it pinned fo
 #### Addresses on a hosted domain
 
 Addresses on a hosted domain are created only with a **grant** from the owner: single-use, for one address, valid 7 days, at most 50 open per domain. The registration request carries it ([section 9.1](#91-registration)). The post office stores only `SHA-256(grant)`. The DearPost post office allows 1000 addresses per hosted domain.
+
+An address on a domain whose owner registered with the same account as the person registering it does not count against the account's other addresses nor against the device: names there are the owner's own, and nobody else could take them. Such addresses have a limit of their own ([section 9.1](#91-registration)).
 
 Senders find a hosted domain like any other ([section 5.1](#51-finding-a-post-office)): the SRV record leads to the hosting post office, which serves the descriptor for that domain. The TXT record is only for the hosting post office.
 
@@ -656,11 +685,19 @@ address-change = {
 - A push handle works only for the domain it was issued to ([section 11.4](#114-sealed-token-and-handle)), so after a change to another domain each device registers for push again. Until it does, the post office wakes it under the domain its handle was issued for.
 - The owner's other devices get an inbox item of kind `address` with the new record at once, not at the delivery hour ([section 9.6](#96-receive-envelopes)). Each verifies it under its identity key, takes the new address and says so prominently.
 
-**How often.** Names are never issued twice ([section 4.3](#43-no-reuse)), so every change to a new name uses one up for good. A post office MAY limit these changes per account; the DearPost post office allows 3. Taking back an address the person left (below) uses up no name and never counts, so the person can always undo a change, also one made by someone who got past the lock of their device. A change does not count as one of the account's addresses. An address registered without an account counts for itself. Leaving for another post office uses up no name here and is always possible.
+**How often.** Names are never issued twice ([section 4.3](#43-no-reuse)), so every change to a new name uses one up for good. A post office MAY limit these changes per account, but SHOULD NOT refuse them for good. The DearPost post office allows 3 at once. 3 more come 7 days after the last of them, 3 more 30 days after the last of those, and any further 3 after 365 days. Only the changes of the last 365 days count toward these steps. The next set comes only after the last change of the one before; until then the person has what is left of that one.
 
-**On the person's own domains.** A change to a new name on a domain the person hosts at this post office ([section 5.3](#53-domains-hosted-for-their-owners)), one they claimed here that is served, with a grant of their own, uses up a name of their own domain, not one of the names that everyone at the post office shares. A post office MAY count such changes apart from the others, in the same way (per account, or for the address registered without one) and with a limit of their own; the DearPost post office does, and allows 10. That limit stays finite: every address left is the person's for good, with its pointer and its leaf in the key transparency log, and the limit on a hosted domain's addresses counts only those in use, so without it one person could grow what the post office keeps without bound. Nothing more is needed against abuse: a change sheds no block, report or limit (above). A change to a new name on the post office's own domains or on a domain another owner hosts counts with the others.
+These count for nothing:
 
-`GET /v0/settings` says how many changes are left: `changes_left`, and `own_domain_changes_left` for the person's own domains ([section 9.9](#99-address-settings)). A post office that sends `changes_left` without `own_domain_changes_left` counts the changes on the person's own domains with the others, so one that counts them apart and limits the others limits them too. The client shows the number that applies to the domain picked before the person picks a name and again before they confirm, and above either limit the post office answers `403 change-limit`.
+- taking back an address the person left (below), which uses up no name, so the person can always undo a change, also one made by someone who got past the lock of their device;
+- leaving for another post office, which uses up no name here and is always possible;
+- the change of an address that was closed with a domain somebody else hosted (**Closed addresses** below), which the person did not choose.
+
+A change does not count as one of the account's addresses. An address registered without an account counts for itself.
+
+**On the person's own domains.** A change to a new name on a domain the person hosts at this post office ([section 5.3](#53-domains-hosted-for-their-owners)), one they claimed here that is served, with a grant of their own, uses up a name of their own domain, not one of the names that everyone at the post office shares. A post office MAY count such changes apart from the others, in the same way (per account, or for the address registered without one) and with a limit of their own; the DearPost post office does, and allows 10 at once, with 10 more by the same steps. That limit stays finite: every address left is the person's for good, with its pointer and its leaf in the key transparency log, and the limit on a hosted domain's addresses counts only those in use, so without it one person could grow what the post office keeps without bound. Nothing more is needed against abuse: a change sheds no block, report or limit (above). A change to a new name on the post office's own domains or on a domain another owner hosts counts with the others.
+
+`GET /v0/settings` says how many changes are left: `changes_left`, and `own_domain_changes_left` for the person's own domains ([section 9.9](#99-address-settings)). A post office that sends `changes_left` without `own_domain_changes_left` counts the changes on the person's own domains with the others, so one that counts them apart and limits the others limits them too. The client shows the number that applies to the domain picked before the person picks a name and again before they confirm. While none is left, `changes_next` and `own_domain_changes_next` say when the next ones come. Above either limit the post office answers `403 change-limit`, with that time in `until` ([section 9.2](#92-authentication)), and the client names the day.
 
 **The address left** belongs to the person for good: nobody else ever gets it. The person may take it back, which is a change like any other but for the limit above; only the person's own names are free to them in this way, and only under the identity key they left it with: after a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)) an address left before is answered `409 conflict`, and its pointer can no longer be changed, only deleted with the rest. Its last record still carries the identity key the rebind replaced, which acts for nobody any more: the post office answers `POST /v0/move` and the requests of [section 6.9](#69-deleting-the-address) signed by it as requests without a signature ([section 9.2](#92-authentication)), and a new pointer for such an address with `409 conflict`.
 
@@ -681,9 +718,28 @@ The contact keeps its letters, its name, the result of a compared safety code, a
 
 **To another post office.** The client registers the new address there with the same identity key ([section 9.1](#91-registration)), adds the owner's other devices to the record, and then sends `POST /v0/address/change` without `record` to the post office it leaves. That post office keeps the last record and the pointer, tells the other devices with an item of kind `address` that carries the pointer, hands out the items that still wait for at most 7 days, and then forgets the devices.
 
-Until then the devices may only take and acknowledge items, read the key history, repeat the change if its answer was lost, and send `POST /v0/move` and the requests of [section 6.9](#69-deleting-the-address). Anything else they ask for is answered `410 address-moved` with the last record of the address they left, whatever address the request is about, and a device that gets it takes the notice from its inbox first. `POST /v0/move` and those requests may also be signed by the identity key ([section 9.2](#92-authentication)), so the person can still change or delete what is left there when the devices are forgotten. The new post office counts the address like any other registration. In v0.1 an address left for another post office cannot be taken back.
+Until then the devices may only take and acknowledge items, read the key history, repeat the change if its answer was lost, and send `POST /v0/move` and the requests of [section 6.9](#69-deleting-the-address). Anything else they ask for is answered `410 address-moved` with the last record of the address they left, whatever address the request is about, and a device that gets it takes the notice from its inbox first. `POST /v0/move` and those requests may also be signed by the identity key ([section 9.2](#92-authentication)), so the person can still change or delete what is left there when the devices are forgotten. The new post office counts the address like any other registration, and the one left gives its place back to the account by the steps of a deletion ([section 9.1](#91-registration)).
 
-**Closed addresses.** An address closed because its domain passed to another owner ([section 5.3](#53-domains-hosted-for-their-owners)) cannot send a change. Its devices can leave a pointer with `POST /v0/move`, the only request they may still make, within 30 days of the closure; after that the answer is `410 address-closed`. The post office checks it against the identity key of the address's record and keeps the latest. It answers as for an address left with `"show": true`, except that the status stays `410 address-closed`, with the pointer in `move` and no record. `"show": false` takes the pointer away. The pointer is deleted when the address is served again, or 90 days after the closure.
+**Coming back from another post office.** A person who has no address at a post office any more can take back one they left there. They register that very address ([section 9.1](#91-registration)) under the identity key they left it with. If they still have an address there, they take the other one back with a change (above), and a registration of it is answered `409 name-taken`.
+
+1. The client looks the address up at that post office, signed by the identity key ([section 9.3](#93-look-up-an-address)). `410 address-moved` with a `record` under its own identity key says that the address is the person's to take back, and carries its last record. After a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)) an address left before it carries the replaced key and cannot be taken back.
+2. It sends `POST /v0/register` with a `record` that follows that last record by the rules of [section 6.4](#64-address-record): the next `version`, and every device of the last record, with the certificate it had there or, if it is no longer the person's, in `revoked`. The device that registers comes first. It is the only one that may be new, and the prekeys are its own.
+3. It adds the owner's other devices, leaves the post office it comes from, and signs new pointers for the addresses that show one, as in any move.
+
+- The post office asks for the sign-in and the attestation of a registration. The account may be another one than before. The address takes one of its places and counts for the device ([section 9.1](#91-registration)). If the account is the same and the place given up is still held for the address, it takes that one.
+- It does not ask about the name, which nobody but the holder of that key can have. An address on a hosted domain needs no new grant, but the domain must be served and have room; one closed with its domain is not the person's to come back to (`403 forbidden`). A `closed` post office still asks for the operator's grant.
+- The versions and the key transparency history of the address go on ([section 16.3](#163-leaves-and-history)). Blocks, reports and limits kept under the person count on. The address settings start anew.
+- `409 conflict` says that the last record changed meanwhile, or that a deletion waits, which the person cancels first.
+- A new device is active at once, unlike one added to an address in use ([section 6.5](#65-adding-a-device)). Whoever holds the identity key can already point an address left to any address of that key, so this gives a stolen key nothing new.
+- The post office knows the devices of an address left for 7 days. Until then it registers none of them for any other address (`409 conflict`): the person takes the address they left back, and changes it there if they want another.
+
+**Closed addresses.** An address closed because its domain passed to another owner ([section 5.3](#53-domains-hosted-for-their-owners)) is still the person's identity here, with its account, blocks and limits. At any time its devices may change to a new address at this post office with `POST /v0/address/change`, or leave for another one, as above.
+
+- The change starts from the last record of the closed address. The person's own lookup of it gets that record with `410 address-closed` ([section 9.3](#93-look-up-an-address)).
+- It uses up none of the changes and takes no other place: the address keeps the one it had. This holds for an address that somebody else's domain gave the person. One that held a place for the own domains of its account ([section 9.1](#91-registration)) counts as a change like any other, since otherwise passing a domain between two accounts would make names of the post office's own domains out of it.
+- The closed address answers with the pointer of the change, as below, until 90 days after the closure.
+
+Its devices can also leave a pointer alone, to an address somewhere else, with `POST /v0/move` within 30 days of the closure; after that the answer is `410 address-closed`. The post office checks it against the identity key of the address's record and keeps the latest. In both cases it answers as for an address left with `"show": true`, except that the status stays `410 address-closed`, with the pointer in `move` and no record. `"show": false` takes the pointer away. The pointer is deleted when the address is served again, or 90 days after the closure.
 
 ### 6.9. Deleting the address
 
@@ -699,9 +755,19 @@ A person can delete the address at any time, without giving a reason and without
    }
    ```
 
-2. The address stays in use for 7 more days. The post office answers `202` with `{ "at": uint }`, the time of the deletion, and sends the owner's other devices an inbox item of kind `address` with `"deletes_at"` at once, not at the delivery hour. They show it as prominently as a rebind alert. Someone with a few minutes of access to an unlocked phone can therefore not destroy an address. Any active device cancels the deletion with `POST /v0/address/delete/cancel` (`204`, also when none waits); the other devices then get an item with `"kept": true`. A request while a deletion waits answers its time again and moves nothing. While a rebind is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)) a deletion can be cancelled but not asked for (`409 conflict`), and one that waits does not happen; a rebind that takes effect ends it.
-3. After 7 days the post office deletes the address record and its versions, the devices and prekeys, the settings, the blocks, the push handles, the link between address and account, the addresses the person left with their pointers, and everything it counts under these addresses. Domains the person hosts ([section 5.3](#53-domains-hosted-for-their-owners)) lose their owner: one with addresses of other people is served as before, any other claim is dropped. Envelopes that still wait go back to their senders with reason `closed` ([section 8.4](#84-returns)). Envelopes the person sent that still wait for their recipients keep their sender address and their share of the cache until they are picked up or expire, at most 7 days; one that expires goes back to nobody.
-4. What stays are hashes without which the name could go to someone else: those of the address and its skeleton ([section 4.3](#43-no-reuse)), the hashes in the key transparency tree, and the numbers of addresses issued and of changes made, per hash of the account. For an address registered without an account the numbers of changes go with it. Without the numbers, deleting and registering again would get around the limits.
+2. The address stays in use for 7 more days. The post office answers `202` with a `deletion-response`, which names the time of the deletion, and sends the owner's other devices an inbox item of kind `address` with `"deletes_at"` at once, not at the delivery hour. They show it as prominently as a rebind alert. Someone with a few minutes of access to an unlocked phone can therefore not destroy an address. Any active device cancels the deletion with `POST /v0/address/delete/cancel` (`204`, also when none waits); the other devices then get an item with `"kept": true`. A request while a deletion waits answers its times again and moves nothing. While a rebind is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)) a deletion can be cancelled but not asked for (`409 conflict`), and one that waits does not happen; a rebind that takes effect ends it.
+
+   ```
+   deletion-response = {
+     "at": uint,                      ; when the address is deleted
+     "place_at": uint                 ; optional, never before "at": when its place comes back to the
+                                      ; account (section 9.1); absent if it holds none
+   }
+   ```
+
+   The client shows `place_at` when it is later than `at`, so that nobody deletes an address in the belief that they can take another one the week after. A report that arrives while the deletion waits still moves an earlier time to 30 days after the request.
+3. After 7 days the post office deletes the address record and its versions, the devices and prekeys, the settings, the blocks, the push handles, the link between address and account, the addresses the person left with their pointers, and everything it counts under these addresses. Domains the person hosts ([section 5.3](#53-domains-hosted-for-their-owners)) lose their owner: one with addresses of other people is served as before, and one of them may claim it (section 5.3), any other claim is dropped. Envelopes that still wait go back to their senders with reason `closed` ([section 8.4](#84-returns)). Envelopes the person sent that still wait for their recipients keep their sender address and their share of the cache until they are picked up or expire, at most 7 days; one that expires goes back to nobody.
+4. What stays are hashes without which the name could go to someone else: those of the address and its skeleton ([section 4.3](#43-no-reuse)) and those in the key transparency tree. For the limits, the hash of the account keeps the times of its changes and of this deletion with the time its place comes back, each for at most 365 days, and none of them with an address. Without them, deleting and registering again would get around the limits. For an address registered without an account the times of its changes go with it.
 
 The address is never issued again. Lookups, prekey claims and envelopes for it, and for every address the person left, are answered `410 address-closed`: the post office finds the hash of an issued name without an address. They are never answered `no-such-address`, so no letter goes out as ordinary email instead.
 
@@ -1017,7 +1083,8 @@ Registration creates the address, the first device certificate, the signed addre
 
 ```
 register-request = {
-  "record": address-record,          ; version 1, exactly one device, active from the post office's now, nothing revoked
+  "record": address-record,          ; version 1, exactly one device, active from the post office's now, nothing revoked;
+                                     ; for an address the person takes back, the one after its last (section 6.8)
   "prekeys": [* prekey],             ; of that device: at most 10 one-time prekeys and one last-resort prekey
   "challenge": bstr,                 ; attested mode
   "grant": bstr,                     ; for a hosted domain (section 5.3), or the code of the operator's grant of a kept name (below)
@@ -1044,10 +1111,19 @@ attestation = {
   The post office keeps the key's public key and counter from then on, whatever happens to the rest of the request. Later requests carry `"kind": "app-attest-assertion"` with an assertion for the same `clientDataHash`, and the counter MUST grow. A post office may forget a key unused for a long time; an assertion with an unknown key is answered `attestation-failed`, and the app attests a new key.
 - **Play Integrity** (Android). The app makes a standard integrity request with `requestHash` = binding nonce. The post office decodes the token with Google's API and checks the package name, the request hash, a verdict at most 10 minutes old, that Google Play recognises the app and every signing certificate, and `MEETS_DEVICE_INTEGRITY` (`MEETS_STRONG_INTEGRITY` alone is not enough: on Android 12 and lower it does not include device integrity). A verdict whose `recentDeviceActivity` is `LEVEL_4` (more than 50 integrity requests by the app on that device in the last hour) is refused: the app asks for a token only to register or rebind an address, so that many requests come from automation, not from a person.
 
-**Accounts.** The post office stores only HMAC-SHA-256 of the provider and the stable account identifier (`sub`) under a secret key of its own, never the identifier, the e-mail or the name. It counts the addresses ever issued to an account; a deleted address does not give its place back. The DearPost post office issues at most 3 addresses per account. A change of an address ([section 6.8](#68-changing-the-address)) counts separately, at most 3 per account there, and a change to a new name on a domain the person hosts there apart from those, at most 10 per account.
+**Accounts.** The post office stores only HMAC-SHA-256 of the provider and the stable account identifier (`sub`) under a secret key of its own, never the identifier, the e-mail or the name. It counts the addresses an account holds. A post office MAY limit them, but SHOULD NOT refuse an account for good. At the DearPost post office an account has 3 **places**:
 
-**Devices.** A post office MAY limit registrations per device without learning who the person is: two DeviceCheck bits on iOS and the three device recall bits of Play Integrity on Android count the device's registrations within a year, across reinstalls and accounts.
+- An address in use holds a place, also while its deletion waits.
+- A deleted address holds its place for a while longer, because its name is used up for good. The place comes back 7 days after the request for the first 3 deletions, which is when the address is deleted, 30 days after it for the next 3, and 365 days after it for any further one, counting the deletions of the last 365 days. If reports about the person still count ([section 13.3](#133-reports)), it comes back 30 days after the request at the earliest. The answer to the deletion says when ([section 6.9](#69-deleting-the-address)).
+- An address left for another post office gives its place back by the same steps, counted from the day the person left.
+- Addresses on a domain hosted for a person who registered with the same account ([section 5.3](#53-domains-hosted-for-their-owners)) have 10 places of their own, with the same steps. They hold none of the others and do not count for the device. An address keeps the kind of place it was registered with when it changes.
+- A change of an address ([section 6.8](#68-changing-the-address)) takes no place and has limits of its own.
 
+Without a free place the answer is `403 account-limit`. Its `until` is when the next place comes back. Without `until`, addresses in use hold every place: the person deletes one or registers at another post office, and the client says so.
+
+**Devices.** A post office MAY limit registrations per device without learning who the person is: two DeviceCheck bits on iOS and the three device recall bits of Play Integrity on Android count the device's registrations within a window, across reinstalls and accounts.
+
+- Apple and Google tell only the month (UTC) in which a count was written last. The post office reads it as the first day of that month. The count is over when the window has passed since then, but not before that month ends: otherwise a device could register without limit on the last days of a long month. The DearPost post office uses 30 days, so a device waits until its month is over, for a count written in February until 2 or 3 March, and at most 31 days, after a registration on the first of a month of 31 days. `403 device-limit` names the time in `until`.
 - The new count is written only after the address is created, so a refused or failed request never uses up the device's allowance. Writing it is best effort: if Apple or Google do not answer, the address stays.
 - Device recall is open only to eligible apps ([Google's documentation](https://developer.android.com/google/play/integrity/device-recall)) and is evaluated only for devices Play can identify, with a Play-licensed account. A verdict without recall, or with recall not evaluated (`"values": {}`), is not limited per device; such a token cannot be used to write recall, and the post office counts these registrations only in aggregate. On Android, protection against device farms thus rests on the account limit, device integrity and recent device activity.
 - The count is read before the address is created. On iOS the bits are read again just before the new count is written, and the post office writes one more than the highest count it saw; Play recall comes only inside the token and cannot be read again.
@@ -1063,7 +1139,9 @@ A post office limits how many names it refuses one account: past the limit, ever
 
 At a `closed` post office the operator may grant any name, kept or not, and the grant is the only way in (above); the name must still be free. The public name rules and every limit still apply, except that the operator may grant a name reserved only for the post office's own service, such as `postoffice`, to have an address that answers its service addresses ([section 5.4](#54-service-addresses)); a request for such a name with a grant is checked like one for a kept name. A name of mail operations, a service name of section 5.4, a test or example name, the project's name or a slur is never granted. A new grant of a name voids the code before it.
 
-The post office keeps only keyed hashes of the address and of the code. The operator gives the person a link that opens the app: `https://dearpost.app/register#name=<address>&grant=<code>`, the address percent-encoded and the code in unpadded base64url, both in the fragment, which a browser never sends to a web server, so neither appears in a server's log. A post office with an app of its own uses that app's link.
+**Beyond the limits.** The operator may make a grant that also passes the limits of the account and the device, for a person whose case the limits did not foresee. The registration with it checks and uses neither the places of the account nor the count of the device, and its address holds no place. Everything else stays: the sign-in, the attestation, the name rules and the limit on refused names. Nothing on the wire tells such a grant from another.
+
+The post office keeps only keyed hashes of the address and of the code, and whether the grant passes the limits. The operator gives the person a link that opens the app: `https://dearpost.app/register#name=<address>&grant=<code>`, the address percent-encoded and the code in unpadded base64url, both in the fragment, which a browser never sends to a web server, so neither appears in a server's log. A post office with an app of its own uses that app's link.
 
 **Retries.** The app keeps the exact bytes of a register request until the post office answers it, with the address or a refusal, and after a lost answer sends those bytes again, never a request built anew: ML-DSA signatures are randomized, so a request built again is other bytes. The same bytes create nothing new, add no prekeys and are answered `201` again, however late and even while registration is closed: the post office compares the record with the one it holds before any check that depends on the time (the expiry of the prekeys, `active_from`, the challenge) or on its settings, so an app never reads a refusal for an address that exists and drops its keys.
 
@@ -1088,9 +1166,10 @@ An app answered `409 name-taken`, `403 account-limit`, `403 device-limit` or `40
 | 403 | `challenge-expired` | The challenge is missing, expired or used. Fetch a new one. |
 | 403 | `request-expired` | The device's `active_from` is more than 15 minutes old. The request created nothing, and no copy of it ever will. Build the request again with `active_from` from `time`, the post office's time. |
 | 403 | `attestation-failed` | The attestation or the sign-in token is not valid. |
-| 403 | `account-limit` | The account has used up its addresses. |
-| 403 | `device-limit` | The device has used up its registrations. |
+| 403 | `account-limit` | The account has no free place. `until` says when one comes back; without it, addresses in use hold them all. |
+| 403 | `device-limit` | The device has used up its registrations. `until` says when it may register again. |
 | 409 | `name-taken`, `name-reserved` | Choose another name. |
+| 409 | `conflict` | The device still belongs to an address the person left here in the last 7 days, or the last record of the address taken back changed ([section 6.8](#68-changing-the-address)). |
 | 429 | `rate-limited` | Too many requests from the network, or too many names refused to the account. `Retry-After` says when to retry. |
 | 503 | `unavailable` | Apple or Google did not answer, the post office is starting, it could not store the address in time, or the request is in its last minute (above). Send the same bytes again after `Retry-After`. |
 
@@ -1150,14 +1229,19 @@ error-response = {
   "error": tstr,
   "message": tstr,                   ; optional
   "move": move-pointer,              ; with address-moved; optional with address-closed (section 6.8)
-  "record": address-record,          ; with address-moved: the last record of the address left
+  "record": address-record,          ; with address-moved: the last record of the address left; with
+                                     ; address-closed only for the person's own lookup (section 9.3)
   "time": uint,                      ; optional, with request-expired: the post office's time (section 9.1)
-  "kt_proof": kt-proof,              ; with no-such-address and address-moved (section 16.7)
+  "until": uint,                     ; optional, with account-limit, device-limit and change-limit:
+                                     ; from when the same request passes
+  "kt_proof": kt-proof,              ; with no-such-address and address-moved, and beside record (section 16.7)
   "active_from": uint                ; with device-waiting: the device's active_from in the record (section 6.5)
 }
 ```
 
-`kt_proof` is present with `no-such-address`, where it proves that there is no such address, and with `address-moved`, where it proves `record`, and only there ([section 16.7](#167-proofs-for-senders)).
+`kt_proof` is present with `no-such-address`, where it proves that there is no such address, with `address-moved`, where it proves `record`, and with `address-closed` where that carries `record`, and only there ([section 16.7](#167-proofs-for-senders)).
+
+`until` is a Unix time. A limit is never a dead end: the client shows the day, and without `until` the way on that is open now ([section 9.1](#91-registration)). A client that does not know the field ignores it ([section 3.2](#32-encoding)) and shows the refusal alone.
 
 | `error` | Meaning |
 |---|---|
@@ -1173,7 +1257,7 @@ error-response = {
 | `stale-record` | 409: the envelope is sealed only for devices that are no longer active, for example the devices a rebind retired. Fetch the record and prekeys again and seal again at once. |
 | `unavailable` | A service the post office relies on (Apple, Google) does not answer, or it could not store a registration in time ([section 9.1](#91-registration)). 503 with `Retry-After`. Never fall back to ordinary email. |
 | `address-moved` | 410: the person has another address now; `move` names it ([section 6.8](#68-changing-the-address)). The client checks it, and sends the letter there. |
-| `change-limit` | 403: the account has used up its changes of address to a new name, or those on the person's own domains, which count apart ([section 6.8](#68-changing-the-address)). |
+| `change-limit` | 403: the account has used up its changes of address to a new name, or those on the person's own domains, which count apart ([section 6.8](#68-changing-the-address)). `until` says when the next ones come. |
 | `device-waiting` | 403: the device is not active yet and may not act for the address ([section 6.5](#65-adding-a-device)). `active_from` says from when it may, unless another device confirms it sooner. A letter stays on the device and leaves then. |
 | `address-closed` | 410: the address was closed when its domain passed to another owner, and is served again if the domain passes back ([section 5.3](#53-domains-hosted-for-their-owners)); or the person left it without a pointer, or deleted it (sections [6.8](#68-changing-the-address) and [6.9](#69-deleting-the-address)). The answer does not say which. Clients ask again at the next send. Never fall back to ordinary email on your own: the letter goes to Returned with reason `closed`, and `move` may lead to the owner's new address ([section 6.8](#68-changing-the-address)). |
 | `challenge-expired`, `request-expired`, `attestation-failed`, `account-limit`, `device-limit` | Registration and rebind ([section 9.1](#91-registration)). |
@@ -1201,7 +1285,7 @@ A client that holds acceptances from the address ([section 13.2](#132-first-lett
 
 Lookups and prekey claims count the distinct addresses a person asks for ([section 13.5](#135-prekey-claims)).
 
-**Own lookup with the identity key.** A person who lost every device looks their own address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, `410 address-moved` for an address the person left, shown or not ([section 6.8](#68-changing-the-address)), or `410 address-closed` with `move` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)).
+**Own lookup with the identity key.** A person who lost every device looks their own address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, `410 address-moved` for an address the person left, shown or not ([section 6.8](#68-changing-the-address)), or `410 address-closed` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)), with `move` if it has a pointer, and with its last record in `record` and the proof of it in `kt_proof`: the change to another address starts from it ([section 6.8](#68-changing-the-address)). Its own devices get the same, and nobody else the record.
 
 Any other such request (a signature that does not verify, an address that does not exist or that the post office does not serve, a `DearPost-Identity` other than the address of the path, a time out of range or a nonce seen before) is answered exactly as a lookup without a signature: `401 unauthorized`, with the same body and headers. An address of a domain the post office serves costs one read of a record and one signature check whether it exists or not. So the request tells nobody but the holder of the identity key whether an address exists.
 
@@ -1397,8 +1481,16 @@ The `acceptances` of a letter are the post offices' statements that its sender w
     "settings": address-settings,    ; absent while the owner has stored none: the defaults apply
     "old_email_here": bool,          ; this post office receives old email for the address
     "changes_left": uint,            ; changes to a new name still allowed (section 6.8); absent without a limit
+    "changes_next": uint,            ; optional, only while changes_left is 0: when the next ones come
     "own_domain_changes_left": uint, ; of those on a domain the person hosts here, counted apart (section 6.8);
                                      ; absent without a limit
+    "own_domain_changes_next": uint, ; optional, the same for own_domain_changes_left
+    "addresses_left": uint,          ; addresses the person's account may register now (section 9.1); absent
+                                     ; for a person registered without an account
+    "addresses_next": uint,          ; optional, while a place is held by a deleted address, by one left or by
+                                     ; one that waits for its deletion: when the next of them comes back
+    "own_domain_addresses_left": uint, ; the same for addresses on domains hosted here for a person of
+    "own_domain_addresses_next": uint, ; the same account (section 5.3)
     "left": [+ left-address],        ; addresses the person left, newest first; absent if none
     "deletes_at": uint               ; when the address will be deleted; absent if nobody asked (section 6.9)
   }
@@ -2071,7 +2163,14 @@ Defences react to behaviour that people do not show, such as writing to thousand
 
 ### 13.1. Registration
 
-[Section 9.1](#91-registration) makes every new address cost a real device with the genuine app and an Apple or Google account, and caps addresses per account and, optionally, per device. On top of that:
+[Section 9.1](#91-registration) makes every new address cost a real device with the genuine app and an Apple or Google account, and caps addresses per account and, optionally, per device. What the caps take comes back by steps, so that no honest person is locked out, and the steps grow, so that using them up does not pay:
+
+- **Taking names.** A deleted or changed name is never issued again, so each costs a place or a change. At the DearPost post office an account that never pauses gets 3 names at once, 3 more after a week and 3 more a month later, and 9 more by changes, then nothing for a year. The device it uses registers 3 in a month.
+- **Shedding reports.** A change sheds none. Deleting a reported address keeps its place for 30 days, by when a report of an unwanted letter has faded by itself, and the next address starts with the smallest budget of first letters ([section 13.2](#132-first-letters)).
+- **Many accounts on one device.** The count of the device is the same for all of them. It only slows such a person down. What stops them is that every 3 addresses need another Apple or Google account.
+- **An own domain.** Its names are of no use to anyone else, and 10 of its addresses at a time are free of the caps for its owner's account, however many grants the owner makes. Addresses of other accounts there use their own places and count for their devices.
+
+On top of that:
 
 - Challenge, registration and rebind requests are limited per network: IPv4 per address, IPv6 per /64, since one person easily holds a whole /64. Registration and rebinds are also limited per IPv4 /24 and IPv6 /48, and a /48 from which many /64s ask at once counts as one network, so a site cannot spread its requests over its /64s. Nothing is grouped wider than a /24 or a /48, so an attacker cannot lock out a whole provider. Rebinds have a budget of their own, so a flood of registrations from the same /24 or /48 cannot keep someone who lost everything from their address. Challenges are limited per address or /64 only. A post office behind a reverse proxy believes `X-Forwarded-For` only from proxies it trusts. The limit applies before anything else.
 - Before a request is attested, registration tells only whether a public rule refuses the name (`name-reserved`). Whether a name is issued or kept privately is told only to an attested request, in one answer for both, and each account is refused only a few names a day ([section 9.1](#91-registration)). So registration is no way to list addresses, nor the names a post office keeps for people. An `open` post office has no account to count those refusals by, so it MUST NOT keep names for people privately (the DearPost post office refuses to start with them). A `closed` one may: it answers only requests that carry the operator's grant of exactly their address.
@@ -2228,8 +2327,8 @@ This table is complete for the reference post office: everything its database an
 | Public keys and address records, with the time the address was created | Yes | Until the address is deleted ([section 6.9](#69-deleting-the-address)) |
 | Prekeys | Yes | One-time prekeys until handed out or replaced, last-resort prekeys until replaced or expired; all of them until the address is deleted |
 | Per device: `next_prekey_id` and the SHA-256 of its last stock replace | Yes | While the device is in the address record |
-| Keyed hash of the registration account and the number of addresses issued to it | Yes | Yes |
-| Which address was registered with which account hash | Yes | Until the address is deleted, for rebinding ([section 6.7](#67-losing-everything-and-rebinding-an-address)) |
+| Places given back, under the keyed hash of the registration account: when the address was deleted or left and when its place comes back or came back, and whether it was one for own domains; never which address ([section 9.1](#91-registration)) | Yes | 365 days |
+| Which address was registered with which keyed hash of an account, and which of its limits it counts against | Yes | Until the address is deleted, for rebinding ([section 6.7](#67-losing-everything-and-rebinding-an-address)) and for the places |
 | Rebinds: the address, when one was asked for, its record's version, when it takes effect or was cancelled ([section 6.7](#67-losing-everything-and-rebinding-an-address)) | Yes | Until 30 days after the end of the hold or the cancellation |
 | App Attest public keys and counters | Yes | Until unused for 2 years |
 | Registration challenges | Yes | Until they expire |
@@ -2237,13 +2336,13 @@ This table is complete for the reference post office: everything its database an
 | Hosted domains and claims of domains, their owners and DNS check results | Yes | While hosted or claimed; a claim whose records never check out 7 days |
 | Number of domain claims an account hash, or an address without one, added | Yes | For a day |
 | Hashes of grants for hosted domains | Yes | Until used or expired |
-| Keyed hashes of the operator's grants of kept names: the address and the code | Yes | Until used or expired |
+| Keyed hashes of the operator's grants of kept names: the address and the code, and whether the grant passes the limits | Yes | Until used or expired |
 | Number of names refused to each account hash | Yes | For a day |
 | Closed addresses on hosted domains | Yes | While closed |
 | Addresses a person left: the last record, the pointer, whether it is shown, when it was left, and the first address the person had here, which ties them together and under which everything the person is counted for is kept | Yes | Until the person deletes the address |
-| Numbers of changes of address, those on the person's own domains apart: per account hash, or under the first address for someone registered without an account | Yes | Per account hash for good, like the number of addresses an account registered; otherwise until the address is deleted |
+| Changes of address to a new name: when, whether on the person's own domain, and when the next ones come, per account hash, or under the first address for someone registered without an account; never the names | Yes | 365 days; without an account at most until the address is deleted |
 | SHA-256 of a person's last change of address, so that a retry gets the same answer | Yes | Until the next change or the deletion |
-| Waiting deletions: the address and the time | Yes | Until the deletion, or until it is cancelled |
+| Waiting deletions: the address, when it was asked for, when it happens and when the place comes back | Yes | Until the deletion, or until it is cancelled |
 | Person who left for another post office: the devices, with what waits for them ([section 6.8](#68-changing-the-address)) | Yes | 7 days |
 | Move pointers of closed addresses | Yes | While closed, at most 90 days after the closure |
 | Hashes of blocked senders | Yes | Until the user unblocks |
@@ -2455,9 +2554,10 @@ kt-step = {                           ; one version of a record, without the lea
 
 - **One version per epoch.** Each version of an address enters the tree in its own epoch. When a record changes again before its previous version is in the tree, the new version waits for the following epoch.
 - **Versions only grow.** After its first leaf, every change of an address is its next version (`version + 1`) with `prev` equal to the history of the previous leaf.
+- **Coming back.** An address taken back, by a change or by a registration ([section 6.8](#68-changing-the-address)), has its leaf already. Its new record is the next version, and its history goes on.
 - **First leaf.** A new address enters the tree with version 1 and `prev` of 32 zero bytes. Only the tree of epoch 0 of a generation holds first leaves of higher versions: the addresses that existed when the generation started, each at its current version (section 16.12).
 - **No removal.** A leaf is never removed, because addresses are never reused ([section 4.3](#43-no-reuse)). An address a person left keeps the leaf of its last record ([section 6.8](#68-changing-the-address)). So does a deleted one, although the post office no longer has the record ([section 6.9](#69-deleting-the-address)): the leaf holds only hashes, and lookups get no proof of it, like those of a closed address. A new generation has no leaf for deleted addresses.
-- **Closure.** The closure of an address on a hosted domain ([section 5.3](#53-domains-hosted-for-their-owners)) and its reopening change no record, so they change no leaf: the log shows the keys an address had, and a closure adds none. The owner's devices learn of a closure from the alerts of the hosted domain and from `410 address-closed`.
+- **Closure.** The closure of an address on a hosted domain ([section 5.3](#53-domains-hosted-for-their-owners)) and its reopening change no record, so they change no leaf: the log shows the keys an address had, and a closure adds none. The owner's devices learn of a closure from the alerts of the hosted domain and from `410 address-closed`. A domain that passes on without closing addresses changes nothing here either.
 
 Folding a version onto a history means computing the next `history` from it. A history therefore commits to every version and to the epoch in which each became public.
 
@@ -2577,7 +2677,7 @@ kt-steps = {
 }
 ```
 
-An `address-moved` answer ([section 6.8](#68-changing-the-address)) carries the proof of the `record` in it, which is checked in the same way before the pointer. `head` is the latest published head, or, while it lacks the cosignatures required by section 16.9, the head before it if that one has them and the tree of the latest epoch is not being built on yet. `back` is present if and only if the client sent `kt_since` lower than `leaf.version - 1`, in the same generation, and the post office still keeps those versions (30 days). The post office signs `back`, so steps that do not lead to the leaf are evidence against it. `ahead` steps carry the epochs the post office assigned to them.
+An `address-moved` answer ([section 6.8](#68-changing-the-address)), and an `address-closed` answer that carries a `record` ([section 9.3](#93-look-up-an-address)), carry the proof of that record, which is checked in the same way before the pointer. `head` is the latest published head, or, while it lacks the cosignatures required by section 16.9, the head before it if that one has them and the tree of the latest epoch is not being built on yet. `back` is present if and only if the client sent `kt_since` lower than `leaf.version - 1`, in the same generation, and the post office still keeps those versions (30 days). The post office signs `back`, so steps that do not lead to the leaf are evidence against it. `ahead` steps carry the epochs the post office assigned to them.
 
 When the address does not exist, the `no-such-address` error carries a `kt_proof` without `leaf` and `pending`, proving that the index is empty. A prekey claim is answered only after its proof is built, so a claim that cannot be proven uses up no one-time prekey.
 
@@ -2956,7 +3056,7 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 
   Checkpoints, cosignatures, seen heads, request signatures and the signature of a domain key change cover values built from named fields, not an encoding of their own, so a field a reader does not know next to them changes nothing and is ignored. Envelopes and the `meta` of deliveries have rules of their own ([sections 9.5](#95-send-an-envelope) and [10.2](#102-deliver-an-envelope)). In the bodies of requests and answers, fields the reader does not know are ignored.
 - Before 1.0 any version may break compatibility.
-- The protocol repository has [test vectors](testvectors/) for the objects and the cryptography, for fields a reader does not know, for key transparency, for the post office directory and for device synchronisation, which every client and post office should pass, and `dearpost-smoke`, which sends letters both ways between two post offices with open registration.
+- The protocol repository has [test vectors](testvectors/) for the objects and the cryptography, for fields a reader does not know, for key transparency, for the post office directory, for the answers about limits and for device synchronisation, which every client and post office should pass, and `dearpost-smoke`, which sends letters both ways between two post offices with open registration.
 - `dearpost-conformance` checks a running post office from outside, as the directory maintainers check one that applies to be listed ([section 15](#15-post-office-directory)) and as its operator can before applying: `dearpost-conformance -domain example.org`. Each check names the section it checks and ends with pass, fail, warn (a SHOULD not met) or skip (with the reason). The tool exits with status 1 if any check fails; `-json` writes the report for machines.
   - By default it only reads: GET requests without a signature, DNS queries and TLS handshakes. It checks:
     - discovery ([section 5.1](#51-finding-a-post-office));

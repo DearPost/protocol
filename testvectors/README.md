@@ -126,7 +126,7 @@ A post office must accept `change.change`, `change_away.change` and, with `chang
 
 ## Limits
 
-`limits-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-limits`. It covers what a post office says about its limits and about when more comes back (PROTOCOL.md, sections [6.8](../PROTOCOL.md#68-changing-the-address), [6.9](../PROTOCOL.md#69-deleting-the-address), [9.1](../PROTOCOL.md#91-registration) and [9.9](../PROTOCOL.md#99-settings)), and a hosted domain handed over ([section 5.3](../PROTOCOL.md#53-domains-hosted-for-their-owners)). Nothing in it is signed. Every client must:
+`limits-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-limits`. It covers what a post office says about its limits and about when more comes back (PROTOCOL.md, sections [6.8](../PROTOCOL.md#68-changing-the-address), [6.9](../PROTOCOL.md#69-deleting-the-address), [9.1](../PROTOCOL.md#91-registration) and [9.9](../PROTOCOL.md#99-address-settings)), and a hosted domain handed over ([section 5.3](../PROTOCOL.md#53-domains-hosted-for-their-owners)). Nothing in it is signed. Every client must:
 
 1. Decode the `body` of each of `refusals`, `settings` and `deletions`, and `hand_over.request` and `hand_over.item`, and encode them again to the same bytes.
 2. Read `until` of a refusal and `place_at` of a deletion, 0 where the field is absent, and never show a time for an absent one.
