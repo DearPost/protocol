@@ -191,6 +191,37 @@ func (r *Replica) ShowArrivedBefore(now, at Stamp) {
 	}
 }
 
+// ShowOverdue shows at once every letter of fetched, those this device has
+// just taken from its post office and stored, that the post office accepted
+// WaitedLong or longer ago (SYNC.md 6.7 step 7), and marks it shown, so that
+// the owner's other devices show it too. Such a letter waited while the
+// owner opened no device, and the post office may have said so with a visible
+// push (PROTOCOL.md 11.7), so it never waits for an hour that is still to
+// come. The hours alone do not give that: the night the clocks go back, or
+// a new schedule, leaves more than a day between two of them. A letter the
+// device held before keeps waiting for its delivery hour. A delivery hour
+// that is due comes first. ShowOverdue returns the letters it shows, in
+// order of id.
+func (r *Replica) ShowOverdue(now Stamp, fetched []EnvelopeID) []EnvelopeID {
+	s := NewState()
+	var out []EnvelopeID
+	for _, id := range fetched {
+		at, ok := r.reached(id)
+		if !r.Hidden[id] || !ok || at+WaitedLong > now {
+			continue
+		}
+		delete(r.Hidden, id)
+		out = append(out, id)
+		s.Letters[id] = &Letter{Shown: true}
+	}
+	if len(s.Letters) > 0 {
+		r.Stamp(now)
+		r.apply(s)
+	}
+	slices.SortFunc(out, func(a, b EnvelopeID) int { return bytes.Compare(a[:], b[:]) })
+	return out
+}
+
 func (r *Replica) visible() Visible {
 	return func(id EnvelopeID) bool { return !r.Hidden[id] }
 }

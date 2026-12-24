@@ -28,6 +28,11 @@ const (
 	DeliveryGap = 60
 )
 
+// WaitedLong is how long ago the post office accepted a letter, by its own
+// clock, for the letter to show as soon as a device takes it from there,
+// without waiting for a delivery hour (SYNC.md 6.7 step 7), in milliseconds.
+const WaitedLong Stamp = 24 * 60 * 60_000
+
 // Schedule is the delivery hour the owner chose (SYNC.md 6.7), in one of
 // three forms, in CBOR and in JSON:
 //

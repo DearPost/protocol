@@ -1,6 +1,7 @@
 package devicesync
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -377,5 +378,46 @@ func TestTwoDevicesOfTheVectorsAgree(t *testing.T) {
 		if m, ok := mac[due]; !ok || !slices.Equal(m.Delivered, p.Delivered) || m.Next != p.Next {
 			t.Fatalf("at %d the Mac shows %v, next %d; the phone %v, next %d", due, m.Delivered, m.Next, p.Delivered, p.Next)
 		}
+	}
+}
+
+// A letter that waited a day at the post office shows as soon as a device
+// takes it, and on the owner's other devices by its mark. One the device
+// holds already waits for its hour, however old it grows, and one that
+// another device showed is not marked again.
+func TestShowOverdue(t *testing.T) {
+	const minute = Stamp(60_000)
+	now := VectorTime
+	d := NewReplica()
+	fetch := func(name string, accepted Stamp) EnvelopeID {
+		id := vEnv(name)
+		d.ReceiveLetter(now, id, clockHead(name))
+		d.Fetched(id, accepted)
+		d.Hold(id)
+		return id
+	}
+	held := fetch("held", now-WaitedLong+10*minute)
+	now += 20 * minute
+	young, old, exact := fetch("young", now-WaitedLong+1), fetch("old", now-3*WaitedLong), fetch("exact", now-WaitedLong)
+	got := d.ShowOverdue(now, []EnvelopeID{young, old, exact})
+	want := []EnvelopeID{old, exact}
+	slices.SortFunc(want, func(a, b EnvelopeID) int { return bytes.Compare(a[:], b[:]) })
+	if !slices.Equal(got, want) {
+		t.Fatalf("shown %v, want %v", got, want)
+	}
+	for id, shows := range map[EnvelopeID]bool{held: false, young: false, old: true, exact: true} {
+		if d.Hidden[id] == shows || d.State.Letters[id].Shown != shows {
+			t.Errorf("letter %x: hidden %v, marked shown %v", id, d.Hidden[id], d.State.Letters[id].Shown)
+		}
+	}
+	if again := d.ShowOverdue(now, []EnvelopeID{old, exact}); len(again) != 0 {
+		t.Errorf("shown again: %v", again)
+	}
+	// Another device learns it by the mark, though its own copy is not old
+	// by its received.
+	other := NewReplica()
+	other.Merge(d.State)
+	if !other.ShownElsewhere(old) || other.ShownElsewhere(young) {
+		t.Error("the mark did not travel")
 	}
 }
