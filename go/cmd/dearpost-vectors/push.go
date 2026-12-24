@@ -58,6 +58,7 @@ func genPush() {
 	signal := func(notice string) string {
 		return hx(dearpost.MustMarshal(dearpost.SignalRequest{Handles: [][]byte{seed("push handle", 32)}, Notice: notice}))
 	}
+	device := dearpost.DeviceAlert{ID: seed("added device id", dearpost.DeviceIDSize), Version: 7}
 	v := map[string]any{
 		"description": "DearPost v0.1 push gateway vectors (PROTOCOL.md, section 11). All byte strings are hex. The sealed token is randomized; check it by opening, not by comparing bytes.",
 		"gateway": map[string]string{
@@ -87,6 +88,12 @@ func genPush() {
 			"ordinary": signal(""),
 			"letters":  signal(dearpost.NoticeLetters),
 			"security": signal(dearpost.NoticeSecurity),
+		},
+		// The inbox item that warns of an added device (section 6.5).
+		"device_item": map[string]string{
+			"cbor":    hx(dearpost.MustMarshal(dearpost.InboxItem{Kind: dearpost.ItemDevice, Device: &device})),
+			"id":      hx(device.ID),
+			"version": fmt.Sprint(device.Version),
 		},
 	}
 	enc := json.NewEncoder(os.Stdout)

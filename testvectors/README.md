@@ -60,6 +60,8 @@ These files let an implementation of a DearPost client or post office check that
 
 `signal` is for post offices and gateways: the body of `POST /v0/signal` for one made-up handle, `ordinary` without `notice` and `letters` and `security` with it. The first is what a post office of an earlier version sends, and a gateway of an earlier version takes the others as an ordinary signal.
 
+`device_item` is the inbox item that warns of an added device ([PROTOCOL.md, section 6.5](../PROTOCOL.md#65-adding-a-device)). Every client decodes `cbor` to the `id` of the added device and the `version` of the record, and acknowledges it with kind `device` and that id. A client that does not know the kind skips it, reads the items behind it, and reaches the end of its inbox all the same.
+
 ## Prekey stock
 
 `prekeys-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-prekeys`. It holds a stock replace from Bob's device of `v0.1.json` (PROTOCOL.md, sections [6.3](../PROTOCOL.md#63-prekeys) and [9.10](../PROTOCOL.md#910-replace-the-prekey-stock)). Every implementation must:

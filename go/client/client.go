@@ -626,6 +626,68 @@ func (c *Client) InboxPage(ctx context.Context) ([]dearpost.InboxItem, bool, err
 	return out.Items, out.More, nil
 }
 
+// ErrInboxStuck means a whole page of the inbox holds nothing the device
+// takes, so what waits behind it cannot be read now.
+var ErrInboxStuck = errors.New("client: the inbox holds a page of items this device leaves")
+
+// ReadInbox reads the inbox to the end: up to the last page, the one
+// without more. take stores an item, in the order the post office took
+// them, and says whether to acknowledge it; an item it leaves, such as an
+// envelope for the owner's other devices, comes again next time. Items of
+// a kind this version does not know are left without asking take, and
+// neither they nor those take leaves keep the items behind them, or the
+// end, from being reached (section 9.6).
+//
+// A return without an error is the full read that section 8.4 asks for
+// before a letter that may have arrived is sealed anew, and before the
+// hidden copy of an accepted one goes, if take acted on every return.
+func (c *Client) ReadInbox(ctx context.Context, take func(dearpost.InboxItem) (bool, error)) error {
+	left := map[string]bool{}
+	for {
+		items, more, err := c.InboxPage(ctx)
+		if err != nil {
+			return err
+		}
+		var done []dearpost.InboxItem
+		for _, it := range items {
+			id := it.Kind + string(it.ID())
+			switch it.Kind {
+			case dearpost.ItemEnvelope, dearpost.ItemReturn, dearpost.ItemRebind, dearpost.ItemDomain, dearpost.ItemAddress, dearpost.ItemDevice:
+			default:
+				continue
+			}
+			if left[id] {
+				continue // asked before in this read
+			}
+			ok, err := take(it)
+			if err != nil {
+				return errors.Join(err, c.ackAll(ctx, done))
+			}
+			if ok {
+				done = append(done, it)
+			} else {
+				left[id] = true
+			}
+		}
+		if err := c.ackAll(ctx, done); err != nil {
+			return err
+		}
+		if !more {
+			return nil
+		}
+		if len(done) == 0 {
+			return ErrInboxStuck
+		}
+	}
+}
+
+func (c *Client) ackAll(ctx context.Context, items []dearpost.InboxItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return c.Ack(ctx, items...)
+}
+
 // fill fetches the body of an envelope listed without it.
 func (c *Client) fill(ctx context.Context, it *dearpost.InboxItem) error {
 	if !it.Listed() {

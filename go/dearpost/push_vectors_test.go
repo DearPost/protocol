@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ func TestPushVectors(t *testing.T) {
 		PushToken map[string]string `json:"push_token"`
 		Notice    map[string]string `json:"push_token_notice"`
 		Signal    map[string]string `json:"signal"`
+		Device    map[string]string `json:"device_item"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
@@ -94,5 +96,14 @@ func TestPushVectors(t *testing.T) {
 		if err := Unmarshal(raw, &old); err != nil || len(old.Handles) != 1 {
 			t.Fatalf("signal %s at an earlier gateway: %+v, %v", name, old, err)
 		}
+	}
+
+	rawItem := h(v.Device, "cbor")
+	var it InboxItem
+	if err := Unmarshal(rawItem, &it); err != nil || it.Kind != ItemDevice || it.Device == nil || fmt.Sprint(it.Device.Version) != v.Device["version"] || !bytes.Equal(it.ID(), h(v.Device, "id")) {
+		t.Fatalf("device item %+v: %v", it, err)
+	}
+	if !bytes.Equal(MustMarshal(it), rawItem) || it.SizeHint() < len(rawItem) || it.Listed() {
+		t.Fatalf("device item: %x, hint %d", MustMarshal(it), it.SizeHint())
 	}
 }

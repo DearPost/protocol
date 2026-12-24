@@ -106,6 +106,7 @@ const (
 	ItemRebind   = "rebind"  // section 6.7: someone asked to rebind the address
 	ItemDomain   = "domain"  // section 5.3: a hosted domain may pass to another owner
 	ItemAddress  = "address" // sections 6.8 and 6.9: the owner changed or deletes the address
+	ItemDevice   = "device"  // section 6.5: a device was added and no other device confirmed it
 )
 
 // MaxInlineItem is the largest envelope a post office sends within an
@@ -126,6 +127,7 @@ type InboxItem struct {
 	Rebind   *RebindAlert   `cbor:"rebind,omitempty"`
 	Domain   *DomainAlert   `cbor:"domain,omitempty"`
 	Address  *AddressNotice `cbor:"address,omitempty"`
+	Device   *DeviceAlert   `cbor:"device,omitempty"`
 	EnvID    []byte         `cbor:"id,omitempty"`
 	Size     uint64         `cbor:"size,omitempty"`
 	// ReportTag is set only on first letters (section 13.2), the only
@@ -160,6 +162,9 @@ func (i *InboxItem) SizeHint() int {
 	if i.Address != nil {
 		n += i.Address.SizeHint()
 	}
+	if i.Device != nil {
+		n += 64 + len(i.Device.ID)
+	}
 	n += 24 + len(i.ReportTag) + 20 // the report tag and accepted
 	for _, a := range i.Acceptances {
 		n += 96 + len(a.V) + len(a.From) + len(a.To) + len(a.Office) + len(a.Tag)
@@ -183,8 +188,20 @@ func (i InboxItem) ID() []byte {
 		return i.Domain.ID
 	case i.Address != nil:
 		return i.Address.ID
+	case i.Device != nil:
+		return i.Device.ID
 	}
 	return nil
+}
+
+// DeviceAlert tells the devices of an address that were active before that a
+// device was added to its record and waits its 24 hours (section 6.5). The
+// device looks its own address up, as on a StreamRecord message, and warns
+// the owner if the added device is still there and still waits. The post
+// office drops the item once a device confirms or revokes the added one.
+type DeviceAlert struct {
+	ID      []byte `cbor:"id"`      // the id of the added device; the item is acknowledged with it
+	Version uint64 `cbor:"version"` // of the record that added it
 }
 
 // Listed reports whether the item is an envelope listed without its body,
