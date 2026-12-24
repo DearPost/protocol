@@ -322,7 +322,7 @@ func (l Letter) checkMove() error {
 	if err != nil || old != l.MovedFrom || old == l.From {
 		return errors.New("dearpost: move notice without the address left")
 	}
-	if l.Body != "" || len(l.Photos) != 0 || len(l.InviteToken) != 0 || l.WrittenTo != "" || len(l.RecoveryRoot) != 0 || l.Name != "" || l.Format != nil {
+	if l.Body != "" || len(l.Photos) != 0 || len(l.InviteToken) != 0 || l.WrittenTo != "" || len(l.RecoveryRoot) != 0 || l.Name != "" || l.Format != nil || l.Earlier != nil {
 		return errors.New("dearpost: a move notice carries nothing else")
 	}
 	return nil

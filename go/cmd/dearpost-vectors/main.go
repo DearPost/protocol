@@ -2,8 +2,8 @@
 // (testvectors/v0.1.json, registration-v0.1.json, push-v0.1.json,
 // prekeys-v0.1.json, kt-v0.1.json, service-v0.1.json, change-v0.1.json,
 // limits-v0.1.json, oldmail-v0.1.json, directory-v0.1.json,
-// unknown-fields-v0.1.json, name-v0.1.json, format-v0.1.json and
-// invitation-v0.1.json) and opens envelopes, old email
+// unknown-fields-v0.1.json, name-v0.1.json, format-v0.1.json,
+// earlier-v0.1.json and invitation-v0.1.json) and opens envelopes, old email
 // and push tokens sealed by other implementations.
 //
 //	dearpost-vectors gen > ../testvectors/v0.1.json
@@ -20,6 +20,7 @@
 //	dearpost-vectors gen-limits > ../testvectors/limits-v0.1.json
 //	dearpost-vectors gen-name > ../testvectors/name-v0.1.json
 //	dearpost-vectors gen-format > ../testvectors/format-v0.1.json
+//	dearpost-vectors gen-earlier > ../testvectors/earlier-v0.1.json
 //	dearpost-vectors gen-invitation > ../testvectors/invitation-v0.1.json
 //	dearpost-vectors oldmail > ../testvectors/oldmail-v0.1.json
 //	dearpost-vectors open-old-email <file with hex envelope>
@@ -209,6 +210,9 @@ func open(path string) {
 	if name := opened.Signed.Letter.WriterName(); name != "" {
 		fmt.Printf("the writer's name: %q\n", name)
 	}
+	if ids := opened.Signed.Letter.Earlier; ids != nil {
+		fmt.Printf("earlier envelopes of the same letter: %v\n", idsHex(ids))
+	}
 	if f := opened.Signed.Letter.Format; f != nil {
 		fmt.Printf("formatting: %d spans, shown %v\n", len(f), spanJSON(opened.Signed.Letter.ShownFormat()))
 	}
@@ -218,7 +222,7 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | gen-limits | gen-name | gen-format | gen-invitation | oldmail | open-old-email <hexfile> | gen-role-mail")
+		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | gen-limits | gen-name | gen-format | gen-earlier | gen-invitation | oldmail | open-old-email <hexfile> | gen-role-mail")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -256,6 +260,8 @@ func main() {
 		genName()
 	case "gen-format":
 		genFormat()
+	case "gen-earlier":
+		genEarlier()
 	case "gen-invitation":
 		genInvitation()
 	case "gen-prekeys":

@@ -394,6 +394,10 @@ type Letter struct {
 	// WrittenTo is the service address the writer chose (section 5.4); To
 	// is the address that answers for it. Show it with ServiceAddress.
 	WrittenTo string `cbor:"written_to,omitempty"`
+	// Earlier names earlier envelopes of this same letter that may have
+	// arrived, in a letter of type letter only (section 7.1.3). A reader
+	// goes by it with SeenEnvelopes.
+	Earlier EarlierEnvelopes `cbor:"earlier,omitempty"`
 	// RecoveryRoot is set in a letter of type device-setup only.
 	RecoveryRoot []byte `cbor:"recovery_root,omitempty"`
 }
