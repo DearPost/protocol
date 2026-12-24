@@ -45,6 +45,10 @@ type APIError struct {
 	// ActiveFrom comes with device-waiting: when the device becomes active
 	// by the post office's record (section 6.5).
 	ActiveFrom time.Time
+	// Until comes with account-limit, device-limit and change-limit: when
+	// the same request passes again, the zero time if the post office does
+	// not say (sections 6.8 and 9.1).
+	Until time.Time
 }
 
 func (e *APIError) Error() string {
@@ -254,6 +258,9 @@ func apiError(resp *http.Response, data []byte) *APIError {
 		}
 		if er.ActiveFrom != 0 {
 			e.ActiveFrom = time.Unix(int64(er.ActiveFrom), 0)
+		}
+		if er.Until != 0 {
+			e.Until = time.Unix(int64(er.Until), 0)
 		}
 	}
 	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {

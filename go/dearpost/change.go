@@ -191,6 +191,10 @@ func (d AddressDeletion) Verify(address string, identity HybridPublicKey, now ti
 // deletion.
 type DeletionResponse struct {
 	At uint64 `cbor:"at"`
+	// PlaceAt is when the place of the address comes back to the
+	// registration account (section 9.1), never before At; 0 if the
+	// address holds none.
+	PlaceAt uint64 `cbor:"place_at,omitempty"`
 }
 
 // AddressNotice tells the owner's devices at once what happened to the

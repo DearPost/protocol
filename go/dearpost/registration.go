@@ -191,17 +191,28 @@ const (
 	DomainEventSuspended = "suspended" // the owner's records are gone; the domain is not served
 	DomainEventTakeover  = "takeover"  // another owner's records check out for the suspended domain
 	DomainEventPassed    = "passed"    // the domain passed to another owner; its addresses are closed
+	// DomainEventHandedOver: the owner handed the domain over to another
+	// person with an address on it (HandOverRequest); nothing else changed.
+	DomainEventHandedOver = "handed-over"
 )
 
 // DomainAlert tells the owner of a hosted domain at once, not at the
 // delivery hour, that the domain was suspended, may pass to another owner
-// or has passed (section 5.3). It arrives as an inbox item of kind
-// "domain".
+// or has passed, and both owners that it was handed over (section 5.3). It
+// arrives as an inbox item of kind "domain".
 type DomainAlert struct {
 	ID     []byte `cbor:"id"` // 16 random bytes, acknowledged like an envelope id
 	Domain string `cbor:"domain"`
 	Event  string `cbor:"event"`
 	At     uint64 `cbor:"at"`
+	To     string `cbor:"to,omitempty"` // with handed-over: the address of the new owner
+}
+
+// HandOverRequest is the body of POST /v0/domains/{domain}/hand-over: the
+// owner of a hosted domain gives it to the person of To, an address in use
+// on that domain (section 5.3).
+type HandOverRequest struct {
+	To string `cbor:"to"`
 }
 
 // DomainList answers GET /v0/domains: the domains the device's owner hosts

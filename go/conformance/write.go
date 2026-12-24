@@ -416,12 +416,12 @@ func (w *writer) deleteCreated(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	for _, cr := range w.created {
 		dctx, cancel := context.WithTimeout(ctx, w.r.opt.Timeout)
-		at, err := cr.c.DeleteAddress(dctx)
+		del, err := cr.c.DeleteAddress(dctx)
 		cancel()
 		addr := cr.c.Device.Address
 		switch {
 		case err == nil:
-			w.add(cr.id, Pass, "deletion of %s requested; the post office deletes it at %s", addr, at.UTC().Format(time.RFC3339))
+			w.add(cr.id, Pass, "deletion of %s requested; the post office deletes it at %s", addr, del.At.UTC().Format(time.RFC3339))
 		case cr.id == "delete.reference":
 			w.add(cr.id, Skip, "%s stays at the reference post office, which refused its deletion: %v", addr, err)
 		default:

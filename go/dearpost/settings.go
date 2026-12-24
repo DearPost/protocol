@@ -149,16 +149,32 @@ type SettingsResponse struct {
 	// another provider, and for an address whose ordinary mailbox stays on
 	// the mail server in front; the settings then have no effect.
 	OldEmailHere bool `cbor:"old_email_here"`
-	// ChangesLeft is how often the address may still be changed to a new
-	// name (section 6.8); nil at a post office without a limit. Taking back
+	// ChangesLeft is how often the address may be changed to a new name
+	// now (section 6.8); nil at a post office without a limit. Taking back
 	// an address the person left is not counted.
 	ChangesLeft *uint64 `cbor:"changes_left,omitempty"`
+	// ChangesNext is, while ChangesLeft is 0, when the next changes come.
+	ChangesNext uint64 `cbor:"changes_next,omitempty"`
 	// OwnDomainChangesLeft is how often the address may still be changed
 	// to a new name on a domain the person hosts at this post office
 	// (sections 5.3 and 6.8), which ChangesLeft does not count; nil without
 	// a limit. A post office that sends ChangesLeft without it counts those
 	// changes with the others.
 	OwnDomainChangesLeft *uint64 `cbor:"own_domain_changes_left,omitempty"`
+	// OwnDomainChangesNext is ChangesNext for OwnDomainChangesLeft.
+	OwnDomainChangesNext uint64 `cbor:"own_domain_changes_next,omitempty"`
+	// AddressesLeft is how many more addresses the person's registration
+	// account may register now (section 9.1); nil at a post office that
+	// does not count them, and for a person registered without an account.
+	AddressesLeft *uint64 `cbor:"addresses_left,omitempty"`
+	// AddressesNext is when the next place held by a deleted address, or
+	// by one that waits for its deletion, comes back; 0 if none is held.
+	AddressesNext uint64 `cbor:"addresses_next,omitempty"`
+	// OwnDomainAddressesLeft and OwnDomainAddressesNext are the same for
+	// addresses on domains hosted here for a person of the same account
+	// (section 5.3), which AddressesLeft does not count.
+	OwnDomainAddressesLeft *uint64 `cbor:"own_domain_addresses_left,omitempty"`
+	OwnDomainAddressesNext uint64  `cbor:"own_domain_addresses_next,omitempty"`
 	// Left are the addresses the person left, newest first; absent if
 	// there are none.
 	Left []LeftAddress `cbor:"left,omitempty"`

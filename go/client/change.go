@@ -501,22 +501,34 @@ func (c *Client) RenewMoves(ctx context.Context) error {
 	return nil
 }
 
+// Deletion is what the post office answers to DeleteAddress.
+type Deletion struct {
+	At time.Time // when the address is deleted
+	// PlaceAt is when the registration account may register another address
+	// in its place, the zero time if the post office does not say.
+	PlaceAt time.Time
+}
+
 // DeleteAddress asks the post office to delete the address (section 6.9)
 // and returns when it will. Until then any of the owner's devices can
 // cancel.
-func (c *Client) DeleteAddress(ctx context.Context) (time.Time, error) {
+func (c *Client) DeleteAddress(ctx context.Context) (Deletion, error) {
 	if c.Device.Identity == nil {
-		return time.Time{}, errors.New("dearpost: the device does not hold the identity key")
+		return Deletion{}, errors.New("dearpost: the device does not hold the identity key")
 	}
 	d, err := dearpost.NewAddressDeletion(c.Device.Identity, c.Device.Address, c.Now())
 	if err != nil {
-		return time.Time{}, err
+		return Deletion{}, err
 	}
 	var out dearpost.DeletionResponse
 	if err := c.do(ctx, http.MethodPost, dearpost.PathAddressDelete, d, &out, true); err != nil {
-		return time.Time{}, err
+		return Deletion{}, err
 	}
-	return time.Unix(int64(out.At), 0), nil
+	del := Deletion{At: time.Unix(int64(out.At), 0)}
+	if out.PlaceAt != 0 {
+		del.PlaceAt = time.Unix(int64(out.PlaceAt), 0)
+	}
+	return del, nil
 }
 
 // CancelDeletion keeps the address after all.
