@@ -31,12 +31,32 @@ func (c *Client) checkGone(address string, answer []byte, err error) error {
 	return c.checkMoved(address, answer, c.checkAbsent(address, err))
 }
 
+// closedRecord returns the last record of the device's own address from an
+// address-closed answer: a change to another address starts from it
+// (section 5.3).
+func closedRecord(err error) (dearpost.AddressRecord, bool) {
+	var e *APIError
+	if !errors.As(err, &e) || e.Code != dearpost.ErrCodeAddressClosed || e.Record == nil {
+		return dearpost.AddressRecord{}, false
+	}
+	return *e.Record, true
+}
+
 // checkMoved checks an address-moved answer: the record with its proof
 // like that of any lookup, then the pointer with the identity key of that
 // record. An answer that does not verify names no other address: it is
 // refused like a bad record.
 func (c *Client) checkMoved(address string, answer []byte, err error) error {
 	var e *APIError
+	if errors.As(err, &e) && e.Code == dearpost.ErrCodeAddressClosed && e.Record != nil {
+		// Only the person learns the last record of a closed address.
+		if address != c.Device.Address {
+			e.Record, e.KTProof = nil, nil
+		} else if cerr := c.checkRecord(address, answer, e.Record, e.KTProof); cerr != nil {
+			return cerr
+		}
+		return err
+	}
 	if !errors.As(err, &e) || e.Code != dearpost.ErrCodeAddressMoved {
 		return err
 	}
@@ -284,7 +304,9 @@ var ErrChangePending = errors.New("dearpost: another change of the address waits
 // the new address.
 //
 // After a lost answer, a call with the same address sends the same bytes
-// again (PendingChange). Once the change is made, the pointers of earlier
+// again (PendingChange). An address closed because its domain passed to
+// another owner is changed the same way; the settings then start anew, as
+// the post office gives none for it (section 5.3). Once the change is made, the pointers of earlier
 // addresses that are shown are renewed (RenewMoves). An error together
 // with a record means that the change was made and only that is left to do.
 func (c *Client) ChangeAddress(ctx context.Context, to string, opt ChangeOptions) (dearpost.AddressRecord, error) {
@@ -340,7 +362,10 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 		return none, errors.New("dearpost: the device does not hold the identity key")
 	}
 	cur, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil {
+	last, closed := closedRecord(err)
+	if closed {
+		cur = last
+	} else if err != nil {
 		return none, err
 	}
 	version := uint64(1)
@@ -362,6 +387,9 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 		return none, err
 	}
 	ch := dearpost.AddressChange{Move: m, Show: !opt.Hide, Record: &rec, Grant: opt.Grant}
+	if closed {
+		return ch, nil
+	}
 	s, resp, err := c.Settings(ctx)
 	if err != nil {
 		return none, err

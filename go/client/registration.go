@@ -487,6 +487,18 @@ func (c *Client) GrantAddress(ctx context.Context, address string) (dearpost.Gra
 	return out, err
 }
 
+// HandOverDomain gives a hosted domain to the person who has the address to
+// on it (section 5.3). The DNS records stay as they are, and every device
+// of both hears about it (DomainEventHandedOver). Asked again after a lost
+// answer it gives no-such-domain: the domain is no longer this person's.
+func (c *Client) HandOverDomain(ctx context.Context, domain, to string) error {
+	to, err := dearpost.NormalizeAddress(to)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/hand-over", dearpost.HandOverRequest{To: to}, nil, true)
+}
+
 // RemoveDomain stops hosting a domain that has no addresses.
 func (c *Client) RemoveDomain(ctx context.Context, domain string) error {
 	return c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/remove", nil, nil, true)

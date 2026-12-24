@@ -420,6 +420,8 @@ func (w *writer) deleteCreated(ctx context.Context) {
 		cancel()
 		addr := cr.c.Device.Address
 		switch {
+		case err == nil && !del.PlaceAt.IsZero() && del.PlaceAt.Before(del.At):
+			w.add(cr.id, Fail, "place_at %s is before the deletion at %s", del.PlaceAt.UTC().Format(time.RFC3339), del.At.UTC().Format(time.RFC3339))
 		case err == nil:
 			w.add(cr.id, Pass, "deletion of %s requested; the post office deletes it at %s", addr, del.At.UTC().Format(time.RFC3339))
 		case cr.id == "delete.reference":

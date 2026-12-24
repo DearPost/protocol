@@ -18,6 +18,7 @@ These files let an implementation of a DearPost client or post office check that
 | [Formatting](#formatting) | `format-v0.1.json` |
 | [Invitation links](#invitation-links) | `invitation-v0.1.json` |
 | [Changing and deleting an address](#changing-and-deleting-an-address) | `change-v0.1.json` |
+| [Limits](#limits) | `limits-v0.1.json` |
 | [Key transparency](#key-transparency) | `kt-v0.1.json` |
 | [Old email, settings, acceptances and reports](#old-email-settings-acceptances-and-reports) | `oldmail-v0.1.json` |
 | [Role mail for another post office](#role-mail-for-another-post-office) | `rolemail-v0.1.json` |
@@ -122,6 +123,16 @@ A client that seals a letter with formatting can check it with `go run ./cmd/dea
 9. Open the envelope of `v0.1.json` also after Bob changed his address: it was sealed for the address he left.
 
 A post office must accept `change.change`, `change_away.change` and, with `change.record` as the current record, `change_back.change` from `asking_device`, refuse every change of `refused` with 400, and take exactly the deletions with `ok` true at their time `now`.
+
+## Limits
+
+`limits-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-limits`. It covers what a post office says about its limits and about when more comes back (PROTOCOL.md, sections [6.8](../PROTOCOL.md#68-changing-the-address), [6.9](../PROTOCOL.md#69-deleting-the-address), [9.1](../PROTOCOL.md#91-registration) and [9.9](../PROTOCOL.md#99-settings)), and a hosted domain handed over ([section 5.3](../PROTOCOL.md#53-domains-hosted-for-their-owners)). Nothing in it is signed. Every client must:
+
+1. Decode the `body` of each of `refusals`, `settings` and `deletions`, and `hand_over.request` and `hand_over.item`, and encode them again to the same bytes.
+2. Read `until` of a refusal and `place_at` of a deletion, 0 where the field is absent, and never show a time for an absent one.
+3. Read `hand_over.item` as the news that `domain` now belongs to the person at `to`.
+
+A client from before these fields reads the same answers and ignores them ([section 3.2](../PROTOCOL.md#32-encoding)).
 
 ## Key transparency
 
