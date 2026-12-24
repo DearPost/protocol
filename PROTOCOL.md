@@ -273,8 +273,13 @@ domain-status = {
   "problem": tstr,                   ; optional, why the last check failed
   "other_claims": [* tstr],          ; optional, for an active or suspended domain:
                                      ; TXT records of other claims found at txt_name
-  "takeover_since": uint             ; optional, for a suspended domain: when another
+  "takeover_since": uint,            ; optional, for a suspended domain: when another
                                      ; owner's records began to check out (see below)
+  "others": bool,                    ; true for an active or suspended domain while somebody else
+                                     ; has an address in use on it; absent otherwise
+  "ownerless": bool                  ; true for a pending claim while the domain has no owner and
+                                     ; may pass to the claimant without closing an address (see
+                                     ; "A domain without an owner"); absent otherwise
 }
 ```
 
@@ -288,6 +293,8 @@ _dearpost._tcp.<domain>   SRV  0 0 <srv_port> <srv_target>
 `fingerprint` is `SHA-256(cbor(domain_key))` of the hosting post office and `token` is random, issued for this owner's claim. Several TXT records may coexist; the post office accepts only one that names its own fingerprint and the claimant's token. While its descriptors carry `key_change` ([section 5.1](#51-finding-a-post-office)), the fingerprint of the previous key is its own too, so that owners need not change their records at once; a post office that lost its key asks them for new ones.
 
 The post office shows the owner of an active or suspended domain every other DearPost owner record it finds there (`other_claims`, at most 8), for this or another post office: someone else's claim, which the owner removes unless they published it.
+
+`others` tells the owner that addresses on the domain besides their own are in use: neither left, deleted nor closed. It is no count and names nobody. A client reads it before the owner deletes their address, and if it is true offers to hand the domain over first (see [Handing a domain over](#handing-a-domain-over) below). The post office does not say whether one of these addresses belongs to the same registration account as the owner's: every address but the owner's counts. It is never in the status of a pending claim, whose claimant has not proved the domain.
 
 #### Claims
 
@@ -356,6 +363,7 @@ If the previous owner's records come back first, their claim is active again, th
 An owner who deletes their address ([section 6.9](#69-deleting-the-address)) leaves a domain that has addresses without an owner. The post office serves it on and checks its records as before, but nobody gives out new addresses on it.
 
 - A person with an address in use on that domain may claim it, with a TXT record of their own. The domain passes to them after the same 72 hours of checks as from a suspended claim (above), also while the claim without an owner is active, and with one difference: the answers must be fresh, but the zone need not be signed. Until then their claim is `pending`, like any other that waits.
+- The status of such a claim carries `"ownerless": true`, so that the client can tell the claimant that nobody loses an address, unlike with a suspended domain that has an owner. Only a person with an address in use on the domain is told, and for as long as they have one. To anybody else the claim looks like one of a domain that has an owner, also when their records are in place, so that nobody can ask by a claim whether the owner of a domain is gone. The post office shows it from its first answer on, before it has seen any records of the claimant: a field that appeared once they are right would tell when a check found them, which the status must not (above).
 - The TXT record of the last owner may stay beside the new one. The client SHOULD tell the claimant to keep it until the domain has passed: without it the domain may be suspended for some hours before it passes, which does not break the run.
 - When the domain passes in this way, no address on it is closed. All of them, those the last owner gave out included, stay as they are, and count as the new owner's.
 - For everybody else the domain is in use, as it was. Once it is suspended, it passes to them by the rule above, which needs a signed zone and closes its addresses.

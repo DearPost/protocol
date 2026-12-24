@@ -184,6 +184,14 @@ type DomainStatus struct {
 	// owner's records started to check out; the domain passes to them no
 	// earlier than 72 hours later unless the owner's records come back.
 	TakeoverSince uint64 `cbor:"takeover_since,omitempty"`
+	// Others is true for the owner of an active or suspended domain while
+	// somebody else has an address in use on it: before the owner deletes
+	// theirs, the app offers to hand the domain over.
+	Others bool `cbor:"others,omitempty"`
+	// Ownerless is true for a pending claim of a person with an address on
+	// the domain while its owner is gone: the domain passes to them without
+	// closing anybody's address.
+	Ownerless bool `cbor:"ownerless,omitempty"`
 }
 
 // Domain alert events (section 5.3).
