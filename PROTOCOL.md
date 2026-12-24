@@ -220,7 +220,7 @@ Otherwise the new key **waits**: it counts once the domain has shown the same ne
 While a key waits, nothing is lost and nothing is sent back. A post office:
 
 - answers requests signed with the waiting key with 503 `office-down` and `Retry-After`, so the letters and returns behind them wait where they are and are sent again ([section 8.3](#83-bounded-cache-and-backpressure)); it hands nothing to that domain either, and answers its own devices the same way;
-- still relays its devices' lookups and prekey claims there: a client sees the new key in the answer, whose proof it checks by its own memory, so that its 72 hours run at the same time;
+- still relays its devices' lookups and prekey claims there: a client sees the new key in the answer, whose proof it checks by its own memory, so that its 72 hours run at the same time. Such a request starts the post office's own 72 hours too, so that a letter the client sends after its own is not held for another three days;
 - looks at the descriptor again by itself at least every 24 hours, about every 6 hours at the reference post office, whether or not anyone writes;
 - bounds the domains whose keys wait, in all and per registrable domain (at the reference post office 4096 and 16), and forgets a wait that has not been looked at for 48 hours.
 
