@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -96,6 +98,44 @@ func (d *testDirectory) sign(issued time.Time, valid time.Duration, signers []in
 		}
 	}
 	return data
+}
+
+// The file of keys in this repository reads as programs need it, and two of
+// its keys signed the directory next to it.
+func TestReadDirectoryKeys(t *testing.T) {
+	keys, err := ReadDirectoryKeys("../../directory/keys.txt")
+	if err != nil || len(keys) != 3 {
+		t.Fatalf("%d keys: %v", len(keys), err)
+	}
+	data, err := os.ReadFile("../../directory/v0.1.cbor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := dearpost.ParseDirectory(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.VerifySignatures(keys); err != nil {
+		t.Fatal(err)
+	}
+	line := func(k dearpost.HybridPublicKey) string { return "k " + dearpost.B64(dearpost.MustMarshal(k)) + "\n" }
+	for what, c := range map[string]struct {
+		text string
+		ok   bool
+	}{
+		"two keys":      {"# comment\n\n" + line(keys[0]) + line(keys[1]), true},
+		"one key twice": {line(keys[0]) + line(keys[0]), false},
+		"not a key":     {line(keys[0]) + line(keys[1]) + "k AAAA\n", false},
+		"empty":         {"", false},
+	} {
+		p := filepath.Join(t.TempDir(), "keys.txt")
+		if err := os.WriteFile(p, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadDirectoryKeys(p); (err == nil) != c.ok {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
 }
 
 func TestDirectoryKeeper(t *testing.T) {
@@ -210,6 +250,20 @@ func TestDirectoryKeeper(t *testing.T) {
 	update := td.sign(now, 30*24*time.Hour, []int{0, 2}, "a.test", "d.test")
 	if err := k2.Load(st, update); err != nil || len(k2.Current().Offices) != 2 || k2.State().ETag != "" {
 		t.Fatalf("app update: %v", err)
+	}
+	// A push gateway asks more often than an app.
+	n, _ = srv.count()
+	now = now.Add(time.Hour)
+	srv.serve(update, 0)
+	k4 := &DirectoryKeeper{Keys: td.shipped, URL: hs.URL, HTTP: hs.Client(), Now: func() time.Time { return now }, Every: time.Hour}
+	for i, wait := range []time.Duration{0, time.Hour - time.Second, time.Second} {
+		now = now.Add(wait)
+		if err := k4.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if m, _ := srv.count(); m != n+[]int{1, 1, 2}[i] {
+			t.Fatalf("every hour: %d requests at look %d", m-n, i)
+		}
 	}
 	// Copies that do not verify are not kept.
 	k3 := &DirectoryKeeper{Keys: td.shipped[:1]}

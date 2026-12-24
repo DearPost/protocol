@@ -1735,7 +1735,7 @@ Post offices fetch heads of each other's logs for their clients, and witnesses f
 
 ## 11. Push gateway
 
-Only the publisher of a mobile app can send pushes to it: Apple accepts pushes only with the publisher's APNs key, and Google only with its Firebase service account. Post offices are run by anyone, so they cannot wake the app themselves. A **push gateway**, run by the publisher of an app, relays "check your mail" signals from any post office to Apple Push Notification service (APNs) and Firebase Cloud Messaging (FCM). The pushes are empty, except for two fixed notices that a person sees when an app has fetched nothing for long ([section 11.7](#117-platform-delivery)).
+Only the publisher of a mobile app can send pushes to it: Apple accepts pushes only with the publisher's APNs key, and Google only with its Firebase service account. Post offices are run by anyone, so they cannot wake the app themselves. A **push gateway**, run by the publisher of an app, relays "check your mail" signals from any post office to Apple Push Notification service (APNs) and Firebase Cloud Messaging (FCM). The pushes are empty, except for two fixed notices that a person sees when an app has fetched nothing for long ([section 11.7](#117-platform-delivery)), and that only the post offices of the directory can ask for ([section 11.5](#115-gateway-api)).
 
 ### 11.1. Overview
 
@@ -1744,7 +1744,7 @@ Only the publisher of a mobile app can send pushes to it: Apple accepts pushes o
 3. When the post office stores an item for a device that has a handle, it sends a **signal** for the handle ([section 11.8](#118-post-office-behaviour)). The gateway wakes the device with an empty push ([section 11.7](#117-platform-delivery)).
 4. The app connects to its post office and fetches its items silently. Letters are shown at the user's delivery hour, which never leaves the device.
 
-A signal carries no content, sender, recipient or envelope id, and is the same for every item. It may ask for one of the two notices, whose text the app carries: no post office can make an app show words of its own.
+A signal carries no content, sender, recipient or envelope id, and is the same for every item. It may ask for one of the two notices, whose text the app carries: no post office can make an app show words of its own, and one outside the directory can make it show nothing.
 
 ### 11.2. Who sees what
 
@@ -1857,11 +1857,17 @@ The gateway sends at most one push to a device per post office per window (20 mi
 
 #### Notices
 
-A signal with `notice` asks for a push that the person sees ([section 11.7](#117-platform-delivery)). Any post office may use a gateway, also one that runs changed code, so the gateway itself decides what a person gets to see:
+Any post office, listed in the post office directory ([section 15](#15-post-office-directory)) or not, may wake its own people's apps: it registers their devices and sends ordinary signals. Only a listed one may ask for a notice, a push that the person sees ([section 11.7](#117-platform-delivery)).
 
-- The words are the app's own, and there are only the two notices.
-- Per post office and device, it shows at most one `letters` notice in 24 hours and three `security` notices in 24 hours. A notice whose push was not sent does not count.
-- Above that, and for an app without the texts, the signal is an ordinary empty push. The answer to the post office does not say which it was.
+A notice appears in the name of the app, so the gateway, which the publisher of the app runs, decides what a person gets to see:
+
+- **Who.** It shows a notice only if the domain key that verified the request has the `domain_key_fingerprint` of a post office in the directory. The key counts, not the name: a domain hosted for its owner ([section 5.3](#53-domains-hosted-for-their-owners)) is signed for with the domain key of the post office that hosts it, and has that one's notices; whoever takes over a listed domain without its key has none. A post office that changes its domain key has notices under the new key once the directory lists it.
+- **What.** The words are the app's own, and there are only the two notices.
+- **How many.** Per post office and device, at most one `letters` notice in 24 hours and three `security` notices in 24 hours. A notice whose push was not sent does not count.
+
+In every other case, of a post office outside the directory, above the bounds, or for an app without the texts, the signal is an ordinary empty push. The answer to the post office does not say which it was.
+
+The gateway goes by the newest directory it accepted under the rules of [section 15.3](#153-serving-fetching-and-keeping), with the directory keys its operator gave it. It asks for a newer one more often than an app does, about once an hour in the reference gateway, so that a post office taken off the list soon loses its notices. A directory counts until a newer one replaces it, also after it expired and while it cannot be fetched: nobody may miss the warning that someone takes their address because a signature is late. A gateway without a directory shows no notices.
 
 A gateway or a post office of an earlier version ignores the field, and the push is an ordinary one.
 
@@ -1987,7 +1993,7 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 - Not alert notifications, except for the two notices below. An alert is shown at once, which breaks the delivery hour. Hiding it needs a notification service extension with Apple's filtering entitlement, which is granted rarely and fails open: if the extension does not finish in time, the alert is shown. An alert such as "you have mail" for each letter is exactly the instant notification DearPost does not send.
 - The cost: iOS rations background notifications, holds them in Low Power Mode and does not deliver them to an app the user swiped away. The app therefore also fetches with Background App Refresh and whenever it is opened, and its items wait in the post office for up to 7 days.
 
-**Apple: the two notices.** Someone who swipes the app away would never learn of a letter, nor of an attempt to take their address. For these two cases, and only for them, the gateway sends an alert:
+**Apple: the two notices.** Someone who swipes the app away would never learn of a letter, nor of an attempt to take their address. For these two cases, and only for them, the gateway sends an alert, if the post office may ask for one ([section 11.5](#115-gateway-api)):
 
 | | `letters` | `security` |
 |---|---|---|
@@ -2008,7 +2014,7 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 
 - FCM HTTP v1 with an OAuth 2.0 access token obtained with the service account (an RS256 JWT for the scope `https://www.googleapis.com/auth/firebase.messaging`), reused until five minutes before it expires.
 - A data-only message `{"dearpost": "check"}` with `android.priority` `NORMAL`, `ttl` seven days, `collapse_key` `dearpost` and `restricted_package_name` set to the app.
-- Normal, not high priority. High priority is meant for messages that show something to the user at once; Android lowers the priority of apps that use it without showing a notification. The one exception is a signal with the notice `security`: the same message with priority `HIGH`, at which the app fetches the warning and shows it at once. The notice `letters` is an ordinary message, since Android wakes an app that was swiped away. A normal message arrives at once when the device is awake and in the next maintenance window when it dozes, in time for a delivery hour. The collapse key keeps one waiting wake-up per device.
+- Normal, not high priority. High priority is meant for messages that show something to the user at once; Android lowers the priority of apps that use it without showing a notification. The one exception is a signal with the notice `security` from a post office of the directory ([section 11.5](#115-gateway-api)): the same message with priority `HIGH`, at which the app fetches the warning and shows it at once. The notice `letters` is an ordinary message, since Android wakes an app that was swiped away. A normal message arrives at once when the device is awake and in the next maintenance window when it dozes, in time for a delivery hour. The collapse key keeps one waiting wake-up per device.
 
 ### 11.8. Post office behaviour
 
@@ -2021,7 +2027,7 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 - A post office forgets a handle when it expires, when the gateway answers `gone`, when the device registers another one or removes it, and when the device leaves the address record.
 - A post office signals only through gateways its operator configured, and registers tokens only with them. The reference post office uses `https://push.dearpost.app`, the gateway of the DearPost apps, unless its operator names others or none.
 
-**Notices.** A post office asks for a notice in two cases:
+**Notices.** The gateway shows a notice only for a post office of the directory ([section 11.5](#115-gateway-api)). Any other may ask as well: its signal then wakes the app once more, as an ordinary one. A post office asks for a notice in two cases:
 
 - **`letters`**: an envelope, of a letter or old email, has waited 24 hours and no device of the address has acknowledged it. The active devices it waits for are signalled with the notice.
   - One notice per absence: none while another envelope of the address that was already announced is still not acknowledged. An envelope that comes due meanwhile takes the mark over, so the absence stays announced when older ones expire.
@@ -2045,6 +2051,7 @@ Nothing a sender can observe changes with a notice: not the answers, nor the ret
 | Domain of the post office that signals | Yes | Time of the last push per post office and device, under a keyed hash, in memory for one to two windows; the domain key of each post office whose request verified, and after a change of key up to two previous ones for 7 days, with the descriptor's expiry, the times of its first verified request, of its last request, of the last use of each key and of its key changes within 7 days, and per registrable domain (per name under a private suffix) how many devices and days, up to three, its pushes were accepted for, with the last day counted, bounded, on disk in the reference gateway, dropped after 90 days without a request |
 | Tokens the push service no longer knows, or accepted a push for | Yes | Keyed hash and time, in memory, bounded; keyed hashes of the up to three devices that count for a registrable domain's standing, each counting for one domain only while that domain is known, in memory |
 | Pushes per registrable domain to tokens no push was accepted for | Yes | How many, and how many were invalid, in the current and the previous hour, in memory, bounded |
+| The post office directory, which is public | About once an hour, from its URL | The newest one accepted, on disk |
 | Addresses, senders, envelope ids, letter content | Never | Never |
 | IP addresses | While connected | Never logged; connection counts and rate limits per address and network (IPv4 address and /24, IPv6 /64, /48 and /32), in memory only |
 | Gateway secrets | | Signing key seed and master secret, on disk |
@@ -2075,7 +2082,7 @@ The reference gateway:
 | Sends to a push service | Post offices | A quarter of the slots per registrable domain; waiting, as many as its requests under way carry, at least a quarter | 256, in turn per registrable domain; past 64 held by domains that are not established, established ones first; 2 s wait | `later` |
 | Pushes to tokens never accepted | Post offices, with handles of any token | 10 invalid ones an hour per registrable domain that is not established; one an hour for any domain with more than a fifth invalid | 1,048,576 accepted tokens remembered; 100,000 domains counted | `later`; tokens a push was accepted for are not affected |
 | Push service quotas | Post offices, through the sends | One push per device and post office per window; the signal rate and send share | The sends at once: about 100,000 to 300,000 calls a minute at usual latencies, below FCM's default project quota | `later` with the push service's wait; never an outage, since it may be about one device |
-| Notices | Post offices | One `letters` and three `security` in 24 hours per post office and device | 1,048,576 | An ordinary empty push instead |
+| Notices | Post offices of the directory | One `letters` and three `security` in 24 hours per post office and device | 1,048,576 | An ordinary empty push instead |
 | Push windows, dead tokens | Post offices | One window per post office and device | 1,048,576 each | One extra push, or one more call to the push service |
 | Circuit breaker per app | Failures of the push service that hold for every device | — | — | `later` for that app until a probe succeeds |
 
@@ -2529,7 +2536,7 @@ The reference post office writes such a backup itself (`postoffice backup`). It 
 
 ## 15. Post office directory
 
-The directory lists the post offices that apps offer when someone registers an address, and what key transparency requires of each of them ([section 16](#16-key-transparency)). Being listed is approval for registration only: any post office, listed or not, exchanges letters with any other. Post offices apply to be listed by a pull request to the protocol repository, whose `directory/` folder holds the source of the directory and the conditions (section 15.5).
+The directory lists the post offices that apps offer when someone registers an address, and what key transparency requires of each of them ([section 16](#16-key-transparency)). Being listed is approval for two things: for registration in the apps, and for the two notices that the push gateway shows a person in the name of the app ([section 11.5](#115-gateway-api)). Any post office, listed or not, exchanges letters with any other and wakes its own people's apps. Post offices apply to be listed by a pull request to the protocol repository, whose `directory/` folder holds the source of the directory and the conditions (section 15.5).
 
 ### 15.1. Document
 
@@ -2594,7 +2601,7 @@ A directory key is replaced through app updates: the maintainers sign with a new
 
 The maintainers publish the signed directory at `https://dearpost.org/directory/v0.1.cbor`, with `Content-Type: application/cbor`. Its authenticity comes only from its signatures, so any mirror may serve it too. They sign a new directory at least every 14 days, with `valid_until` 30 days after `issued`, and at once after any change of the list.
 
-Apps ship the latest signed directory and the 3 public directory keys. They fetch the directory at most once a day, with a conditional GET (`If-None-Match`, `If-Modified-Since`), and before they show the registration list if they last checked it more than a day ago; a fetch that failed is tried again later (the reference client: an hour later in the background, a minute later before the registration list). A client accepts a directory only if:
+Apps ship the latest signed directory and the 3 public directory keys. They fetch the directory at most once a day, with a conditional GET (`If-None-Match`, `If-Modified-Since`), and before they show the registration list if they last checked it more than a day ago; a fetch that failed is tried again later (the reference client: an hour later in the background, a minute later before the registration list). A push gateway goes by the same rules, but asks about once an hour ([section 11.5](#115-gateway-api)). A client accepts a directory only if:
 
 1. it is a document of [section 15.1](#151-document) of a version it knows (`"v": "0.1"`);
 2. the signatures of at least 2 different directory keys it ships verify (section 15.2);
@@ -2621,6 +2628,8 @@ Witnesses guard against a break-in: whoever steals a post office's domain key ca
 A post office is listed if it passes the protocol conformance suite `dearpost-conformance` ([section 17](#17-versioning-and-conformance)), publishes a privacy policy, names its country and operator, lists abuse contacts that reach a human ([section 4.2](#42-reserved-names)), publishes its limits on registration and sending, runs key transparency with witnesses as in section 15.4, signals through a push gateway its descriptor names ([section 11.3](#113-gateway-descriptor)), and registers new addresses. Without a push gateway the people of a post office learn of a letter only when they open the app. The maintainers check the source of an application with `dearpost-directory check -online`, which anybody can run.
 
 The maintainers read the reports of the witnesses of every listed post office (`GET /v0/kt/witness/{log}`, [section 16.9](#169-witnesses)). A post office whose log withholds updates, restarts while stalled or leaves evidence of misbehaviour is delisted. They act only on evidence that verifies by itself, or on a stall, or a restart during one, reported by a strict majority of the witnesses the directory lists for the office: one witness alone cannot have a post office delisted. A post office that stops meeting the conditions above is delisted too.
+
+Apps no longer offer a delisted post office at registration, and the push gateway no longer shows its notices. Its people keep their addresses, their letters go on as before, and their apps are still woken.
 
 ## 16. Key transparency
 
