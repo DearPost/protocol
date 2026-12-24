@@ -19,6 +19,8 @@ func TestPushVectors(t *testing.T) {
 	var v struct {
 		Gateway   map[string]string `json:"gateway"`
 		PushToken map[string]string `json:"push_token"`
+		Notice    map[string]string `json:"push_token_notice"`
+		Signal    map[string]string `json:"signal"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
@@ -60,15 +62,37 @@ func TestPushVectors(t *testing.T) {
 	if !bytes.Equal(PushTokenInfo(domain), h(v.PushToken, "info")) {
 		t.Fatal("info string differs")
 	}
-	var sealed SealedPushToken
-	if err := Unmarshal(h(v.PushToken, "sealed"), &sealed); err != nil {
-		t.Fatal(err)
+	for name, m := range map[string]map[string]string{"without notice": v.PushToken, "with notice": v.Notice} {
+		var sealed SealedPushToken
+		if err := Unmarshal(h(m, "sealed"), &sealed); err != nil {
+			t.Fatal(err)
+		}
+		tok, err := OpenPushToken(kem.Seed, m["office_domain"], sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(MustMarshal(tok), h(m, "cbor")) {
+			t.Fatalf("%s: the opened token differs from the vector", name)
+		}
+		if tok.Notice != (name == "with notice") {
+			t.Fatalf("%s: notice is %v", name, tok.Notice)
+		}
 	}
-	tok, err := OpenPushToken(kem.Seed, domain, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(MustMarshal(tok), h(v.PushToken, "cbor")) {
-		t.Fatal("opened token differs from the vector")
+	for name, notice := range map[string]string{"ordinary": "", "letters": NoticeLetters, "security": NoticeSecurity} {
+		raw := h(v.Signal, name)
+		var r SignalRequest
+		if err := Unmarshal(raw, &r); err != nil || r.Notice != notice || len(r.Handles) != 1 {
+			t.Fatalf("signal %s: %+v, %v", name, r, err)
+		}
+		if !bytes.Equal(MustMarshal(r), raw) {
+			t.Fatalf("signal %s does not encode to the same bytes", name)
+		}
+		// A gateway of an earlier version knows only the handles.
+		var old struct {
+			Handles [][]byte `cbor:"handles"`
+		}
+		if err := Unmarshal(raw, &old); err != nil || len(old.Handles) != 1 {
+			t.Fatalf("signal %s at an earlier gateway: %+v, %v", name, old, err)
+		}
 	}
 }
