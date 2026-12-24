@@ -348,6 +348,11 @@ After 3 failed checks in a row that count and 72 hours without a successful one,
 
 A check the owner asks for that finds their records serves the domain again at once, unless someone else claims it; the post office's own check follows within about 20 minutes and decides, and suspends the domain again if the owner's records are not there. While someone else claims the domain, the owner's check only brings the post office's own check forward, so an answer that does not count never drops anyone's claim.
 
+The people with an address on a suspended domain keep it, and their devices go on taking what waits for them. Two requests about their own address are answered as on a served domain, both for its devices and for its identity key:
+
+- the lookup of the own address ([section 9.3](#93-look-up-an-address)): `200` with the record and its proof. The proof carries the descriptor of the domain, which `/.well-known/dearpost` does not give out now. Nobody else's lookup is answered;
+- the cancel of a rebind on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)). The hold goes on while the domain is suspended, so its owner must be able to see it and to stop it. A new rebind does not start (`400 bad-request`).
+
 #### A new owner
 
 A domain whose claim is suspended passes to another owner only after the post office has found that owner's records in place throughout 72 hours. It counts the 72 hours in 6-hour slots and checks once in each slot, at a random time it picks and does not reveal (never in the last hour of a slot, so a check that runs a little late still falls in it). The slots start at a random time the post office picks when the claim starts waiting for the suspended domain and shows to no one, so neither the claimant nor the previous owner can tell where a slot begins.
@@ -373,7 +378,7 @@ An owner who deletes their address ([section 6.9](#69-deleting-the-address)) lea
 
 #### Handing a domain over
 
-The owner of an active or suspended domain can give it to a person who has an address in use on that domain, with `POST /v0/domains/{domain}/hand-over` and that address in `to`. The claim passes at once as it is: with its token, so the DNS records stay valid and need no change, with its state, and with the open grants the owner made. No address is closed, and no check is made. The new owner's limit of claims does not refuse it.
+The owner of an active or suspended domain can give it to a person who has an address in use on that domain, with `POST /v0/domains/{domain}/hand-over` and that address in `to`. The claim passes at once as it is: with its token, so the DNS records stay valid and need no change, with its state, and with the open grants the owner made. No address is closed, and no check is made. The new owner's limit of claims does not refuse it. If the domain was theirs before, the addresses they gave out then, which were closed when it passed on, are served again (**Closed addresses** below).
 
 - The answer is `204`. Afterwards the domain is no longer among the claims of the device that asked, so the request sent again gets `404 no-such-domain`. A client that lost the answer reads `GET /v0/domains/{domain}`: `404 no-such-domain` means it was done.
 - `400` says that `to` is not an address on this domain; `404 no-such-domain`, that the person has no such claim; `409 conflict`, that the claim was never verified, that `to` is not the address of another person in use there, that the new owner asked to delete it, or that a rebind of either address is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)): the devices the rebind is meant to stop could otherwise give the domain away.
@@ -403,13 +408,14 @@ When a domain passes to another owner, the addresses the previous owner gave out
 
 - They are never served under the new owner, do not count against the new owner's addresses and do not keep the new owner from removing the domain.
 - Lookups, prekey claims and envelopes of others for them are answered `410 address-closed`, never `no-such-address`, so senders do not fall back to ordinary email; envelopes waiting for them go back to their senders with reason `closed` ([section 8.4](#84-returns)).
-- Their devices are answered `410 address-closed` once their request verifies, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), except for this:
+- Their devices are answered `410 address-closed` once their request verifies, with the last record of the address in `record` and its proof in `kt_proof`, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), without either. The exceptions:
   - For 30 days they may leave a move pointer ([section 6.8](#68-changing-the-address)), which the closed address then answers with until 90 days after the closure.
-  - They may change to a new address at this post office, or leave for another one, at any time, like the devices of an address in use ([section 6.8](#68-changing-the-address)). The change starts from the last record. So a lookup of the closed address by its own devices, or signed by its identity key ([section 9.3](#93-look-up-an-address)), is still answered `410 address-closed`, but with that record in `record` and its proof in `kt_proof`. Nobody else gets either.
+  - They may change to a new address at this post office, or leave for another one, at any time, like the devices of an address in use ([section 6.8](#68-changing-the-address)). The change starts from the last record. So a lookup of the closed address signed by its identity key ([section 9.3](#93-look-up-an-address)) is answered like one by its devices, `410 address-closed` with that record and its proof. Nobody else gets either.
   - They may delete the address and cancel the deletion ([section 6.9](#69-deleting-the-address)).
+  - They, and the identity key, may cancel a rebind on hold, which gives the usual `lookup-response` ([section 6.7](#67-losing-everything-and-rebinding-an-address)). A closure does not end the hold, and whoever has the address after it can change it for another one here. The alert of the rebind may have gone with what waited for the address, so a client that gets `address-closed` for its own address checks the record for a rebind on hold and warns of it as loudly as of the alert. A rebind that was asked for before the closure cannot be committed after it.
 - Their names are never issued again ([section 4.3](#43-no-reuse)), and grants of the previous owner become void.
 
-If the domain passes back to that owner later, their closed addresses are served again as before. A domain that is only suspended closes nothing.
+If the domain comes back to that owner later, by a claim or by a hand-over, their closed addresses are served again as before. A domain that is only suspended closes nothing.
 
 A sender's client that gets `address-closed` keeps the identity key it pinned for the contact, shows the contact as closed and offers "Open in Mail" only behind the downgrade warning of [section 5.2](#52-is-this-address-secure). It MUST NOT take the closure as final: the domain may pass back, so the client looks the address up again at the next letter to it, and if the address is served again with the identity key it pinned, the contact is shown as before.
 
@@ -636,7 +642,7 @@ rebind = {
    3. Only for the account of the address: a closed address ([section 5.3](#53-domains-hosted-for-their-owners)) gives `410 address-closed`, a rebind to the identity key already bound or while another rebind is on hold gives `409 conflict`, and for 7 days after a cancelled rebind the answer is `429 rate-limited` with `Retry-After`.
    4. Last, the attestation of the app ([section 9.1](#91-registration)).
 2. The post office answers `rebind-ticket = { "record": address-record, "active_from": uint, "ticket": bstr }`: the current record, an `active_from` at least 7 days ahead, and an opaque ticket valid for 10 minutes that binds the address, the new identity key, the current version and `active_from`.
-3. The client builds the new record: the next version, signed by the new identity key, with exactly one device whose `active_from` is not before the rebind's and whose `device_id` is in neither `devices` nor `revoked` of the previous record, no revocations, and `"rebind": { "active_from", "previous": <the record from the ticket> }`. It sends `POST /v0/rebind/commit` with `rebind-commit = { "ticket": bstr, "record": address-record, "prekeys": [* prekey] }` (at most 10 one-time prekeys and one last-resort prekey, as in [section 9.1](#91-registration)) and gets a `lookup-response`. Repeating the same commit gives the same answer, even after the ticket expired: the post office compares the record with the one it holds before it checks the ticket.
+3. The client builds the new record: the next version, signed by the new identity key, with exactly one device whose `active_from` is not before the rebind's and whose `device_id` is in neither `devices` nor `revoked` of the previous record, no revocations, and `"rebind": { "active_from", "previous": <the record from the ticket> }`. It sends `POST /v0/rebind/commit` with `rebind-commit = { "ticket": bstr, "record": address-record, "prekeys": [* prekey] }` (at most 10 one-time prekeys and one last-resort prekey, as in [section 9.1](#91-registration)) and gets a `lookup-response`. If the address was closed with its domain meanwhile ([section 5.3](#53-domains-hosted-for-their-owners)), the answer is `410 address-closed`. Repeating the same commit gives the same answer, even after the ticket expired: the post office compares the record with the one it holds before it checks the ticket.
 4. During the 7 days:
    - The old devices stay active and letters are sealed to the old keys only ([section 6.4](#64-address-record)), so the new key never receives a letter written for the old one.
    - The new device is not active yet: it may prepare itself as a device that waits for its `active_from` does ([section 6.5](#65-adding-a-device)), and every other request from it is answered with `403 forbidden`. Its inbox stays empty.
@@ -655,6 +661,8 @@ rebind = {
 
    - The record cannot change except by a cancel.
 5. **Cancel.** A device of the old identity sends `POST /v0/rebind/cancel`, signed by its device key, with the record that restores the old identity: `rebind.previous` with the next version, its `devices` and `revoked` unchanged byte for byte, signed by the old identity key, and gets a `lookup-response`. The post office refuses any other record with `400 bad-request`, so nobody becomes active by a cancel. The new device is removed at once. The restored record lists only the old devices; the owner's new device then joins it as in [section 6.5](#65-adding-a-device).
+
+   The cancel works also while the address's hosted domain is suspended and after it passed to another owner, for the devices and for the identity key ([section 5.3](#53-domains-hosted-for-their-owners)). An address that is closed stays closed.
 
    A device of the old identity that still waits for its `active_from` may not sign a cancel with its device key ([section 6.5](#65-adding-a-device)); it holds the old identity key, as every device of the person does, and signs the cancel with that key as described next.
 
@@ -735,7 +743,7 @@ Until then the devices may only take and acknowledge items, read the key history
 3. It adds the owner's other devices, leaves the post office it comes from, and signs new pointers for the addresses that show one, as in any move.
 
 - The post office asks for the sign-in and the attestation of a registration. The account may be another one than before. The address takes one of its places and counts for the device ([section 9.1](#91-registration)). If the account is the same and the place given up is still held for the address, it takes that one.
-- It does not ask about the name, which nobody but the holder of that key can have. An address on a hosted domain needs no new grant, but the domain must be served and have room; one closed with its domain is not the person's to come back to (`403 forbidden`). A `closed` post office still asks for the operator's grant.
+- It does not ask about the name, which nobody but the holder of that key can have. An address on a hosted domain needs no new grant, but the domain must be served and have room; one closed with its domain is not the person's to come back to (`403 forbidden`). A `closed` post office still asks for the operator's grant, which the operator can make for an address that its person left. A grant beyond the limits ([section 9.1](#91-registration)) lets them back in without a place and without counting for the device; a place that is still held comes back when it would have. To anybody without the identity key such a grant is worth nothing: the name stays issued.
 - The versions and the key transparency history of the address go on ([section 16.3](#163-leaves-and-history)). Blocks, reports and limits kept under the person count on. The address settings start anew.
 - `409 conflict` says that the last record changed meanwhile, or that a deletion waits, which the person cancels first.
 - A new device is active at once, unlike one added to an address in use ([section 6.5](#65-adding-a-device)). Whoever holds the identity key can already point an address left to any address of that key, so this gives a stolen key nothing new.
@@ -744,10 +752,11 @@ Until then the devices may only take and acknowledge items, read the key history
 **Closed addresses.** An address closed because its domain passed to another owner ([section 5.3](#53-domains-hosted-for-their-owners)) is still the person's identity here, with its account, blocks and limits. At any time its devices may change to a new address at this post office with `POST /v0/address/change`, or leave for another one, as above.
 
 - The change starts from the last record of the closed address. The person's own lookup of it gets that record with `410 address-closed` ([section 9.3](#93-look-up-an-address)).
-- It uses up none of the changes and takes no other place: the address keeps the one it had. This holds for an address that somebody else's domain gave the person. One that held a place for the own domains of its account ([section 9.1](#91-registration)) counts as a change like any other, since otherwise passing a domain between two accounts would make names of the post office's own domains out of it.
+- It uses up none of the changes and takes no other place: the address keeps the one it had. This holds for an address that somebody else's domain gave the person. One that held a place for the own domains of its account ([section 9.1](#91-registration)) counts as a change like any other, since otherwise passing a domain between two accounts would make names of the post office's own domains out of it. For the same reason it holds once for each closed address: if the domain comes back, the person takes the address back, and it is closed again, the next change counts.
+- If the person leaves for another post office, their other devices are answered as those of any address left that way (above), no longer `address-closed`.
 - The closed address answers with the pointer of the change, as below, until 90 days after the closure.
 
-Its devices can also leave a pointer alone, to an address somewhere else, with `POST /v0/move` within 30 days of the closure; after that the answer is `410 address-closed`. The post office checks it against the identity key of the address's record and keeps the latest. In both cases it answers as for an address left with `"show": true`, except that the status stays `410 address-closed`, with the pointer in `move` and no record. `"show": false` takes the pointer away. The pointer is deleted when the address is served again, or 90 days after the closure.
+Its devices can also leave a pointer alone, to an address somewhere else, with `POST /v0/move` within 30 days of the closure; after that the answer is `410 address-closed`. The post office checks it against the identity key of the address's record and keeps the latest. The pointer of a change takes the place of one left alone before it. In both cases it answers as for an address left with `"show": true`, except that the status stays `410 address-closed`, with the pointer in `move` and no record. `"show": false` takes the pointer away. The pointer is deleted when the address is served again, or 90 days after the closure.
 
 ### 6.9. Deleting the address
 
@@ -1145,7 +1154,7 @@ A post office limits how many names it refuses one account: past the limit, ever
 
 **Kept names.** The person a name is kept for registers it with the operator's **grant**: a one-time code of 16 random bytes for exactly one address on one of the post office's own domains, valid for a time the operator sets (the DearPost post office: 10 minutes unless the operator gives another, at most 7 days), so the operator makes it when the person is ready to register. The request carries the code in `"grant"`; a request for that address without it, or with another code, is answered as before (`409 name-taken`; at a `closed` post office `403 forbidden`), and the registration uses the grant up, whether or not the name was kept.
 
-At a `closed` post office the operator may grant any name, kept or not, and the grant is the only way in (above); the name must still be free. The public name rules and every limit still apply, except that the operator may grant a name reserved only for the post office's own service, such as `postoffice`, to have an address that answers its service addresses ([section 5.4](#54-service-addresses)); a request for such a name with a grant is checked like one for a kept name. A name of mail operations, a service name of section 5.4, a test or example name, the project's name or a slur is never granted. A new grant of a name voids the code before it.
+At a `closed` post office the operator may grant any name, kept or not, and the grant is the only way in (above); the name must still be free, or be of an address whose person left for another post office and comes back to it ([section 6.8](#68-changing-the-address)). The public name rules and every limit still apply, except that the operator may grant a name reserved only for the post office's own service, such as `postoffice`, to have an address that answers its service addresses ([section 5.4](#54-service-addresses)); a request for such a name with a grant is checked like one for a kept name. A name of mail operations, a service name of section 5.4, a test or example name, the project's name or a slur is never granted. A new grant of a name voids the code before it.
 
 **Beyond the limits.** The operator may make a grant that also passes the limits of the account and the device, for a person whose case the limits did not foresee. The registration with it checks and uses neither the places of the account nor the count of the device, and its address holds no place. Everything else stays: the sign-in, the attestation, the name rules and the limit on refused names. Nothing on the wire tells such a grant from another.
 
@@ -1238,7 +1247,7 @@ error-response = {
   "message": tstr,                   ; optional
   "move": move-pointer,              ; with address-moved; optional with address-closed (section 6.8)
   "record": address-record,          ; with address-moved: the last record of the address left; with
-                                     ; address-closed only for the person's own lookup (section 9.3)
+                                     ; address-closed only for the person's own requests (sections 5.3 and 9.3)
   "time": uint,                      ; optional, with request-expired: the post office's time (section 9.1)
   "until": uint,                     ; optional, with account-limit, device-limit and change-limit:
                                      ; from when the same request passes
@@ -1293,9 +1302,9 @@ A client that holds acceptances from the address ([section 13.2](#132-first-lett
 
 Lookups and prekey claims count the distinct addresses a person asks for ([section 13.5](#135-prekey-claims)).
 
-**Own lookup with the identity key.** A person who lost every device looks their own address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, `410 address-moved` for an address the person left, shown or not ([section 6.8](#68-changing-the-address)), or `410 address-closed` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)), with `move` if it has a pointer, and with its last record in `record` and the proof of it in `kt_proof`: the change to another address starts from it ([section 6.8](#68-changing-the-address)). Its own devices get the same, and nobody else the record.
+**Own lookup with the identity key.** A person who lost every device looks their own address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, `410 address-moved` for an address the person left, shown or not ([section 6.8](#68-changing-the-address)), or `410 address-closed` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)), with `move` if it has a pointer, and with its last record in `record` and the proof of it in `kt_proof`: the change to another address starts from it ([section 6.8](#68-changing-the-address)). Its own devices get the same, and nobody else the record. All of this holds also while the hosted domain of the address is suspended, for the devices of the address and for its identity key ([section 5.3](#53-domains-hosted-for-their-owners)).
 
-Any other such request (a signature that does not verify, an address that does not exist or that the post office does not serve, a `DearPost-Identity` other than the address of the path, a time out of range or a nonce seen before) is answered exactly as a lookup without a signature: `401 unauthorized`, with the same body and headers. An address of a domain the post office serves costs one read of a record and one signature check whether it exists or not. So the request tells nobody but the holder of the identity key whether an address exists.
+Any other such request (a signature that does not verify, an address that does not exist at the post office, a `DearPost-Identity` other than the address of the path, a time out of range or a nonce seen before) is answered exactly as a lookup without a signature: `401 unauthorized`, with the same body and headers. Every address costs one read of a record and one signature check, whether it exists or not. So the request tells nobody but the holder of the identity key whether an address exists.
 
 During a rebind hold the answer is the current record, which carries the rebind, so that the owner of the old identity sees it and can cancel it ([section 6.7](#67-losing-everything-and-rebinding-an-address)); the new identity's device reads the record as a device.
 
@@ -2346,7 +2355,9 @@ This table is complete for the reference post office: everything its database an
 | Hashes of grants for hosted domains | Yes | Until used or expired |
 | Keyed hashes of the operator's grants of kept names: the address and the code, and whether the grant passes the limits | Yes | Until used or expired |
 | Number of names refused to each account hash | Yes | For a day |
+| Which owner gave out an address on a hosted domain | Yes | Until the address is deleted; the owner's address goes with their own deletion, and a random name takes its place |
 | Closed addresses on hosted domains | Yes | While closed |
+| That a change of a closed address did not count ([section 6.8](#68-changing-the-address)) | Yes | Until the address is deleted |
 | Addresses a person left: the last record, the pointer, whether it is shown, when it was left, and the first address the person had here, which ties them together and under which everything the person is counted for is kept | Yes | Until the person deletes the address |
 | Changes of address to a new name: when, whether on the person's own domain, and when the next ones come, per account hash, or under the first address for someone registered without an account; never the names | Yes | 365 days; without an account at most until the address is deleted |
 | SHA-256 of a person's last change of address, so that a retry gets the same answer | Yes | Until the next change or the deletion |
@@ -2663,7 +2674,7 @@ A client MUST reject a promise for an epoch more than 8 epochs (`max_promise_ahe
 
 ```
 kt-proof = {
-  "descriptor": office-descriptor,    ; of the address's domain
+  "descriptor": office-descriptor,    ; of the address's domain, for the own address also of a suspended one (section 5.3)
   "head": signed-head,
   "vrf_proof": bstr .size 80,
   ? "leaf": kt-leaf,                  ; the leaf at the index in this head; absent if there is none
