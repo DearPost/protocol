@@ -1014,7 +1014,7 @@ func (c *Client) Settings(ctx context.Context) (dearpost.AddressSettings, dearpo
 	if err != nil {
 		return dearpost.AddressSettings{}, out, err
 	}
-	if err := out.Settings.Verify(rec); err != nil {
+	if err := out.Settings.VerifyServed(rec); err != nil {
 		return dearpost.AddressSettings{}, out, err
 	}
 	return *out.Settings, out, nil

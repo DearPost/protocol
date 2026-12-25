@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // DefaultLanguage is the refusal language of an address without settings.
@@ -82,9 +83,35 @@ func (s *AddressSettings) Sign(deviceID []byte, deviceKey *SigningKey) error {
 
 // Verify checks the settings against the address record of their address:
 // the signing device must be listed in the record. A device revoked after
-// it signed the settings still verifies, so that settings stay in force
-// until the owner changes them.
+// it signed the settings still verifies while its certificate is listed, so
+// that settings stay in force until the owner changes them.
 func (s AddressSettings) Verify(rec AddressRecord) error {
+	if err := s.check(rec); err != nil {
+		return err
+	}
+	for _, d := range rec.Devices {
+		if bytes.Equal(d.DeviceID, s.DeviceID) {
+			return verifySigned(d.DeviceKey, TypeAddressSettings, s.asReceived(), "sig", s.unsigned, s.Sig)
+		}
+	}
+	return errors.New("dearpost: settings signed by an unknown device")
+}
+
+// VerifyServed checks the settings the owner's post office serves, for a
+// device that reads them. Unlike Verify it accepts settings of a device the
+// record does not list any more: a record may drop the certificate of a
+// revoked device (section 6.6), and a new identity lists none of the devices
+// before it (section 6.7). Nobody can check that signature then, and
+// refusing the settings would keep the owner from ever replacing them.
+func (s AddressSettings) VerifyServed(rec AddressRecord) error {
+	if slices.ContainsFunc(rec.Devices, func(d DeviceCertificate) bool { return bytes.Equal(d.DeviceID, s.DeviceID) }) {
+		return s.Verify(rec)
+	}
+	return s.check(rec)
+}
+
+// check covers what the settings say, not who signed them.
+func (s AddressSettings) check(rec AddressRecord) error {
 	if s.V != Version {
 		return fmt.Errorf("dearpost: unsupported settings version %q", s.V)
 	}
@@ -97,12 +124,7 @@ func (s AddressSettings) Verify(rec AddressRecord) error {
 	if !ValidLanguageTag(s.Language) {
 		return errors.New("dearpost: bad language tag")
 	}
-	for _, d := range rec.Devices {
-		if bytes.Equal(d.DeviceID, s.DeviceID) {
-			return verifySigned(d.DeviceKey, TypeAddressSettings, s.asReceived(), "sig", s.unsigned, s.Sig)
-		}
-	}
-	return errors.New("dearpost: settings signed by an unknown device")
+	return nil
 }
 
 // ValidLanguageTag accepts lowercase BCP 47 tags of the form
