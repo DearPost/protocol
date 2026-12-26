@@ -4,7 +4,12 @@ This folder is the source of the post office directory. This page tells the oper
 
 DearPost apps offer the post offices of this directory when someone registers an address, and hold each listed post office to what the directory says about its keys ([PROTOCOL.md, section 15](../PROTOCOL.md#15-post-office-directory)). The maintainers build the directory from this folder, sign it with their keys and publish it at `https://dearpost.org/directory/v0.1.cbor`.
 
-Being listed is approval for registration only. Any post office, listed or not, exchanges letters with every other one.
+Being listed allows two things, and nothing else needs it:
+
+- **Registration**: the apps offer the post office to new people.
+- **Notices**: the push gateway of the DearPost apps shows its people the two fixed notices on a closed app, that letters have waited for a day and that there is a security warning ([section 11.5](../PROTOCOL.md#115-gateway-api)). They appear in the name of the app, so we answer for who can cause them.
+
+Any post office, listed or not, exchanges letters with every other one and wakes its own people's apps.
 
 ## What a post office needs
 
@@ -20,6 +25,7 @@ A post office is listed when it:
    - Use at least 3 witnesses, each on a server of its own. With fewer, one witness that is away stops apps from accepting your new heads after about two hours, until it is back.
    - Witnesses guard against a break-in on your post office, so give their servers credentials of their own (hosting accounts, SSH keys, administrators' machines).
 7. **Registers new addresses**: its descriptor does not say `"registration": "closed"`.
+8. **Wakes the apps through a push gateway**: its descriptor names one ([section 11.3](../PROTOCOL.md#113-gateway-descriptor)), and `dearpost-conformance` warns when it does not. Only the gateway of the DearPost apps, `https://push.dearpost.app`, can wake them; the reference post office uses it by default. Without it people learn of a letter only when they open the app. The gateway knows a listed post office by its `domain_key_fingerprint`, also for the domains it hosts for their owners.
 
 ## What to write
 
@@ -70,17 +76,34 @@ The name is the domain the witness cosigns under: the reference post office cosi
    `check` reads the source and applies every rule the apps apply. `check -online` also fetches the descriptor of every domain and every witness over HTTPS, as apps find them, and compares their keys, and asks for every privacy policy and limits page. Anybody can run both, without the maintainers' keys or any CI.
 3. Open a pull request. Tell us who runs your witnesses and how to reach a human at your post office.
 
-The maintainers check the request, run the conformance suite against your post office, and sign a new directory. Apps fetch it within a day.
+The maintainers check the request, run the conformance suite against your post office, and sign a new directory. Apps fetch it within a day, and the push gateway within about an hour.
 
 ## Staying listed
 
-The maintainers sign a new directory at least every 14 days and after every change of this folder. Tell us before you change your domain key: apps accept a new key at once only if your old key signed it ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)), and a witness's cosignatures under a new key count only once the directory lists that key.
+The maintainers sign a new directory at least every 14 days and after every change of this folder. Tell us before you change your domain key: apps accept a new key at once only if your old key signed it ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)), and a witness's cosignatures under a new key count only once the directory lists that key. The push gateway shows your notices under the new key only from then on, too.
 
 The maintainers read the reports of every listed post office's witnesses. A post office whose log withholds updates, restarts while stalled, or leaves evidence of misbehaviour is delisted. The maintainers act on evidence that verifies by itself, or on a stall reported by a majority of the post office's listed witnesses. One witness alone cannot have a post office delisted.
 
-A post office that stops meeting the conditions above is delisted too.
+A post office that stops meeting the conditions above is delisted too. A person decides that after writing to its operator, never a failed check by itself.
+
+A delisted post office loses registration in the apps and, within about an hour, its notices. Its people keep their addresses and letters, and their apps are still woken.
 
 ## For maintainers
+
+### Reviewing an application
+
+- [ ] `dearpost-directory check -online` passes on the branch of the request.
+- [ ] `cd go && go run ./cmd/dearpost-conformance -domain example.org` passes against every domain of the post office, without the warning that it names no push gateway. By default it only reads.
+- [ ] The privacy policy and the limits were read by a person, and they say what [a post office needs](#what-a-post-office-needs).
+- [ ] A letter to `abuse@` of each domain was answered by a person.
+- [ ] The witnesses run on servers of their own, by the applicant's word.
+- [ ] The daily look at listed post offices takes in this one, and its result was read every day of the first two weeks.
+
+The daily look ([`review` of `dearpost-watch`](https://github.com/DearPost/postoffice/blob/main/docs/watch.md#post-offices-of-others)) asks every listed post office of another operator the same read-only questions as the conformance suite and tells the maintainers what failed. It decides nothing: it never changes, signs or removes an entry of the directory. A failed check may be an outage or an error of ours, so a person looks first, writes to the operator, and only then decides.
+
+It cannot show what an operator does inside: whether they log who writes to whom, or which code they run. A changed server answers any question about itself as it likes, so we do not ask for a hash of its program. The apps protect the letters themselves from a post office they cannot trust.
+
+### Signing
 
 ```bash
 go run ./cmd/dearpost-directory keygen -out <seed file> >> <keys file>  # once per key, offline

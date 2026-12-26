@@ -1,5 +1,5 @@
 {
-  "description": "SYNC.md 6.7 and 7.1: when letters show. clock: one device starts with schedule, taken at since, with last if given and otherwise no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone. It first fetches the letters of fetch, each of which reached the owner at accepted, and holds them. Then it carries out the delivery hour that came since its last run (due: its time of the schedule, which becomes last; 0 for none) and then takes the new schedule if there is one (take). A step that takes another schedule carries out only what came by the old one by the moment the owner chose the new one (chosen, or now); a time of the new one that came since comes at the next step. next is the moment the next delivery hour comes; a letter that reached the owner before shows_before shows at once. delivered: the letters the delivery hour of this step shows, with its notification, and marks shown; shown: every letter fetched so far that shows after the step. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses.",
+  "description": "SYNC.md 6.7 and 7.1: when letters show. clock: one device starts with schedule, taken at since, with last if given and otherwise no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone. It first fetches the letters of fetch, each of which reached the owner at accepted, and holds them. Then it carries out the delivery hour that came since its last run (due: its time of the schedule, which becomes last; 0 for none) and then takes the new schedule if there is one (take). A step that takes another schedule carries out only what came by the old one by the moment the owner chose the new one (chosen, or now); a time of the new one that came since comes at the next step. next is the moment the next delivery hour comes; a letter that reached the owner before shows_before shows at once. Last, a letter fetched at this very step whose accepted is 24 hours or longer before now shows at once and is marked shown, whatever the schedule says; one fetched at an earlier step keeps waiting. office, where the device's clock is wrong: the same acceptance and the moment of the answer by the post office's clock, in Unix seconds; accepted is now minus the time between them. delivered: the letters the delivery hour of this step shows, with its notification, and marks shown; shown: every letter fetched so far that shows after the step. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses.",
   "clock": [
     {
       "name": "hourly-on-the-hour",
@@ -1735,6 +1735,394 @@
           "delivered": [],
           "due_local": "2026-06-01 19:00",
           "next_local": "2026-06-02 08:00"
+        }
+      ]
+    },
+    {
+      "name": "a-day-waited-the-clocks-go-back",
+      "covers": "6.7; 7.1",
+      "notes": "Once a day at 12:00, and summer time ends in the night: 25 hours lie between two delivery hours. H1 came to the phone at 12:20 and waits for its hour, as any letter the device holds. Then the owner closed the app. Opened at 11:30 the next day, the phone fetches W1, which the post office accepted 24 hours and 25 minutes ago: it shows at once, since the post office may have said that letters wait. W2 waited 23 and a half hours and shows at 12:00, with H1.",
+      "schedule": [
+        "daily",
+        720
+      ],
+      "since": 1792494000000,
+      "steps": [
+        {
+          "local": "2026-10-24 12:00",
+          "now": 1792836000000,
+          "zone": "Europe/Vienna",
+          "due": 1792836000000,
+          "next": 1792926000000,
+          "shows_before": 1792836000000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-10-24 12:00",
+          "next_local": "2026-10-25 12:00"
+        },
+        {
+          "local": "2026-10-24 12:20",
+          "now": 1792837200000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "H1",
+              "accepted": 1792836240000,
+              "accepted_local": "2026-10-24 12:04"
+            }
+          ],
+          "due": 0,
+          "next": 1792926000000,
+          "shows_before": 1792836000000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-10-25 12:00"
+        },
+        {
+          "local": "2026-10-25 11:30",
+          "now": 1792924200000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "W1",
+              "accepted": 1792836300000,
+              "accepted_local": "2026-10-24 12:05"
+            },
+            {
+              "id": "W2",
+              "accepted": 1792839600000,
+              "accepted_local": "2026-10-24 13:00"
+            }
+          ],
+          "due": 0,
+          "next": 1792926000000,
+          "shows_before": 1792836000000,
+          "shown": [
+            "W1"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-10-25 12:00"
+        },
+        {
+          "local": "2026-10-25 12:00",
+          "now": 1792926000000,
+          "zone": "Europe/Vienna",
+          "due": 1792926000000,
+          "next": 1793012400000,
+          "shows_before": 1792926000000,
+          "shown": [
+            "H1",
+            "W1",
+            "W2"
+          ],
+          "delivered": [
+            "H1",
+            "W2"
+          ],
+          "due_local": "2026-10-25 12:00",
+          "next_local": "2026-10-26 12:00"
+        }
+      ]
+    },
+    {
+      "name": "a-day-waited-a-trip-west",
+      "covers": "6.7; 7.1",
+      "notes": "From Vienna to Lisbon with the app closed, in the same night. Opened at 11:45, the phone carries out 12:00 of the day before, which came in Lisbon too: it shows T1. T2 reached the post office 20 minutes after that hour and waited 24 hours and 25 minutes: it shows at once, not at 12:00 today. T3 waits for 12:00.",
+      "schedule": [
+        "daily",
+        720
+      ],
+      "since": 1792494000000,
+      "steps": [
+        {
+          "local": "2026-10-23 12:00",
+          "now": 1792749600000,
+          "zone": "Europe/Vienna",
+          "due": 1792749600000,
+          "next": 1792836000000,
+          "shows_before": 1792749600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-10-23 12:00",
+          "next_local": "2026-10-24 12:00"
+        },
+        {
+          "local": "2026-10-25 11:45",
+          "now": 1792928700000,
+          "zone": "Europe/Lisbon",
+          "fetch": [
+            {
+              "id": "T1",
+              "accepted": 1792837800000,
+              "accepted_local": "2026-10-24 11:30"
+            },
+            {
+              "id": "T2",
+              "accepted": 1792840800000,
+              "accepted_local": "2026-10-24 12:20"
+            },
+            {
+              "id": "T3",
+              "accepted": 1792846800000,
+              "accepted_local": "2026-10-24 14:00"
+            }
+          ],
+          "due": 1792839600000,
+          "next": 1792929600000,
+          "shows_before": 1792839600000,
+          "shown": [
+            "T1",
+            "T2"
+          ],
+          "delivered": [
+            "T1"
+          ],
+          "due_local": "2026-10-24 12:00",
+          "next_local": "2026-10-25 12:00"
+        },
+        {
+          "local": "2026-10-25 12:00",
+          "now": 1792929600000,
+          "zone": "Europe/Lisbon",
+          "due": 1792929600000,
+          "next": 1793016000000,
+          "shows_before": 1792929600000,
+          "shown": [
+            "T1",
+            "T2",
+            "T3"
+          ],
+          "delivered": [
+            "T3"
+          ],
+          "due_local": "2026-10-25 12:00",
+          "next_local": "2026-10-26 12:00"
+        }
+      ]
+    },
+    {
+      "name": "a-day-waited-a-schedule-changed-that-morning",
+      "covers": "6.7; 7.1",
+      "notes": "At 7:30 the owner chose 20:00 once a day on the Mac, in place of 8:00. The phone, closed since 8:00 of the day before, opens at 9:00 and receives the new schedule: no delivery hour is due, and the next is 36 hours after the last. S1 waited 24 hours and 50 minutes and shows at once, and so does S2, which waited 24 hours exactly. S3 waited a minute less and waits for 20:00.",
+      "schedule": [
+        "daily",
+        480
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-01 08:00",
+          "now": 1780293600000,
+          "zone": "Europe/Vienna",
+          "due": 1780293600000,
+          "next": 1780380000000,
+          "shows_before": 1780293600000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-01 08:00",
+          "next_local": "2026-06-02 08:00"
+        },
+        {
+          "local": "2026-06-02 09:00",
+          "now": 1780383600000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "S1",
+              "accepted": 1780294200000,
+              "accepted_local": "2026-06-01 08:10"
+            },
+            {
+              "id": "S2",
+              "accepted": 1780297200000,
+              "accepted_local": "2026-06-01 09:00"
+            },
+            {
+              "id": "S3",
+              "accepted": 1780297260000,
+              "accepted_local": "2026-06-01 09:01"
+            }
+          ],
+          "take": [
+            "daily",
+            1200
+          ],
+          "chosen": 1780378200000,
+          "chosen_local": "2026-06-02 07:30",
+          "due": 0,
+          "next": 1780423200000,
+          "shows_before": 1780293600000,
+          "shown": [
+            "S1",
+            "S2"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-02 20:00"
+        },
+        {
+          "local": "2026-06-02 20:00",
+          "now": 1780423200000,
+          "zone": "Europe/Vienna",
+          "due": 1780423200000,
+          "next": 1780509600000,
+          "shows_before": 1780423200000,
+          "shown": [
+            "S1",
+            "S2",
+            "S3"
+          ],
+          "delivered": [
+            "S3"
+          ],
+          "due_local": "2026-06-02 20:00",
+          "next_local": "2026-06-03 20:00"
+        }
+      ]
+    },
+    {
+      "name": "a-day-waited-a-clock-a-day-slow",
+      "covers": "6.7; 7.1",
+      "notes": "The device's clock is 26 hours slow, and the owner chose 20:00 in place of 8:00 this morning. By the post office's clock Y1 waited 24 hours and 20 minutes: it shows at once, although it seems to come from tomorrow by the device's own clock. Y2 waited 22 hours and 40 minutes and waits for 20:00.",
+      "schedule": [
+        "daily",
+        480
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-08 08:00",
+          "now": 1780898400000,
+          "zone": "Europe/Vienna",
+          "due": 1780898400000,
+          "next": 1780984800000,
+          "shows_before": 1780898400000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-08 08:00",
+          "next_local": "2026-06-09 08:00"
+        },
+        {
+          "local": "2026-06-09 08:40",
+          "now": 1780987200000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "Y1",
+              "accepted": 1780899600000,
+              "accepted_local": "2026-06-08 08:20",
+              "office": {
+                "accepted": 1780993200,
+                "now": 1781080800
+              }
+            },
+            {
+              "id": "Y2",
+              "accepted": 1780905600000,
+              "accepted_local": "2026-06-08 10:00",
+              "office": {
+                "accepted": 1780999200,
+                "now": 1781080800
+              }
+            }
+          ],
+          "take": [
+            "daily",
+            1200
+          ],
+          "chosen": 1780983000000,
+          "chosen_local": "2026-06-09 07:30",
+          "due": 0,
+          "next": 1781028000000,
+          "shows_before": 1780898400000,
+          "shown": [
+            "Y1"
+          ],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-09 20:00"
+        },
+        {
+          "local": "2026-06-09 20:00",
+          "now": 1781028000000,
+          "zone": "Europe/Vienna",
+          "due": 1781028000000,
+          "next": 1781114400000,
+          "shows_before": 1781028000000,
+          "shown": [
+            "Y1",
+            "Y2"
+          ],
+          "delivered": [
+            "Y2"
+          ],
+          "due_local": "2026-06-09 20:00",
+          "next_local": "2026-06-10 20:00"
+        }
+      ]
+    },
+    {
+      "name": "a-day-waited-a-clock-a-day-fast",
+      "covers": "6.7; 7.1",
+      "notes": "The device's clock is 26 hours fast. The post office accepted Z1 an hour ago by its own clock, 27 hours ago by the device's: it waits for 20:00 like any other letter.",
+      "schedule": [
+        "daily",
+        1200
+      ],
+      "since": 1780135200000,
+      "steps": [
+        {
+          "local": "2026-06-10 20:00",
+          "now": 1781114400000,
+          "zone": "Europe/Vienna",
+          "due": 1781114400000,
+          "next": 1781200800000,
+          "shows_before": 1781114400000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "2026-06-10 20:00",
+          "next_local": "2026-06-11 20:00"
+        },
+        {
+          "local": "2026-06-11 12:00",
+          "now": 1781172000000,
+          "zone": "Europe/Vienna",
+          "fetch": [
+            {
+              "id": "Z1",
+              "accepted": 1781168400000,
+              "accepted_local": "2026-06-11 11:00",
+              "office": {
+                "accepted": 1781074800,
+                "now": 1781078400
+              }
+            }
+          ],
+          "due": 0,
+          "next": 1781200800000,
+          "shows_before": 1781114400000,
+          "shown": [],
+          "delivered": [],
+          "due_local": "",
+          "next_local": "2026-06-11 20:00"
+        },
+        {
+          "local": "2026-06-11 20:00",
+          "now": 1781200800000,
+          "zone": "Europe/Vienna",
+          "due": 1781200800000,
+          "next": 1781287200000,
+          "shows_before": 1781200800000,
+          "shown": [
+            "Z1"
+          ],
+          "delivered": [
+            "Z1"
+          ],
+          "due_local": "2026-06-11 20:00",
+          "next_local": "2026-06-12 20:00"
         }
       ]
     }

@@ -37,7 +37,9 @@ type APIError struct {
 	// contact before using it. Follow does both.
 	Move *dearpost.MovePointer
 	// Record is the last record of an address its person left, with
-	// address-moved.
+	// address-moved, or of the device's own address, with address-closed.
+	// Lookup and LookupOwn have verified it; whatever else a closed address
+	// asks for gets it unverified.
 	Record *dearpost.AddressRecord
 	// Time is the post office's time with request-expired (section 9.1).
 	Time    time.Time
@@ -45,6 +47,10 @@ type APIError struct {
 	// ActiveFrom comes with device-waiting: when the device becomes active
 	// by the post office's record (section 6.5).
 	ActiveFrom time.Time
+	// Until comes with account-limit, device-limit and change-limit: when
+	// the same request passes again, the zero time if the post office does
+	// not say (sections 6.8 and 9.1).
+	Until time.Time
 }
 
 func (e *APIError) Error() string {
@@ -225,13 +231,13 @@ func (c *Client) requestAs(ctx context.Context, method, path string, body []byte
 	}
 	resp, err := c.HTTP.Do(traceReach(req))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &noAnswerError{err}
 	}
 	defer resp.Body.Close()
 	noteAnswer(ctx)
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
-		return resp, nil, err
+		return resp, nil, &noAnswerError{err}
 	}
 	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		c.dateMu.Lock()
@@ -254,6 +260,9 @@ func apiError(resp *http.Response, data []byte) *APIError {
 		}
 		if er.ActiveFrom != 0 {
 			e.ActiveFrom = time.Unix(int64(er.ActiveFrom), 0)
+		}
+		if er.Until != 0 {
+			e.Until = time.Unix(int64(er.Until), 0)
 		}
 	}
 	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
@@ -499,8 +508,8 @@ func (c *Client) ServiceAddress(ctx context.Context, address string, lookupErr e
 // identity key: a changed identity key gives a *KeyChangedError. If the
 // letter sealed again is refused the same way, Send returns that
 // stale-record error with RetryAfter set: the app treats it like 503,
-// keeps the letter in transit, sends it again later and moves it to
-// Returned 7 days after it was written.
+// keeps the letter in transit and sends it again later. Deliver does that
+// for a letter the app keeps, and says when it goes to Returned instead.
 //
 // If the recipient left the address and shows where they went, Send
 // follows (Follow), to the same identity key only, and seals the letter
@@ -538,46 +547,15 @@ func (c *Client) Send(ctx context.Context, to, body string, opt SendOptions) (de
 	return c.sendOrWait(ctx, letter, opt)
 }
 
-// sendLetter is Send for a letter written already.
+// sendLetter is Send for a letter written already. It keeps nothing: an app
+// keeps a Transit and hands it to Deliver.
 func (c *Client) sendLetter(ctx context.Context, letter dearpost.Letter, opt SendOptions) (dearpost.Envelope, error) {
-	to := letter.To
-	env, identity, err := c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
-	if IsCode(err, dearpost.ErrCodeNoSuchAddress) && dearpost.IsServiceName(to) {
-		service, ok, serr := c.ServiceAddress(ctx, to, err)
-		if serr != nil {
-			return env, serr
-		}
-		if ok {
-			letter.To, letter.WrittenTo = service, to
-			env, identity, err = c.seal(ctx, letter, opt.ExpectedIdentity, opt.Acceptances)
-		}
+	t := Transit{Letter: letter, Identity: opt.ExpectedIdentity, Acceptances: opt.Acceptances}
+	err := c.try(ctx, &t, func() error { return nil })
+	if t.Envelope == nil {
+		return dearpost.Envelope{}, err
 	}
-	if hasMoved(err) {
-		env, identity, err = c.sealMoved(ctx, &letter, opt.ExpectedIdentity, opt.Acceptances, err)
-	}
-	if err != nil {
-		return env, err
-	}
-	err = c.Post(ctx, env, opt.Acceptances...)
-	if !IsCode(err, dearpost.ErrCodeStaleRecord) && !hasMoved(err) {
-		return env, err
-	}
-	// The recipient's devices or address changed since the record was
-	// fetched. The letter is sealed again only for the identity it was
-	// meant for.
-	again, _, serr := c.seal(ctx, letter, &identity, opt.Acceptances)
-	if hasMoved(serr) {
-		again, _, serr = c.sealMoved(ctx, &letter, &identity, opt.Acceptances, serr)
-	}
-	if serr != nil {
-		return env, serr
-	}
-	err = c.Post(ctx, again, opt.Acceptances...)
-	var ae *APIError
-	if errors.As(err, &ae) && ae.Code == dearpost.ErrCodeStaleRecord && ae.RetryAfter == 0 {
-		ae.RetryAfter = staleRetry
-	}
-	return again, err
+	return *t.Envelope, err
 }
 
 // seal claims the recipient's prekeys, with the acceptances the sender
@@ -646,6 +624,68 @@ func (c *Client) InboxPage(ctx context.Context) ([]dearpost.InboxItem, bool, err
 		}
 	}
 	return out.Items, out.More, nil
+}
+
+// ErrInboxStuck means a whole page of the inbox holds nothing the device
+// takes, so what waits behind it cannot be read now.
+var ErrInboxStuck = errors.New("client: the inbox holds a page of items this device leaves")
+
+// ReadInbox reads the inbox to the end: up to the last page, the one
+// without more. take stores an item, in the order the post office took
+// them, and says whether to acknowledge it; an item it leaves, such as an
+// envelope for the owner's other devices, comes again next time. Items of
+// a kind this version does not know are left without asking take, and
+// neither they nor those take leaves keep the items behind them, or the
+// end, from being reached (section 9.6).
+//
+// A return without an error is the full read that section 8.4 asks for
+// before a letter that may have arrived is sealed anew, and before the
+// hidden copy of an accepted one goes, if take acted on every return.
+func (c *Client) ReadInbox(ctx context.Context, take func(dearpost.InboxItem) (bool, error)) error {
+	left := map[string]bool{}
+	for {
+		items, more, err := c.InboxPage(ctx)
+		if err != nil {
+			return err
+		}
+		var done []dearpost.InboxItem
+		for _, it := range items {
+			id := it.Kind + string(it.ID())
+			switch it.Kind {
+			case dearpost.ItemEnvelope, dearpost.ItemReturn, dearpost.ItemRebind, dearpost.ItemDomain, dearpost.ItemAddress, dearpost.ItemDevice:
+			default:
+				continue
+			}
+			if left[id] {
+				continue // asked before in this read
+			}
+			ok, err := take(it)
+			if err != nil {
+				return errors.Join(err, c.ackAll(ctx, done))
+			}
+			if ok {
+				done = append(done, it)
+			} else {
+				left[id] = true
+			}
+		}
+		if err := c.ackAll(ctx, done); err != nil {
+			return err
+		}
+		if !more {
+			return nil
+		}
+		if len(done) == 0 {
+			return ErrInboxStuck
+		}
+	}
+}
+
+func (c *Client) ackAll(ctx context.Context, items []dearpost.InboxItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return c.Ack(ctx, items...)
 }
 
 // fill fetches the body of an envelope listed without it.
@@ -974,7 +1014,7 @@ func (c *Client) Settings(ctx context.Context) (dearpost.AddressSettings, dearpo
 	if err != nil {
 		return dearpost.AddressSettings{}, out, err
 	}
-	if err := out.Settings.Verify(rec); err != nil {
+	if err := out.Settings.VerifyServed(rec); err != nil {
 		return dearpost.AddressSettings{}, out, err
 	}
 	return *out.Settings, out, nil

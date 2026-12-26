@@ -127,6 +127,37 @@ func ChangeRecord(identity *SigningKey, current AddressRecord, to string, versio
 	return NewRecord(identity, to, version, devices, current.Revoked)
 }
 
+// ReturnRecord builds the record with which a person takes back an address
+// they left for another post office (section 6.8). last is its last record,
+// current the person's record at the post office they come from, and cert
+// the certificate of the device that registers, for the address taken back:
+// one of last keeps the certificate it had there. The other devices of last
+// stay if they are still the person's, and are revoked otherwise.
+func ReturnRecord(identity *SigningKey, last, current AddressRecord, cert DeviceCertificate) (AddressRecord, error) {
+	if !identity.Public().Equal(last.IdentityKey) || !identity.Public().Equal(current.IdentityKey) {
+		return AddressRecord{}, errors.New("dearpost: not the identity key of the address")
+	}
+	if old, ok := last.Device(cert.DeviceID); ok {
+		cert = old
+	}
+	devices, revoked := []DeviceCertificate{cert}, slices.Clone(last.Revoked)
+	for _, d := range last.Devices {
+		if bytes.Equal(d.DeviceID, cert.DeviceID) || last.IsRevoked(d.DeviceID) {
+			continue
+		}
+		if now, ok := current.Device(d.DeviceID); ok && !current.IsRevoked(d.DeviceID) && now.DeviceKey.Equal(d.DeviceKey) {
+			devices = append(devices, d)
+		} else {
+			revoked = append(revoked, d.DeviceID)
+		}
+	}
+	next, err := NewRecord(identity, last.Address, last.Version+1, devices, revoked)
+	if err != nil {
+		return next, err
+	}
+	return next, last.CheckNext(next)
+}
+
 // AddressDeletion asks the post office to delete an address (section 6.9),
 // the body of POST /v0/address/delete.
 type AddressDeletion struct {
@@ -191,6 +222,10 @@ func (d AddressDeletion) Verify(address string, identity HybridPublicKey, now ti
 // deletion.
 type DeletionResponse struct {
 	At uint64 `cbor:"at"`
+	// PlaceAt is when the place of the address comes back to the
+	// registration account (section 9.1), never before At; 0 if the
+	// address holds none.
+	PlaceAt uint64 `cbor:"place_at,omitempty"`
 }
 
 // AddressNotice tells the owner's devices at once what happened to the
@@ -287,7 +322,7 @@ func (l Letter) checkMove() error {
 	if err != nil || old != l.MovedFrom || old == l.From {
 		return errors.New("dearpost: move notice without the address left")
 	}
-	if l.Body != "" || len(l.Photos) != 0 || len(l.InviteToken) != 0 || l.WrittenTo != "" || len(l.RecoveryRoot) != 0 || l.Name != "" || l.Format != nil {
+	if l.Body != "" || len(l.Photos) != 0 || len(l.InviteToken) != 0 || l.WrittenTo != "" || len(l.RecoveryRoot) != 0 || l.Name != "" || l.Format != nil || l.Earlier != nil {
 		return errors.New("dearpost: a move notice carries nothing else")
 	}
 	return nil

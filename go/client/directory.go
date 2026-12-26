@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +34,40 @@ const (
 // another domain.
 var ErrNoDirectory = errors.New("dearpost: the list of post offices could not be loaded")
 
+// ReadDirectoryKeys reads a file of the public directory keys, in the form
+// of directory/keys.txt in this repository: a name and the key, base64url
+// of its CBOR, on each line; lines that start with "#" are comments. It
+// refuses a file with fewer keys than must sign a directory, with which no
+// directory would ever count.
+func ReadDirectoryKeys(path string) ([]dearpost.HybridPublicKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var keys []dearpost.HybridPublicKey
+	for i, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		var k dearpost.HybridPublicKey
+		raw, err := dearpost.FromB64(f[len(f)-1])
+		if err == nil {
+			err = dearpost.Unmarshal(raw, &k)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s:%d: not a directory key: %w", path, i+1, err)
+		}
+		if !slices.ContainsFunc(keys, k.Equal) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) < dearpost.DirectorySigners {
+		return nil, fmt.Errorf("%s: %d directory keys, want at least %d", path, len(keys), dearpost.DirectorySigners)
+	}
+	return keys, nil
+}
+
 // DirectoryKeeper fetches the post office directory, verifies it and keeps
 // the newest copy it verified (section 15.3). It is the reference for apps:
 // it asks at most once a day, with a conditional GET, never goes back to an
@@ -51,6 +87,10 @@ type DirectoryKeeper struct {
 	HTTP *http.Client
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
+	// Every is how long a copy that the server confirmed serves before the
+	// keeper asks again; zero means DirectoryCheckEvery, as apps do. A push
+	// gateway asks more often (section 11.5).
+	Every time.Duration
 
 	mu     sync.Mutex
 	st     DirectoryState
@@ -165,8 +205,8 @@ func (k *DirectoryKeeper) Registration() (*dearpost.Directory, error) {
 }
 
 // Refresh fetches the directory in the background if the copy was last
-// checked a day ago or more, and no fetch failed in the last hour. It
-// returns nil when no fetch is due.
+// checked a day (Every) ago or more, and no fetch failed in the last hour.
+// It returns nil when no fetch is due.
 func (k *DirectoryKeeper) Refresh(ctx context.Context) error {
 	return k.refresh(ctx, DirectoryRetry)
 }
@@ -184,9 +224,13 @@ func (k *DirectoryKeeper) refresh(ctx context.Context, retry time.Duration) erro
 	k.mu.Lock()
 	st, cur, failed := k.st, k.cur, k.failed
 	k.mu.Unlock()
+	every := k.Every
+	if every <= 0 {
+		every = DirectoryCheckEvery
+	}
 	// A clock that went back makes a check due rather than none.
 	checked := time.Unix(int64(st.Checked), 0)
-	if st.Checked != 0 && !now.Before(checked) && now.Sub(checked) < DirectoryCheckEvery {
+	if st.Checked != 0 && !now.Before(checked) && now.Sub(checked) < every {
 		return nil
 	}
 	if !failed.IsZero() && !now.Before(failed) && now.Sub(failed) < retry {

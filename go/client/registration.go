@@ -34,6 +34,18 @@ type RegisterOptions struct {
 	// name it keeps, or at a post office whose registration is closed of
 	// any name.
 	Grant []byte
+
+	// For an address the person left at that post office and takes back
+	// (RegisterElsewhere): its last record, and the person's record now.
+	last, current *dearpost.AddressRecord
+}
+
+// record is the record of a register request.
+func (opt RegisterOptions) record(d *dearpost.Device) (dearpost.AddressRecord, error) {
+	if opt.last != nil {
+		return dearpost.ReturnRecord(d.Identity, *opt.last, *opt.current, d.Cert)
+	}
+	return dearpost.NewRecord(d.Identity, d.Address, 1, []dearpost.DeviceCertificate{d.Cert}, nil)
 }
 
 // certProbeAge is how old the device's certificate may be for an attested
@@ -106,7 +118,17 @@ func (c *Client) RegisterWith(ctx context.Context, opt RegisterOptions) (dearpos
 			return dearpost.AddressRecord{}, err
 		}
 	}
+	had := false // the device was one of an address taken back, and keeps the certificate it had
+	if opt.last != nil {
+		var cert dearpost.DeviceCertificate
+		if cert, had = opt.last.Device(c.Device.ID); had {
+			if err := c.Device.AdoptCert(cert); err != nil {
+				return dearpost.AddressRecord{}, err
+			}
+		}
+	}
 	switch af := int64(c.Device.Cert.ActiveFrom); {
+	case had:
 	case af < at.Add(-certProbeAge).Unix():
 		rec, err := c.registerOnce(ctx, opt, at, nil)
 		switch {
@@ -194,7 +216,7 @@ func (c *Client) officeTime(ctx context.Context) (time.Time, error) {
 // it is, with prekeys made at the office's time at, attests it if ch is
 // not nil, and sends it, keeping its bytes until the office answers.
 func (c *Client) registerOnce(ctx context.Context, opt RegisterOptions, at time.Time, ch *dearpost.RegisterChallenge) (dearpost.AddressRecord, error) {
-	rec, err := dearpost.NewRecord(c.Device.Identity, c.Device.Address, 1, []dearpost.DeviceCertificate{c.Device.Cert}, nil)
+	rec, err := opt.record(c.Device)
 	if err != nil {
 		return rec, err
 	}
@@ -351,9 +373,14 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 // record as the next version. A device that is not active yet may not
 // cancel (section 6.5): it cancels with the identity key instead
 // (CancelRebindOwn), which it holds as every device of the person does.
+//
+// Both cancel also the rebind of an address whose hosted domain is
+// suspended or passed to another owner (section 5.3).
 func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, error) {
 	cur, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil {
+	if last, closed := closedRecord(err); closed {
+		cur = last
+	} else if err != nil {
 		return cur, err
 	}
 	rec, err := dearpost.CancelRebindRecord(cur, c.Device.Identity)
@@ -389,7 +416,9 @@ func (c *Client) CancelRebind(ctx context.Context) (dearpost.AddressRecord, erro
 // joins it afterwards like any new device (section 6.5).
 func (c *Client) CancelRebindOwn(ctx context.Context) (dearpost.AddressRecord, error) {
 	cur, err := c.LookupOwn(ctx)
-	if err != nil {
+	if last, closed := closedRecord(err); closed {
+		cur = last
+	} else if err != nil {
 		return cur, err
 	}
 	rec, err := dearpost.CancelRebindRecord(cur, c.Device.Identity)
@@ -485,6 +514,18 @@ func (c *Client) GrantAddress(ctx context.Context, address string) (dearpost.Gra
 	var out dearpost.GrantResponse
 	err = c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/grants", dearpost.GrantRequest{Address: address}, &out, true)
 	return out, err
+}
+
+// HandOverDomain gives a hosted domain to the person who has the address to
+// on it (section 5.3). The DNS records stay as they are, and every device
+// of both hears about it (DomainEventHandedOver). Asked again after a lost
+// answer it gives no-such-domain: the domain is no longer this person's.
+func (c *Client) HandOverDomain(ctx context.Context, domain, to string) error {
+	to, err := dearpost.NormalizeAddress(to)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v0/domains/"+url.PathEscape(domain)+"/hand-over", dearpost.HandOverRequest{To: to}, nil, true)
 }
 
 // RemoveDomain stops hosting a domain that has no addresses.

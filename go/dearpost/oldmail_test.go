@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -341,6 +342,24 @@ func TestSettings(t *testing.T) {
 	alien.Sign(p.alice.ID, p.alice.Key)
 	if alien.Verify(p.bobRecord) == nil {
 		t.Fatal("settings by a foreign device verified")
+	}
+
+	// The record does not list the device that signed them any more: whoever reads them accepts them, or nobody could replace them.
+	gone := p.bobRecord
+	gone.Devices = slices.DeleteFunc(slices.Clone(gone.Devices), func(d DeviceCertificate) bool { return bytes.Equal(d.DeviceID, p.bobMac.ID) })
+	if s.Verify(gone) == nil {
+		t.Fatal("a signature nobody can check verified")
+	}
+	if err := s.VerifyServed(gone); err != nil {
+		t.Fatal(err)
+	}
+	if forged.VerifyServed(p.bobRecord) == nil {
+		t.Fatal("bad settings accepted")
+	}
+	other := s
+	other.Address = "eve@b.test"
+	if other.VerifyServed(gone) == nil {
+		t.Fatal("settings for another address accepted")
 	}
 	for tag, ok := range map[string]bool{"en": true, "ru": true, "pt-br": true, "zh-hant-tw": true, "e": false, "EN": false, "en-": false, "-en": false, "english": false, "en--us": false, "1a": false} {
 		if ValidLanguageTag(tag) != ok {

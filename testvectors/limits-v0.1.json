@@ -1,0 +1,82 @@
+{
+  "deletions": [
+    {
+      "at": 1770422400,
+      "body": "a26261741a6986808068706c6163655f61741a69868080",
+      "place_at": 1770422400,
+      "why": "the place comes back with the deletion"
+    },
+    {
+      "at": 1770422400,
+      "body": "a26261741a6986808068706c6163655f61741a69a4d300",
+      "place_at": 1772409600,
+      "why": "the place comes back later"
+    },
+    {
+      "at": 1770422400,
+      "body": "a16261741a69868080",
+      "place_at": 0,
+      "why": "the address holds no place"
+    }
+  ],
+  "description": "Limits and when more comes back (PROTOCOL.md, sections 5.3, 6.8, 6.9, 9.1 and 9.9). Byte strings are hex; times are Unix times, 0 for one that is absent.",
+  "hand_over": {
+    "domain": "example.org",
+    "item": "a2646b696e6466646f6d61696e66646f6d61696ea56261741a697d460062696450835498f2b793e7de9bc552afe3d8550862746f7076657261406578616d706c652e6f7267656576656e746b68616e6465642d6f76657266646f6d61696e6b6578616d706c652e6f7267",
+    "request": "a162746f7076657261406578616d706c652e6f7267",
+    "to": "vera@example.org"
+  },
+  "now": 1769817600,
+  "refusals": [
+    {
+      "body": "a1656572726f726d6163636f756e742d6c696d6974",
+      "error": "account-limit",
+      "status": 403,
+      "until": 0,
+      "why": "every place is held by an address in use: delete one or choose another post office"
+    },
+    {
+      "body": "a2656572726f726d6163636f756e742d6c696d697465756e74696c1a69868080",
+      "error": "account-limit",
+      "status": 403,
+      "until": 1770422400,
+      "why": "the place of a deleted address comes back"
+    },
+    {
+      "body": "a2656572726f726c6465766963652d6c696d697465756e74696c1a698d1800",
+      "error": "device-limit",
+      "status": 403,
+      "until": 1770854400,
+      "why": "the device may register again"
+    },
+    {
+      "body": "a2656572726f726c6368616e67652d6c696d697465756e74696c1a69868080",
+      "error": "change-limit",
+      "status": 403,
+      "until": 1770422400,
+      "why": "the next changes come"
+    }
+  ],
+  "settings": [
+    {
+      "body": "a56c6368616e6765735f6c656674036e6164647265737365735f6c656674026e6f6c645f656d61696c5f68657265f5776f776e5f646f6d61696e5f6368616e6765735f6c6566740a78196f776e5f646f6d61696e5f6164647265737365735f6c6566740a",
+      "why": "nothing used but the address itself"
+    },
+    {
+      "body": "a76c6368616e6765735f6c656674006c6368616e6765735f6e6578741a698680806e6164647265737365735f6c656674006e6164647265737365735f6e6578741a6987d2006e6f6c645f656d61696c5f68657265f5776f776e5f646f6d61696e5f6368616e6765735f6c6566740a78196f776e5f646f6d61696e5f6164647265737365735f6c6566740a",
+      "why": "no change left, and a place that comes back"
+    },
+    {
+      "body": "a76c6368616e6765735f6c656674036e6164647265737365735f6c656674026e6f6c645f656d61696c5f68657265f5776f776e5f646f6d61696e5f6368616e6765735f6c65667400776f776e5f646f6d61696e5f6368616e6765735f6e6578741a6986808078196f776e5f646f6d61696e5f6164647265737365735f6c6566740078196f776e5f646f6d61696e5f6164647265737365735f6e6578741a6987d200",
+      "why": "the same on the person's own domains"
+    },
+    {
+      "body": "a66c6368616e6765735f6c656674036e6164647265737365735f6c656674016e6164647265737365735f6e6578741a698680806e6f6c645f656d61696c5f68657265f5776f776e5f646f6d61696e5f6368616e6765735f6c6566740a78196f776e5f646f6d61696e5f6164647265737365735f6c6566740a",
+      "why": "a place comes back while others are left"
+    },
+    {
+      "body": "a16e6f6c645f656d61696c5f68657265f5",
+      "why": "a post office that counts nothing, or one from before these fields"
+    }
+  ]
+}

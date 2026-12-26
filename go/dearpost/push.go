@@ -178,6 +178,10 @@ type PushToken struct {
 	App      string `cbor:"app"`      // APNs topic (bundle id) or Android package name
 	Sandbox  bool   `cbor:"sandbox"`  // APNs development environment; always false for FCM
 	Time     uint64 `cbor:"time"`     // when the device sealed it, Unix time
+	// Notice says that this version of the app carries the texts of the
+	// notices of section 11.7, so the gateway may show them. Absent or
+	// false: every push to the device is empty.
+	Notice bool `cbor:"notice,omitempty"`
 }
 
 // Check validates the shape of a push token.
@@ -324,9 +328,25 @@ type GatewayRegisterResponse struct {
 	Expires uint64 `cbor:"expires"`
 }
 
+// Notices a signal may ask for (section 11.7). They are the only pushes a
+// person sees: a fixed text the app carries, without who, how many or where.
+const (
+	// NoticeLetters: a letter has waited a day at the post office and no
+	// device of the address fetched it.
+	NoticeLetters = "letters"
+	// NoticeSecurity: this device has not fetched a warning about the
+	// person's address.
+	NoticeSecurity = "security"
+)
+
 // SignalRequest is the body of POST /v0/signal at a gateway.
 type SignalRequest struct {
 	Handles [][]byte `cbor:"handles"`
+	// Notice asks for a visible notice for every handle of the request:
+	// NoticeLetters or NoticeSecurity. A gateway takes any other value,
+	// and a gateway of an earlier version every value, as an ordinary
+	// signal.
+	Notice string `cbor:"notice,omitempty"`
 }
 
 // Signal statuses, one per handle in a SignalResponse.

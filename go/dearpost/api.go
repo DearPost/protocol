@@ -22,6 +22,12 @@ type ErrorResponse struct {
 	// active by the post office's record, unless another device of the
 	// person confirms it sooner (section 6.5).
 	ActiveFrom uint64 `cbor:"active_from,omitempty"`
+
+	// Until comes with account-limit, device-limit and change-limit when
+	// the post office knows it: when the same request passes again
+	// (sections 6.8 and 9.1). account-limit without it means that all the
+	// places of the account are held by addresses in use.
+	Until uint64 `cbor:"until,omitempty"`
 }
 
 // Error codes.
@@ -43,7 +49,7 @@ const (
 	ErrCodeStaleRecord   = "stale-record"   // 409: the envelope is sealed only to devices that are no longer active; fetch the record and seal again
 	ErrCodeAddressClosed = "address-closed" // 410: the address is closed (section 5.3), until its domain passes back; never ordinary email
 	ErrCodeAddressMoved  = "address-moved"  // 410: the person has another address, named by the pointer (section 6.8)
-	ErrCodeChangeLimit   = "change-limit"   // 403: the account has used up its changes of address to a new name (section 6.8)
+	ErrCodeChangeLimit   = "change-limit"   // 403, with until: the account has no change of address to a new name left now (section 6.8)
 	// ErrCodeDeviceWaiting (403, with active_from): the device is not
 	// active yet, so the post office takes nothing from it that acts in
 	// the person's name (section 6.5).
@@ -53,8 +59,8 @@ const (
 	ErrCodeAttestationFailed = "attestation-failed" // 403: the sign-in token or the platform attestation did not verify
 	ErrCodeChallengeExpired  = "challenge-expired"  // 403: fetch a new challenge and attest again
 	ErrCodeRequestExpired    = "request-expired"    // 403: the register request is older than MaxRegisterAge; nothing was created, and no copy of it will be
-	ErrCodeAccountLimit      = "account-limit"      // 403: the account has used up its addresses
-	ErrCodeDeviceLimit       = "device-limit"       // 403: the device has used up its registrations
+	ErrCodeAccountLimit      = "account-limit"      // 403, with until if known: the account has no place for another address now
+	ErrCodeDeviceLimit       = "device-limit"       // 403, with until: the device has no registration left now
 	ErrCodeUnavailable       = "unavailable"        // 503 + Retry-After: a service the post office relies on does not answer
 
 	// Hosted domains (section 5.3).
@@ -100,6 +106,7 @@ const (
 	ItemRebind   = "rebind"  // section 6.7: someone asked to rebind the address
 	ItemDomain   = "domain"  // section 5.3: a hosted domain may pass to another owner
 	ItemAddress  = "address" // sections 6.8 and 6.9: the owner changed or deletes the address
+	ItemDevice   = "device"  // section 6.5: a device was added and no other device confirmed it
 )
 
 // MaxInlineItem is the largest envelope a post office sends within an
@@ -120,6 +127,7 @@ type InboxItem struct {
 	Rebind   *RebindAlert   `cbor:"rebind,omitempty"`
 	Domain   *DomainAlert   `cbor:"domain,omitempty"`
 	Address  *AddressNotice `cbor:"address,omitempty"`
+	Device   *DeviceAlert   `cbor:"device,omitempty"`
 	EnvID    []byte         `cbor:"id,omitempty"`
 	Size     uint64         `cbor:"size,omitempty"`
 	// ReportTag is set only on first letters (section 13.2), the only
@@ -149,10 +157,13 @@ func (i *InboxItem) SizeHint() int {
 		n += 160 + len(i.Rebind.ID) + len(i.Rebind.Address) + len(i.Rebind.IdentityFingerprint)
 	}
 	if i.Domain != nil {
-		n += 96 + len(i.Domain.ID) + len(i.Domain.Domain) + len(i.Domain.Event)
+		n += 96 + len(i.Domain.ID) + len(i.Domain.Domain) + len(i.Domain.Event) + len(i.Domain.To)
 	}
 	if i.Address != nil {
 		n += i.Address.SizeHint()
+	}
+	if i.Device != nil {
+		n += 64 + len(i.Device.ID)
 	}
 	n += 24 + len(i.ReportTag) + 20 // the report tag and accepted
 	for _, a := range i.Acceptances {
@@ -177,8 +188,20 @@ func (i InboxItem) ID() []byte {
 		return i.Domain.ID
 	case i.Address != nil:
 		return i.Address.ID
+	case i.Device != nil:
+		return i.Device.ID
 	}
 	return nil
+}
+
+// DeviceAlert tells the devices of an address that were active before that a
+// device was added to its record and waits its 24 hours (section 6.5). The
+// device looks its own address up, as on a StreamRecord message, and warns
+// the owner if the added device is still there and still waits. The post
+// office drops the item once a device confirms or revokes the added one.
+type DeviceAlert struct {
+	ID      []byte `cbor:"id"`      // the id of the added device; the item is acknowledged with it
+	Version uint64 `cbor:"version"` // of the record that added it
 }
 
 // Listed reports whether the item is an envelope listed without its body,

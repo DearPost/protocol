@@ -37,6 +37,17 @@ type ClockLetter struct {
 	// device's clock counts it (SYNC.md 7.1): when it reached the owner.
 	Accepted      Stamp  `json:"accepted"`
 	AcceptedLocal string `json:"accepted_local"`
+	// Office, where the device's clock is wrong, is what the post office
+	// said, from which Accepted follows: now - (Office.Now -
+	// Office.Accepted), in milliseconds.
+	Office *OfficeTimes `json:"office,omitempty"`
+}
+
+// OfficeTimes are times by the post office's clock, in Unix seconds as it
+// sends them.
+type OfficeTimes struct {
+	Accepted uint64 `json:"accepted"` // of the inbox item
+	Now      uint64 `json:"now"`      // the DearPost-Time of the answer
 }
 
 // ClockStep is the app running at one moment.
@@ -127,7 +138,11 @@ func runClock(c ClockCase) ([]DeliveryHours, error) {
 		}
 		// The device fetches first. A letter that reached the owner
 		// before its last delivery hour shows at once; any other is held.
+		var fetched []EnvelopeID
 		for _, l := range s.Fetch {
+			if o := l.Office; o != nil && s.Now-Stamp(o.Now-o.Accepted)*1000 != l.Accepted {
+				return nil, fmt.Errorf("step %d: letter %s: accepted does not follow from the post office's times", i, l.ID)
+			}
 			id := vEnv("clock " + l.ID)
 			if _, ok := names[id]; ok {
 				return nil, fmt.Errorf("step %d: letter %s again", i, l.ID)
@@ -136,6 +151,7 @@ func runClock(c ClockCase) ([]DeliveryHours, error) {
 			d.ReceiveLetter(s.Now, id, clockHead(l.ID))
 			d.Fetched(id, l.Accepted)
 			d.Hold(id)
+			fetched = append(fetched, id)
 		}
 		d.ShowArrivedBefore(s.Now, clock.ShowsBefore(s.Now, loc))
 		sch := clock.Schedule
@@ -153,6 +169,9 @@ func runClock(c ClockCase) ([]DeliveryHours, error) {
 			}
 		}
 		d.ShowArrivedBefore(s.Now, clock.ShowsBefore(s.Now, loc))
+		// What it fetched now and waited a day at the post office waits
+		// no longer, whatever the schedule says.
+		d.ShowOverdue(s.Now, fetched)
 		for id, n := range names {
 			if !d.Hidden[id] {
 				got.Shown = append(got.Shown, n)
@@ -302,6 +321,20 @@ func (s ClockStep) fetch(pairs ...string) ClockStep {
 	return s
 }
 
+// fetchBy is fetch for a device whose clock is wrong: office is the right
+// time in its zone, and the pairs name the local time by the post office's
+// clock at which it accepted each letter.
+func (s ClockStep) fetchBy(office string, pairs ...string) ClockStep {
+	now := localStamp(s.Zone, office)
+	for i := 0; i < len(pairs); i += 2 {
+		at := localStamp(s.Zone, pairs[i+1])
+		loc, _ := time.LoadLocation(s.Zone)
+		mine := s.Now - (now - at)
+		s.Fetch = append(s.Fetch, ClockLetter{ID: pairs[i], Accepted: mine, AcceptedLocal: localTime(mine, loc), Office: &OfficeTimes{Accepted: uint64(at / 1000), Now: uint64(now / 1000)}})
+	}
+	return s
+}
+
 // showing is the hand-written expectation of Shown: every letter fetched
 // so far that shows after the step.
 func (s ClockStep) showing(names ...string) ClockStep { s.mustShown = names; return s }
@@ -335,7 +368,7 @@ func scheduleVectors() ScheduleVectors {
 		kolk   = "Asia/Kolkata"
 		lord   = "Australia/Lord_Howe"
 	)
-	v := ScheduleVectors{Description: "SYNC.md 6.7 and 7.1: when letters show. clock: one device starts with schedule, taken at since, with last if given and otherwise no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone. It first fetches the letters of fetch, each of which reached the owner at accepted, and holds them. Then it carries out the delivery hour that came since its last run (due: its time of the schedule, which becomes last; 0 for none) and then takes the new schedule if there is one (take). A step that takes another schedule carries out only what came by the old one by the moment the owner chose the new one (chosen, or now); a time of the new one that came since comes at the next step. next is the moment the next delivery hour comes; a letter that reached the owner before shows_before shows at once. delivered: the letters the delivery hour of this step shows, with its notification, and marks shown; shown: every letter fetched so far that shows after the step. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses."}
+	v := ScheduleVectors{Description: "SYNC.md 6.7 and 7.1: when letters show. clock: one device starts with schedule, taken at since, with last if given and otherwise no delivery hour carried out yet. At each step the app runs at now, with the device's clocks in zone. It first fetches the letters of fetch, each of which reached the owner at accepted, and holds them. Then it carries out the delivery hour that came since its last run (due: its time of the schedule, which becomes last; 0 for none) and then takes the new schedule if there is one (take). A step that takes another schedule carries out only what came by the old one by the moment the owner chose the new one (chosen, or now); a time of the new one that came since comes at the next step. next is the moment the next delivery hour comes; a letter that reached the owner before shows_before shows at once. Last, a letter fetched at this very step whose accepted is 24 hours or longer before now shows at once and is marked shown, whatever the schedule says; one fetched at an earlier step keeps waiting. office, where the device's clock is wrong: the same acceptance and the moment of the answer by the post office's clock, in Unix seconds; accepted is now minus the time between them. delivered: the letters the delivery hour of this step shows, with its notification, and marks shown; shown: every letter fetched so far that shows after the step. The *_local fields are the same moments as the device's clock shows them. newest: the states of the addresses one app holds, and the one schedule the app uses."}
 	v.Clock = []ClockCase{
 		clockCase("hourly-on-the-hour", "Every hour from 8:00 to 21:00. Letters of the night wait for 8:00. An app that did not run for hours carries out only the last delivery hour, 13:00, at 13:20; the next one comes at 14:00, as on the owner's other devices.",
 			Hourly(8, 21), "2026-06-01 07:10",
@@ -472,6 +505,32 @@ func scheduleVectors() ScheduleVectors {
 			clockStep(vienna, "2027-06-01 08:05", "2027-06-01 08:00", "2027-06-01 19:00"),
 			clockStep(vienna, "2026-06-01 10:00", "2026-06-01 08:00", "2026-06-01 19:00"),
 			clockStep(vienna, "2026-06-01 19:00", "2026-06-01 19:00", "2026-06-02 08:00")),
+		clockCase("a-day-waited-the-clocks-go-back", "Once a day at 12:00, and summer time ends in the night: 25 hours lie between two delivery hours. H1 came to the phone at 12:20 and waits for its hour, as any letter the device holds. Then the owner closed the app. Opened at 11:30 the next day, the phone fetches W1, which the post office accepted 24 hours and 25 minutes ago: it shows at once, since the post office may have said that letters wait. W2 waited 23 and a half hours and shows at 12:00, with H1.",
+			Daily(12*60), "2026-10-20 13:00",
+			clockStep(vienna, "2026-10-24 12:00", "2026-10-24 12:00", "2026-10-25 12:00"),
+			clockStep(vienna, "2026-10-24 12:20", "", "2026-10-25 12:00").fetch("H1", "2026-10-24 12:04"),
+			clockStep(vienna, "2026-10-25 11:30", "", "2026-10-25 12:00").fetch("W1", "2026-10-24 12:05", "W2", "2026-10-24 13:00").showing("W1"),
+			clockStep(vienna, "2026-10-25 12:00", "2026-10-25 12:00", "2026-10-26 12:00").showing("H1", "W1", "W2").delivers("H1", "W2")),
+		clockCase("a-day-waited-a-trip-west", "From Vienna to Lisbon with the app closed, in the same night. Opened at 11:45, the phone carries out 12:00 of the day before, which came in Lisbon too: it shows T1. T2 reached the post office 20 minutes after that hour and waited 24 hours and 25 minutes: it shows at once, not at 12:00 today. T3 waits for 12:00.",
+			Daily(12*60), "2026-10-20 13:00",
+			clockStep(vienna, "2026-10-23 12:00", "2026-10-23 12:00", "2026-10-24 12:00"),
+			clockStep("Europe/Lisbon", "2026-10-25 11:45", "2026-10-24 12:00", "2026-10-25 12:00").fetch("T1", "2026-10-24 11:30", "T2", "2026-10-24 12:20", "T3", "2026-10-24 14:00").showing("T1", "T2").delivers("T1"),
+			clockStep("Europe/Lisbon", "2026-10-25 12:00", "2026-10-25 12:00", "2026-10-26 12:00").showing("T1", "T2", "T3").delivers("T3")),
+		clockCase("a-day-waited-a-schedule-changed-that-morning", "At 7:30 the owner chose 20:00 once a day on the Mac, in place of 8:00. The phone, closed since 8:00 of the day before, opens at 9:00 and receives the new schedule: no delivery hour is due, and the next is 36 hours after the last. S1 waited 24 hours and 50 minutes and shows at once, and so does S2, which waited 24 hours exactly. S3 waited a minute less and waits for 20:00.",
+			Daily(8*60), "2026-05-30 12:00",
+			clockStep(vienna, "2026-06-01 08:00", "2026-06-01 08:00", "2026-06-02 08:00"),
+			clockStep(vienna, "2026-06-02 09:00", "", "2026-06-02 20:00").fetch("S1", "2026-06-01 08:10", "S2", "2026-06-01 09:00", "S3", "2026-06-01 09:01").take(Daily(20*60)).chosenAt("2026-06-02 07:30").showing("S1", "S2"),
+			clockStep(vienna, "2026-06-02 20:00", "2026-06-02 20:00", "2026-06-03 20:00").showing("S1", "S2", "S3").delivers("S3")),
+		clockCase("a-day-waited-a-clock-a-day-slow", "The device's clock is 26 hours slow, and the owner chose 20:00 in place of 8:00 this morning. By the post office's clock Y1 waited 24 hours and 20 minutes: it shows at once, although it seems to come from tomorrow by the device's own clock. Y2 waited 22 hours and 40 minutes and waits for 20:00.",
+			Daily(8*60), "2026-05-30 12:00",
+			clockStep(vienna, "2026-06-08 08:00", "2026-06-08 08:00", "2026-06-09 08:00"),
+			clockStep(vienna, "2026-06-09 08:40", "", "2026-06-09 20:00").fetchBy("2026-06-10 10:40", "Y1", "2026-06-09 10:20", "Y2", "2026-06-09 12:00").take(Daily(20*60)).chosenAt("2026-06-09 07:30").showing("Y1"),
+			clockStep(vienna, "2026-06-09 20:00", "2026-06-09 20:00", "2026-06-10 20:00").showing("Y1", "Y2").delivers("Y2")),
+		clockCase("a-day-waited-a-clock-a-day-fast", "The device's clock is 26 hours fast. The post office accepted Z1 an hour ago by its own clock, 27 hours ago by the device's: it waits for 20:00 like any other letter.",
+			Daily(20*60), "2026-05-30 12:00",
+			clockStep(vienna, "2026-06-10 20:00", "2026-06-10 20:00", "2026-06-11 20:00"),
+			clockStep(vienna, "2026-06-11 12:00", "", "2026-06-11 20:00").fetchBy("2026-06-10 10:00", "Z1", "2026-06-10 09:00"),
+			clockStep(vienna, "2026-06-11 20:00", "2026-06-11 20:00", "2026-06-12 20:00").showing("Z1").delivers("Z1")),
 	}
 	state := func(t Stamp, s Schedule) HexBytes {
 		x := NewState()

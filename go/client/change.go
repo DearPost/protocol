@@ -31,12 +31,32 @@ func (c *Client) checkGone(address string, answer []byte, err error) error {
 	return c.checkMoved(address, answer, c.checkAbsent(address, err))
 }
 
+// closedRecord returns the last record of the device's own address from the
+// address-closed answer to a lookup, which checked it (checkMoved): a change
+// to another address and the cancel of a rebind start from it (section 5.3).
+func closedRecord(err error) (dearpost.AddressRecord, bool) {
+	var e *APIError
+	if !errors.As(err, &e) || e.Code != dearpost.ErrCodeAddressClosed || e.Record == nil {
+		return dearpost.AddressRecord{}, false
+	}
+	return *e.Record, true
+}
+
 // checkMoved checks an address-moved answer: the record with its proof
 // like that of any lookup, then the pointer with the identity key of that
 // record. An answer that does not verify names no other address: it is
 // refused like a bad record.
 func (c *Client) checkMoved(address string, answer []byte, err error) error {
 	var e *APIError
+	if errors.As(err, &e) && e.Code == dearpost.ErrCodeAddressClosed && e.Record != nil {
+		// Only the person learns the last record of a closed address.
+		if address != c.Device.Address {
+			e.Record, e.KTProof = nil, nil
+		} else if cerr := c.checkRecord(address, answer, e.Record, e.KTProof); cerr != nil {
+			return cerr
+		}
+		return err
+	}
 	if !errors.As(err, &e) || e.Code != dearpost.ErrCodeAddressMoved {
 		return err
 	}
@@ -284,7 +304,9 @@ var ErrChangePending = errors.New("dearpost: another change of the address waits
 // the new address.
 //
 // After a lost answer, a call with the same address sends the same bytes
-// again (PendingChange). Once the change is made, the pointers of earlier
+// again (PendingChange). An address closed because its domain passed to
+// another owner is changed the same way; the settings then start anew, as
+// the post office gives none for it (section 5.3). Once the change is made, the pointers of earlier
 // addresses that are shown are renewed (RenewMoves). An error together
 // with a record means that the change was made and only that is left to do.
 func (c *Client) ChangeAddress(ctx context.Context, to string, opt ChangeOptions) (dearpost.AddressRecord, error) {
@@ -340,7 +362,10 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 		return none, errors.New("dearpost: the device does not hold the identity key")
 	}
 	cur, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil {
+	last, closed := closedRecord(err)
+	if closed {
+		cur = last
+	} else if err != nil {
 		return none, err
 	}
 	version := uint64(1)
@@ -362,6 +387,9 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 		return none, err
 	}
 	ch := dearpost.AddressChange{Move: m, Show: !opt.Hide, Record: &rec, Grant: opt.Grant}
+	if closed {
+		return ch, nil
+	}
 	s, resp, err := c.Settings(ctx)
 	if err != nil {
 		return none, err
@@ -381,14 +409,17 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 // owner's other devices that are not revoked in its record. It is the
 // first step of a move there (section 6.8); LeaveFor is the second. The
 // client it returns is for the new address; this one still takes what
-// waits here. An error together with a client means that the address is
+// waits here. If the person left that address at that post office, they take
+// it back with it. An error together with a client means that the address is
 // registered and only the other devices are missing in its record.
 func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterOptions) (*Client, error) {
 	if c.Device.Identity == nil {
 		return nil, errors.New("dearpost: the device does not hold the identity key")
 	}
 	cur, err := c.Lookup(ctx, c.Device.Address)
-	if err != nil {
+	if last, closed := closedRecord(err); closed {
+		cur = last
+	} else if err != nil {
 		return nil, err
 	}
 	dev, err := c.Device.At(to, c.Now())
@@ -399,6 +430,10 @@ func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterO
 	if err != nil {
 		return nil, err
 	}
+	if opt.last, err = next.leftThere(ctx); err != nil {
+		return nil, err
+	}
+	opt.current = &cur
 	rec, err := next.RegisterWith(ctx, opt)
 	if err != nil {
 		return nil, err
@@ -411,18 +446,36 @@ func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterO
 	}
 	devices := slices.Clone(rec.Devices)
 	for _, d := range all.Devices {
-		if _, has := rec.Device(d.DeviceID); !has {
+		if _, has := rec.Device(d.DeviceID); !has && !rec.IsRevoked(d.DeviceID) {
 			devices = append(devices, d)
 		}
 	}
 	if len(devices) == len(rec.Devices) {
 		return next, nil
 	}
-	full, err := dearpost.NewRecord(c.Device.Identity, rec.Address, rec.Version+1, devices, nil)
+	full, err := dearpost.NewRecord(c.Device.Identity, rec.Address, rec.Version+1, devices, rec.Revoked)
 	if err != nil {
 		return next, err
 	}
 	return next, next.UpdateRecord(ctx, full)
+}
+
+// leftThere returns the last record of the client's address if its person
+// left it at the client's post office, and nil if they never had it. Only
+// the identity key is told.
+func (c *Client) leftThere(ctx context.Context) (*dearpost.AddressRecord, error) {
+	_, err := c.LookupOwn(ctx)
+	var e *APIError
+	switch {
+	case IsCode(err, dearpost.ErrCodeAddressMoved) && errors.As(err, &e):
+		if !e.Record.IdentityKey.Equal(c.Device.Identity.Public()) {
+			return nil, nil // left before a rebind
+		}
+		return e.Record, nil
+	case err == nil || registrationRefused(err):
+		return nil, nil // the registration says what is wrong
+	}
+	return nil, err
 }
 
 // elsewhere returns a client for the post office of address with the same
@@ -501,22 +554,34 @@ func (c *Client) RenewMoves(ctx context.Context) error {
 	return nil
 }
 
+// Deletion is what the post office answers to DeleteAddress.
+type Deletion struct {
+	At time.Time // when the address is deleted
+	// PlaceAt is when the registration account may register another address
+	// in its place, the zero time if the post office does not say.
+	PlaceAt time.Time
+}
+
 // DeleteAddress asks the post office to delete the address (section 6.9)
 // and returns when it will. Until then any of the owner's devices can
 // cancel.
-func (c *Client) DeleteAddress(ctx context.Context) (time.Time, error) {
+func (c *Client) DeleteAddress(ctx context.Context) (Deletion, error) {
 	if c.Device.Identity == nil {
-		return time.Time{}, errors.New("dearpost: the device does not hold the identity key")
+		return Deletion{}, errors.New("dearpost: the device does not hold the identity key")
 	}
 	d, err := dearpost.NewAddressDeletion(c.Device.Identity, c.Device.Address, c.Now())
 	if err != nil {
-		return time.Time{}, err
+		return Deletion{}, err
 	}
 	var out dearpost.DeletionResponse
 	if err := c.do(ctx, http.MethodPost, dearpost.PathAddressDelete, d, &out, true); err != nil {
-		return time.Time{}, err
+		return Deletion{}, err
 	}
-	return time.Unix(int64(out.At), 0), nil
+	del := Deletion{At: time.Unix(int64(out.At), 0)}
+	if out.PlaceAt != 0 {
+		del.PlaceAt = time.Unix(int64(out.PlaceAt), 0)
+	}
+	return del, nil
 }
 
 // CancelDeletion keeps the address after all.

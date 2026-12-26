@@ -219,8 +219,8 @@ Otherwise the new key **waits**: it counts once the domain has shown the same ne
 
 While a key waits, nothing is lost and nothing is sent back. A post office:
 
-- answers requests signed with the waiting key with 503 `office-down` and `Retry-After`, so the letters and returns behind them wait where they are and are sent again ([section 8.3](#83-bounded-cache-and-backpressure)); it hands nothing to that domain either, and answers its own devices the same way;
-- still relays its devices' lookups and prekey claims there: a client sees the new key in the answer, whose proof it checks by its own memory, so that its 72 hours run at the same time;
+- answers requests signed with the waiting key with 503 `office-down` and `Retry-After`, so the letters and returns behind them wait where they are and are sent again ([section 8.3](#83-bounded-cache-and-backpressure)); it hands nothing to that domain either, and answers its own devices 502 `office-down`, as for any failure of the other post office ([section 9.2](#92-authentication));
+- still relays its devices' lookups and prekey claims there: a client sees the new key in the answer, whose proof it checks by its own memory, so that its 72 hours run at the same time. Such a request starts the post office's own 72 hours too, so that a letter the client sends after its own is not held for another three days;
 - looks at the descriptor again by itself at least every 24 hours, about every 6 hours at the reference post office, whether or not anyone writes;
 - bounds the domains whose keys wait, in all and per registrable domain (at the reference post office 4096 and 16), and forgets a wait that has not been looked at for 48 hours.
 
@@ -256,6 +256,7 @@ The owner of a domain can have it served by an existing post office, without a s
 - `GET /v0/domains/{domain}` answers `domain-status`, or `404 no-such-domain` if the owner has no such claim.
 - `POST /v0/domains/{domain}/verify` checks the DNS records now and answers `domain-status`. While another owner's claim of the domain is active or suspended, it makes no check and only answers the status (see [A new owner](#a-new-owner) below). A check asked for MUST NOT put off the next check the post office scheduled.
 - `POST /v0/domains/{domain}/grants` with `{ "address": tstr }` answers `grant = { "address": tstr, "grant": bstr, "expires": uint }`.
+- `POST /v0/domains/{domain}/hand-over` with `{ "to": tstr }` gives an active or suspended domain to the person of another address on it and answers `204` (see [Handing a domain over](#handing-a-domain-over) below).
 - `POST /v0/domains/{domain}/remove` gives the claim up. A served domain that has addresses cannot be removed (`409 conflict`).
 
 ```
@@ -272,8 +273,13 @@ domain-status = {
   "problem": tstr,                   ; optional, why the last check failed
   "other_claims": [* tstr],          ; optional, for an active or suspended domain:
                                      ; TXT records of other claims found at txt_name
-  "takeover_since": uint             ; optional, for a suspended domain: when another
+  "takeover_since": uint,            ; optional, for a suspended domain: when another
                                      ; owner's records began to check out (see below)
+  "others": bool,                    ; true for an active or suspended domain while somebody else
+                                     ; has an address in use on it; absent otherwise
+  "ownerless": bool                  ; true for a pending claim while the domain has no owner and
+                                     ; may pass to the claimant without closing an address (see
+                                     ; "A domain without an owner"); absent otherwise
 }
 ```
 
@@ -287,6 +293,8 @@ _dearpost._tcp.<domain>   SRV  0 0 <srv_port> <srv_target>
 `fingerprint` is `SHA-256(cbor(domain_key))` of the hosting post office and `token` is random, issued for this owner's claim. Several TXT records may coexist; the post office accepts only one that names its own fingerprint and the claimant's token. While its descriptors carry `key_change` ([section 5.1](#51-finding-a-post-office)), the fingerprint of the previous key is its own too, so that owners need not change their records at once; a post office that lost its key asks them for new ones.
 
 The post office shows the owner of an active or suspended domain every other DearPost owner record it finds there (`other_claims`, at most 8), for this or another post office: someone else's claim, which the owner removes unless they published it.
+
+`others` tells the owner that addresses on the domain besides their own are in use: neither left, deleted nor closed. It is no count and names nobody. A client reads it before the owner deletes their address, and if it is true offers to hand the domain over first (see [Handing a domain over](#handing-a-domain-over) below). The post office does not say whether one of these addresses belongs to the same registration account as the owner's: every address but the owner's counts. It is never in the status of a pending claim, whose claimant has not proved the domain.
 
 #### Claims
 
@@ -340,6 +348,11 @@ After 3 failed checks in a row that count and 72 hours without a successful one,
 
 A check the owner asks for that finds their records serves the domain again at once, unless someone else claims it; the post office's own check follows within about 20 minutes and decides, and suspends the domain again if the owner's records are not there. While someone else claims the domain, the owner's check only brings the post office's own check forward, so an answer that does not count never drops anyone's claim.
 
+The people with an address on a suspended domain keep it, and their devices go on taking what waits for them. Two requests about their own address are answered as on a served domain, both for its devices and for its identity key:
+
+- the lookup of the own address ([section 9.3](#93-look-up-an-address)): `200` with the record and its proof. The proof carries the descriptor of the domain, which `/.well-known/dearpost` does not give out now. Nobody else's lookup is answered;
+- the cancel of a rebind on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)). The hold goes on while the domain is suspended, so its owner must be able to see it and to stop it. A new rebind does not start (`400 bad-request`).
+
 #### A new owner
 
 A domain whose claim is suspended passes to another owner only after the post office has found that owner's records in place throughout 72 hours. It counts the 72 hours in 6-hour slots and checks once in each slot, at a random time it picks and does not reveal (never in the last hour of a slot, so a check that runs a little late still falls in it). The slots start at a random time the post office picks when the claim starts waiting for the suspended domain and shows to no one, so neither the claimant nor the previous owner can tell where a slot begins.
@@ -350,9 +363,32 @@ Until then the new claim stays `pending` and its `problem` says what it waits fo
 
 If the previous owner's records come back first, their claim is active again, the other claims are dropped and nothing changes for their addresses. A removed claim passes nothing: a claim with addresses cannot be removed.
 
+#### A domain without an owner
+
+An owner who deletes their address ([section 6.9](#69-deleting-the-address)) leaves a domain that has addresses without an owner. The post office serves it on and checks its records as before, but nobody gives out new addresses on it.
+
+- A person with an address in use on that domain may claim it, with a TXT record of their own. The domain passes to them after the same 72 hours of checks as from a suspended claim (above), also while the claim without an owner is active, and with one difference: the answers must be fresh, but the zone need not be signed. Until then their claim is `pending`, like any other that waits.
+- The status of such a claim carries `"ownerless": true`, so that the client can tell the claimant that nobody loses an address, unlike with a suspended domain that has an owner. Only a person with an address in use on the domain is told, and for as long as they have one. To anybody else the claim looks like one of a domain that has an owner, also when their records are in place, so that nobody can ask by a claim whether the owner of a domain is gone. The post office shows it from its first answer on, before it has seen any records of the claimant: a field that appeared once they are right would tell when a check found them, which the status must not (above).
+- The TXT record of the last owner may stay beside the new one. The client SHOULD tell the claimant to keep it until the domain has passed: without it the domain may be suspended for some hours before it passes, which does not break the run.
+- When the domain passes in this way, no address on it is closed. All of them, those the last owner gave out included, stay as they are, and count as the new owner's.
+- For everybody else the domain is in use, as it was. Once it is suspended, it passes to them by the rule above, which needs a signed zone and closes its addresses.
+- A claim without an owner ends when nobody has an address on the domain any more. The domain is then free to claim.
+
+**Why fresh answers are enough.** Suppose somebody controls what the zone answers for moments. They need an address in use on the domain, which the last owner gave them, and their record in place at 13 random times over three days, each compared with what the zone's own servers serve then. They would gain the right to give out names on the domain that nobody ever had. Whoever answers for the zone that well can already do this, by pointing the domain at a post office of their own. They close no address, change no key and read no letter, since an address belongs to its identity key. And they take the domain from nobody, since it has no owner.
+
+#### Handing a domain over
+
+The owner of an active or suspended domain can give it to a person who has an address in use on that domain, with `POST /v0/domains/{domain}/hand-over` and that address in `to`. The claim passes at once as it is: with its token, so the DNS records stay valid and need no change, with its state, and with the open grants the owner made. No address is closed, and no check is made. The new owner's limit of claims does not refuse it. If the domain was theirs before, the addresses they gave out then, which were closed when it passed on, are served again (**Closed addresses** below).
+
+- The answer is `204`. Afterwards the domain is no longer among the claims of the device that asked, so the request sent again gets `404 no-such-domain`. A client that lost the answer reads `GET /v0/domains/{domain}`: `404 no-such-domain` means it was done.
+- `400` says that `to` is not an address on this domain; `404 no-such-domain`, that the person has no such claim; `409 conflict`, that the claim was never verified, that `to` is not the address of another person in use there, that the new owner asked to delete it, or that a rebind of either address is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)): the devices the rebind is meant to stop could otherwise give the domain away.
+- The device that asks must be active. The client asks for the device's lock (face, fingerprint or code) first, as before a change of address, and names the person who gets the domain: only that person can give it back.
+- The other devices of the owner and all devices of the new one get an inbox item of kind `domain` with event `handed-over` at once.
+
 #### Alerts to the owner
 
 - The devices of the owner's address receive an inbox item of kind `domain` at once, not at the delivery hour ([section 9.6](#96-receive-envelopes)), when the domain is suspended, when another owner's records begin to check out for it (at most once a day for each claim), and when it passes to another owner. The app shows it as loudly as a rebind alert.
+- `handed-over` goes to the owner's other devices and to every device of the new owner, whose own address is the one in `to`. A client skips an event it does not know.
 - While another owner's records check out, the status of the suspended domain carries `takeover_since`; the domain passes no earlier than 72 hours later, unless the owner's records come back first.
 - The alert is stored with the change it tells about, in the part of the cache kept for alerts ([section 8.3](#83-bounded-cache-and-backpressure)); without room for it the change waits.
 
@@ -360,7 +396,8 @@ If the previous owner's records come back first, their claim is active again, th
   domain-alert = {
     "id": bstr .size 16,             ; acknowledged like an envelope id
     "domain": tstr,
-    "event": "suspended" / "takeover" / "passed",
+    "event": "suspended" / "takeover" / "passed" / "handed-over",
+    "to": tstr,                      ; only with "handed-over": the address of the new owner
     "at": uint
   }
   ```
@@ -370,17 +407,23 @@ If the previous owner's records come back first, their claim is active again, th
 When a domain passes to another owner, the addresses the previous owner gave out on it are **closed**:
 
 - They are never served under the new owner, do not count against the new owner's addresses and do not keep the new owner from removing the domain.
-- Lookups, prekey claims and envelopes for them are answered `410 address-closed`, never `no-such-address`, so senders do not fall back to ordinary email; envelopes waiting for them go back to their senders with reason `closed` ([section 8.4](#84-returns)).
-- Their devices are answered `410 address-closed` once their request verifies, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), except that for 30 days they may leave a move pointer ([section 6.8](#68-changing-the-address)), which the closed address then answers with until 90 days after the closure.
+- Lookups, prekey claims and envelopes of others for them are answered `410 address-closed`, never `no-such-address`, so senders do not fall back to ordinary email; envelopes waiting for them go back to their senders with reason `closed` ([section 8.4](#84-returns)).
+- Their devices are answered `410 address-closed` once their request verifies, with the last record of the address in `record` and its proof in `kt_proof`, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), without either. The exceptions:
+  - For 30 days they may leave a move pointer ([section 6.8](#68-changing-the-address)), which the closed address then answers with until 90 days after the closure.
+  - They may change to a new address at this post office, or leave for another one, at any time, like the devices of an address in use ([section 6.8](#68-changing-the-address)). The change starts from the last record. So a lookup of the closed address signed by its identity key ([section 9.3](#93-look-up-an-address)) is answered like one by its devices, `410 address-closed` with that record and its proof. Nobody else gets either.
+  - They may delete the address and cancel the deletion ([section 6.9](#69-deleting-the-address)), and the other devices get the item that says so. For that `GET /v0/inbox` answers as usual while an item waits for the device, and `POST /v0/inbox/ack` takes its acknowledgement. With nothing waiting the inbox answers `address-closed` like everything else, and `GET /v0/stream` always does. The post office signals these devices as before for as long as their push handles last; they register no new ones. A client of a closed address reads the inbox whenever it looks that address up.
+  - They, and the identity key, may cancel a rebind on hold, which gives the usual `lookup-response` ([section 6.7](#67-losing-everything-and-rebinding-an-address)). A closure does not end the hold, and whoever has the address after it can change it for another one here. The alert of the rebind may have gone with what waited for the address, so a client that gets `address-closed` for its own address checks the record for a rebind on hold and warns of it as loudly as of the alert. A rebind that was asked for before the closure cannot be committed after it.
 - Their names are never issued again ([section 4.3](#43-no-reuse)), and grants of the previous owner become void.
 
-If the domain passes back to that owner later, their closed addresses are served again as before. A domain that is only suspended closes nothing.
+If the domain comes back to that owner later, by a claim or by a hand-over, their closed addresses are served again as before. A domain that is only suspended closes nothing.
 
 A sender's client that gets `address-closed` keeps the identity key it pinned for the contact, shows the contact as closed and offers "Open in Mail" only behind the downgrade warning of [section 5.2](#52-is-this-address-secure). It MUST NOT take the closure as final: the domain may pass back, so the client looks the address up again at the next letter to it, and if the address is served again with the identity key it pinned, the contact is shown as before.
 
 #### Addresses on a hosted domain
 
 Addresses on a hosted domain are created only with a **grant** from the owner: single-use, for one address, valid 7 days, at most 50 open per domain. The registration request carries it ([section 9.1](#91-registration)). The post office stores only `SHA-256(grant)`. The DearPost post office allows 1000 addresses per hosted domain.
+
+An address on a domain whose owner registered with the same account as the person registering it does not count against the account's other addresses nor against the device: names there are the owner's own, and nobody else could take them. Such addresses have a limit of their own ([section 9.1](#91-registration)).
 
 Senders find a hosted domain like any other ([section 5.1](#51-finding-a-post-office)): the SRV record leads to the hosting post office, which serves the descriptor for that domain. The TXT record is only for the hosting post office.
 
@@ -491,7 +534,7 @@ A device has **lost track** of its stock when an upload got no answer (its preke
 - a prekey of a request that was refused with a 4xx answer and that the device does not send again: it was never stored;
 - a last-resort prekey after its `expires`, or once the post office accepted a newer last-resort prekey of the device that expires no earlier.
 
-16 days is the longest a letter sealed to a claimed prekey can take to reach the device. A sender MUST NOT send an envelope more than 7 days after it claimed the prekeys it is sealed to: a letter not accepted by then goes to Returned ([section 8.4](#84-returns)). A post office holds an envelope for at most 7 days ([section 8.2](#82-storing-an-envelope)), and 2 days cover clocks and sweeps. Deleting earlier could make a letter unopenable. Keeping longer weakens forward secrecy for letters the device never received, such as those only the owner's other devices picked up.
+16 days is the longest a letter sealed to a claimed prekey can take to reach the device. A sender MUST NOT send an envelope more than 7 days after it claimed the prekeys it is sealed to: a letter not accepted by then is sealed anew, with new prekeys, and does not come back for that ([section 8.4](#84-returns)). A post office holds an envelope for at most 7 days ([section 8.2](#82-storing-an-envelope)), and 2 days cover clocks and sweeps. Deleting earlier could make a letter unopenable. Keeping longer weakens forward secrecy for letters the device never received, such as those only the owner's other devices picked up.
 
 **Hard bound.** A device replaces its whole one-time stock at least every 7 days, together with its last-resort prekey ([section 9.10](#910-replace-the-prekey-stock)). A device that checks its stock daily starts the rotation once the stock is 6 days old, so one missed check still rotates in time, and makes each last-resort prekey valid for 8 days, so the rotation that brings the next one comes before it expires and the post office always has a valid one.
 
@@ -532,10 +575,23 @@ Adding a device is a loud event:
 1. The new device creates its device key. An existing device of the same person signs the new device certificate with the identity key and uploads the updated address record.
 2. If the user confirms the new device on an existing device (one tap), `active_from` is the current time.
 3. Otherwise `active_from` is 24 hours later. Senders MUST NOT seal letters to a device before its `active_from`, and the device sends none before it (below).
-4. All existing devices show "A new device was added" with the time. The record says nothing else about the device; its name comes with the synchronisation between the person's devices ([SYNC.md](SYNC.md)).
+4. All existing devices show "A new device was added" with the time. The post office tells them with an inbox item (below). The record says nothing else about the device; its name comes with the synchronisation between the person's devices ([SYNC.md](SYNC.md)).
 5. The device that confirmed the new device, or without a confirmation the device that signed its certificate once `active_from` has passed, sends it the recovery root (section 6.1): a letter of type `device-setup` from and to the own address, sealed only to the new device, with an empty body, no photos and the `recovery_root`. The new device accepts it only from an active, not revoked device of its own address record, keeps the root in its keychain, and never shows, stores or synchronises the letter. A device that already has the root from the platform keychain (two Apple devices on one account) ignores it. So a second Android device, and the devices of a person who has an iPhone and an Android phone, get the root. A computer added from the phone (below) has the root already and needs no such letter: the phone sends none, and the computer ignores one from another device that confirms it.
 
 This prevents someone with a few minutes of access to an unlocked phone from silently adding a device.
+
+**The alert.** When a new version of the record adds a device whose `active_from` is still ahead, the post office stores an inbox item of kind `device` ([section 9.6](#96-receive-envelopes)) for every device that was active before, not for the added one, so that an app that is closed learns of it too ([section 11.8](#118-post-office-behaviour)):
+
+```
+device-alert = {
+  "id": bstr .size 16,               ; the device_id of the added device; acknowledged like an envelope id
+  "version": uint                    ; of the record that added it
+}
+```
+
+- The item is a hint, not proof. The app looks its own address up and warns by the record it verified: of a device that is there, is not revoked and still waits for its `active_from`, or became active without anyone's confirmation. If the record says otherwise, the app acknowledges the item and shows nothing.
+- The post office drops the item when a device confirms the added one or revokes it, and stores none for a device that is confirmed when it is added: the person did that themselves.
+- An app that does not know the kind skips it, and learns of the device from the `record` message or its next check of the address ([section 16.8](#168-monitoring-by-the-owner)).
 
 A device that adds itself, without an existing device, MUST NOT change anything else: the post office refuses its record with `403 forbidden` unless every certificate of the previous version is in it byte for byte, `revoked` is the same, and the only new certificate is its own, with an `active_from` at least 24 hours ahead. A device that was revoked does not add itself again under its old `device_id`.
 
@@ -578,7 +634,7 @@ A phone whose own certificate is not active yet cannot add a computer. Without a
 **Coming back with the recovery code.** A person who lost every device has the address and the recovery code, which carries the identity key and the recovery root (section 6.1). On a new device:
 
 1. The device derives the identity key from the code and looks the address up with a request signed by that key ([section 9.3](#93-look-up-an-address)). It checks the record and its proof as for any lookup, and that the record's `identity_key` is the key from the code; `401 unauthorized` means the code is not the one of this address, or the address does not exist there. If the record carries a rebind on hold whose `previous` has the key from the code, someone is taking the address over with the registration account: the device cancels the rebind with the same key first ([section 6.7](#67-losing-everything-and-rebinding-an-address), step 5), then joins the record that restores the old identity.
-2. It creates its device key and joins as a device that adds itself ([section 9.7](#97-device-management)): the next version of the record, with its own certificate added, `active_from` at least 24 hours ahead, and nothing else changed, signed by the identity key, uploaded with `PUT /v0/address-record` signed by its own device key. The owner's other devices, if any is left, show "A new device was added".
+2. It creates its device key and joins as a device that adds itself ([section 9.7](#97-device-management)): the next version of the record, with its own certificate added, `active_from` at least 24 hours ahead, and nothing else changed, signed by the identity key, uploaded with `PUT /v0/address-record` signed by its own device key. The owner's other devices, if any is left, get the alert above and show "A new device was added".
 3. While it waits, it uploads its prekeys and its push handle. Letters written in these 24 hours are sealed for the lost devices only and come back to their senders when those devices are revoked or after 7 days ([section 8.4](#84-returns)).
 4. Once active, it receives letters and revokes the lost devices ([section 6.6](#66-revoking-a-device)).
 
@@ -614,7 +670,7 @@ rebind = {
    3. Only for the account of the address: a closed address ([section 5.3](#53-domains-hosted-for-their-owners)) gives `410 address-closed`, a rebind to the identity key already bound or while another rebind is on hold gives `409 conflict`, and for 7 days after a cancelled rebind the answer is `429 rate-limited` with `Retry-After`.
    4. Last, the attestation of the app ([section 9.1](#91-registration)).
 2. The post office answers `rebind-ticket = { "record": address-record, "active_from": uint, "ticket": bstr }`: the current record, an `active_from` at least 7 days ahead, and an opaque ticket valid for 10 minutes that binds the address, the new identity key, the current version and `active_from`.
-3. The client builds the new record: the next version, signed by the new identity key, with exactly one device whose `active_from` is not before the rebind's and whose `device_id` is in neither `devices` nor `revoked` of the previous record, no revocations, and `"rebind": { "active_from", "previous": <the record from the ticket> }`. It sends `POST /v0/rebind/commit` with `rebind-commit = { "ticket": bstr, "record": address-record, "prekeys": [* prekey] }` (at most 10 one-time prekeys and one last-resort prekey, as in [section 9.1](#91-registration)) and gets a `lookup-response`. Repeating the same commit gives the same answer, even after the ticket expired: the post office compares the record with the one it holds before it checks the ticket.
+3. The client builds the new record: the next version, signed by the new identity key, with exactly one device whose `active_from` is not before the rebind's and whose `device_id` is in neither `devices` nor `revoked` of the previous record, no revocations, and `"rebind": { "active_from", "previous": <the record from the ticket> }`. It sends `POST /v0/rebind/commit` with `rebind-commit = { "ticket": bstr, "record": address-record, "prekeys": [* prekey] }` (at most 10 one-time prekeys and one last-resort prekey, as in [section 9.1](#91-registration)) and gets a `lookup-response`. If the address was closed with its domain meanwhile ([section 5.3](#53-domains-hosted-for-their-owners)), the answer is `410 address-closed`. Repeating the same commit gives the same answer, even after the ticket expired: the post office compares the record with the one it holds before it checks the ticket.
 4. During the 7 days:
    - The old devices stay active and letters are sealed to the old keys only ([section 6.4](#64-address-record)), so the new key never receives a letter written for the old one.
    - The new device is not active yet: it may prepare itself as a device that waits for its `active_from` does ([section 6.5](#65-adding-a-device)), and every other request from it is answered with `403 forbidden`. Its inbox stays empty.
@@ -634,10 +690,12 @@ rebind = {
    - The record cannot change except by a cancel.
 5. **Cancel.** A device of the old identity sends `POST /v0/rebind/cancel`, signed by its device key, with the record that restores the old identity: `rebind.previous` with the next version, its `devices` and `revoked` unchanged byte for byte, signed by the old identity key, and gets a `lookup-response`. The post office refuses any other record with `400 bad-request`, so nobody becomes active by a cancel. The new device is removed at once. The restored record lists only the old devices; the owner's new device then joins it as in [section 6.5](#65-adding-a-device).
 
+   The cancel works also while the address's hosted domain is suspended and after it passed to another owner, for the devices and for the identity key ([section 5.3](#53-domains-hosted-for-their-owners)). An address that is closed stays closed.
+
    A device of the old identity that still waits for its `active_from` may not sign a cancel with its device key ([section 6.5](#65-adding-a-device)); it holds the old identity key, as every device of the person does, and signs the cancel with that key as described next.
 
    An owner who lost every device but kept the old identity key, in the recovery code, sends the same request signed by that key instead ([section 9.2](#92-authentication)), with `DearPost-Identity` and `DearPost-Body-SHA256`; they learn the rebind and the record to restore from an own lookup signed by the same key ([section 9.3](#93-look-up-an-address)). Such a request that does not prove the old identity key (another key, the new identity's included, an address that does not exist, no `DearPost-Body-SHA256`) is answered exactly as a cancel without a signature, `401 unauthorized`, within the limit of such failures per network of section 9.3. Sending the same cancel again gives the same answer, as for a device.
-6. **End of the hold.** From `active_from` on, the new identity's devices are the active ones. The post office removes the old devices; letters that were still waiting for them are returned to their senders ([section 8.4](#84-returns)). An envelope sealed for the old devices that arrives later is refused with `409 stale-record` ([section 9.5](#95-send-an-envelope)). The sender's app claims prekeys again and finds another identity key, so it does not seal the letter to it: it shows the key change (step 7) and asks the person. Only if they send it again to the new key does the new identity receive it; otherwise the letter goes to Returned. The new key never receives a letter written for the old one without the sender's decision. The client then uploads the same record without `rebind`, with the next version (`PUT /v0/address-record`). A record carries at most 2 rebinds nested inside each other.
+6. **End of the hold.** From `active_from` on, the new identity's devices are the active ones. The post office removes the old devices; letters that were still waiting for them are returned to their senders ([section 8.4](#84-returns)). An envelope sealed for the old devices that arrives later is refused with `409 stale-record` ([section 9.5](#95-send-an-envelope)). The sender's app claims prekeys again and finds another identity key, so it does not seal the letter to it: it shows the key change (step 7) and asks the person. Only if they send it again to the new key does the new identity receive it; otherwise the letter comes back ([section 8.4](#84-returns)). The new key never receives a letter written for the old one without the sender's decision. The client then uploads the same record without `rebind`, with the next version (`PUT /v0/address-record`). A record carries at most 2 rebinds nested inside each other.
 7. Every step is a new version of the address record and is recorded in key transparency ([section 16](#16-key-transparency)). Contacts' clients MUST show a prominent warning that the key has changed.
 
 ### 6.8. Changing the address
@@ -671,11 +729,19 @@ address-change = {
 - A push handle works only for the domain it was issued to ([section 11.4](#114-sealed-token-and-handle)), so after a change to another domain each device registers for push again. Until it does, the post office wakes it under the domain its handle was issued for.
 - The owner's other devices get an inbox item of kind `address` with the new record at once, not at the delivery hour ([section 9.6](#96-receive-envelopes)). Each verifies it under its identity key, takes the new address and says so prominently.
 
-**How often.** Names are never issued twice ([section 4.3](#43-no-reuse)), so every change to a new name uses one up for good. A post office MAY limit these changes per account; the DearPost post office allows 3. Taking back an address the person left (below) uses up no name and never counts, so the person can always undo a change, also one made by someone who got past the lock of their device. A change does not count as one of the account's addresses. An address registered without an account counts for itself. Leaving for another post office uses up no name here and is always possible.
+**How often.** Names are never issued twice ([section 4.3](#43-no-reuse)), so every change to a new name uses one up for good. A post office MAY limit these changes per account, but SHOULD NOT refuse them for good. The DearPost post office allows 3 at once. 3 more come 7 days after the last of them, 3 more 30 days after the last of those, and any further 3 after 365 days. Only the changes of the last 365 days count toward these steps. The next set comes only after the last change of the one before; until then the person has what is left of that one.
 
-**On the person's own domains.** A change to a new name on a domain the person hosts at this post office ([section 5.3](#53-domains-hosted-for-their-owners)), one they claimed here that is served, with a grant of their own, uses up a name of their own domain, not one of the names that everyone at the post office shares. A post office MAY count such changes apart from the others, in the same way (per account, or for the address registered without one) and with a limit of their own; the DearPost post office does, and allows 10. That limit stays finite: every address left is the person's for good, with its pointer and its leaf in the key transparency log, and the limit on a hosted domain's addresses counts only those in use, so without it one person could grow what the post office keeps without bound. Nothing more is needed against abuse: a change sheds no block, report or limit (above). A change to a new name on the post office's own domains or on a domain another owner hosts counts with the others.
+These count for nothing:
 
-`GET /v0/settings` says how many changes are left: `changes_left`, and `own_domain_changes_left` for the person's own domains ([section 9.9](#99-address-settings)). A post office that sends `changes_left` without `own_domain_changes_left` counts the changes on the person's own domains with the others, so one that counts them apart and limits the others limits them too. The client shows the number that applies to the domain picked before the person picks a name and again before they confirm, and above either limit the post office answers `403 change-limit`.
+- taking back an address the person left (below), which uses up no name, so the person can always undo a change, also one made by someone who got past the lock of their device;
+- leaving for another post office, which uses up no name here and is always possible;
+- the change of an address that was closed with a domain somebody else hosted (**Closed addresses** below), which the person did not choose.
+
+A change does not count as one of the account's addresses. An address registered without an account counts for itself.
+
+**On the person's own domains.** A change to a new name on a domain the person hosts at this post office ([section 5.3](#53-domains-hosted-for-their-owners)), one they claimed here that is served, with a grant of their own, uses up a name of their own domain, not one of the names that everyone at the post office shares. A post office MAY count such changes apart from the others, in the same way (per account, or for the address registered without one) and with a limit of their own; the DearPost post office does, and allows 10 at once, with 10 more by the same steps. That limit stays finite: every address left is the person's for good, with its pointer and its leaf in the key transparency log, and the limit on a hosted domain's addresses counts only those in use, so without it one person could grow what the post office keeps without bound. Nothing more is needed against abuse: a change sheds no block, report or limit (above). A change to a new name on the post office's own domains or on a domain another owner hosts counts with the others.
+
+`GET /v0/settings` says how many changes are left: `changes_left`, and `own_domain_changes_left` for the person's own domains ([section 9.9](#99-address-settings)). A post office that sends `changes_left` without `own_domain_changes_left` counts the changes on the person's own domains with the others, so one that counts them apart and limits the others limits them too. The client shows the number that applies to the domain picked before the person picks a name and again before they confirm. While none is left, `changes_next` and `own_domain_changes_next` say when the next ones come. Above either limit the post office answers `403 change-limit`, with that time in `until` ([section 9.2](#92-authentication)), and the client names the day.
 
 **The address left** belongs to the person for good: nobody else ever gets it. The person may take it back, which is a change like any other but for the limit above; only the person's own names are free to them in this way, and only under the identity key they left it with: after a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)) an address left before is answered `409 conflict`, and its pointer can no longer be changed, only deleted with the rest. Its last record still carries the identity key the rebind replaced, which acts for nobody any more: the post office answers `POST /v0/move` and the requests of [section 6.9](#69-deleting-the-address) signed by it as requests without a signature ([section 9.2](#92-authentication)), and a new pointer for such an address with `409 conflict`.
 
@@ -696,9 +762,29 @@ The contact keeps its letters, its name, the result of a compared safety code, a
 
 **To another post office.** The client registers the new address there with the same identity key ([section 9.1](#91-registration)), adds the owner's other devices to the record, and then sends `POST /v0/address/change` without `record` to the post office it leaves. That post office keeps the last record and the pointer, tells the other devices with an item of kind `address` that carries the pointer, hands out the items that still wait for at most 7 days, and then forgets the devices.
 
-Until then the devices may only take and acknowledge items, read the key history, repeat the change if its answer was lost, and send `POST /v0/move` and the requests of [section 6.9](#69-deleting-the-address). Anything else they ask for is answered `410 address-moved` with the last record of the address they left, whatever address the request is about, and a device that gets it takes the notice from its inbox first. `POST /v0/move` and those requests may also be signed by the identity key ([section 9.2](#92-authentication)), so the person can still change or delete what is left there when the devices are forgotten. The new post office counts the address like any other registration. In v0.1 an address left for another post office cannot be taken back.
+Until then the devices may only take and acknowledge items, read the key history, repeat the change if its answer was lost, and send `POST /v0/move` and the requests of [section 6.9](#69-deleting-the-address). Anything else they ask for is answered `410 address-moved` with the last record of the address they left, whatever address the request is about, and a device that gets it takes the notice from its inbox first. `POST /v0/move` and those requests may also be signed by the identity key ([section 9.2](#92-authentication)), so the person can still change or delete what is left there when the devices are forgotten. The new post office counts the address like any other registration, and the one left gives its place back to the account by the steps of a deletion ([section 9.1](#91-registration)).
 
-**Closed addresses.** An address closed because its domain passed to another owner ([section 5.3](#53-domains-hosted-for-their-owners)) cannot send a change. Its devices can leave a pointer with `POST /v0/move`, the only request they may still make, within 30 days of the closure; after that the answer is `410 address-closed`. The post office checks it against the identity key of the address's record and keeps the latest. It answers as for an address left with `"show": true`, except that the status stays `410 address-closed`, with the pointer in `move` and no record. `"show": false` takes the pointer away. The pointer is deleted when the address is served again, or 90 days after the closure.
+**Coming back from another post office.** A person who has no address at a post office any more can take back one they left there. They register that very address ([section 9.1](#91-registration)) under the identity key they left it with. If they still have an address there, they take the other one back with a change (above), and a registration of it is answered `409 name-taken`. So is one with a record of version 1, as for a new address.
+
+1. The client looks the address up at that post office, signed by the identity key ([section 9.3](#93-look-up-an-address)). `410 address-moved` with a `record` under its own identity key says that the address is the person's to take back, and carries its last record. After a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)) an address left before it carries the replaced key and cannot be taken back.
+2. It sends `POST /v0/register` with a `record` that follows that last record by the rules of [section 6.4](#64-address-record): the next `version`, and every device of the last record, with the certificate it had there or, if it is no longer the person's, in `revoked`. The device that registers comes first. It is the only one that may be new, and the prekeys are its own.
+3. It adds the owner's other devices, leaves the post office it comes from, and signs new pointers for the addresses that show one, as in any move.
+
+- The post office asks for the sign-in and the attestation of a registration. The account may be another one than before. The address takes one of its places and counts for the device ([section 9.1](#91-registration)). If the account is the same and the place given up is still held for the address, it takes that one.
+- It does not ask about the name, which nobody but the holder of that key can have. An address on a hosted domain needs no new grant, but the domain must be served and have room; one closed with its domain is not the person's to come back to (`403 forbidden`). A `closed` post office still asks for the operator's grant, which the operator can make for an address that its person left. A grant beyond the limits ([section 9.1](#91-registration)) lets them back in without a place and without counting for the device; a place that is still held comes back when it would have. To anybody without the identity key such a grant is worth nothing: the name stays issued.
+- The versions and the key transparency history of the address go on ([section 16.3](#163-leaves-and-history)). Blocks, reports and limits kept under the person count on. The address settings start anew.
+- `409 conflict` says that the last record changed meanwhile, or that a deletion waits, which the person cancels first.
+- A new device is active at once, unlike one added to an address in use ([section 6.5](#65-adding-a-device)). Whoever holds the identity key can already point an address left to any address of that key, so this gives a stolen key nothing new.
+- The post office knows the devices of an address left for 7 days. Until then it registers none of them for any other address (`409 conflict`): the person takes the address they left back, and changes it there if they want another.
+
+**Closed addresses.** An address closed because its domain passed to another owner ([section 5.3](#53-domains-hosted-for-their-owners)) is still the person's identity here, with its account, blocks and limits. At any time its devices may change to a new address at this post office with `POST /v0/address/change`, or leave for another one, as above.
+
+- The change starts from the last record of the closed address. The person's own lookup of it gets that record with `410 address-closed` ([section 9.3](#93-look-up-an-address)).
+- It uses up none of the changes and takes no other place: the address keeps the one it had. This holds for an address that somebody else's domain gave the person. One that held a place for the own domains of its account ([section 9.1](#91-registration)) counts as a change like any other, since otherwise passing a domain between two accounts would make names of the post office's own domains out of it. For the same reason it holds once for each closed address: if the domain comes back, the person takes the address back, and it is closed again, the next change counts.
+- If the person leaves for another post office, their other devices are answered as those of any address left that way (above), no longer `address-closed`.
+- The closed address answers with the pointer of the change, as below, until 90 days after the closure.
+
+Its devices can also leave a pointer alone, to an address somewhere else, with `POST /v0/move` within 30 days of the closure; after that the answer is `410 address-closed`. The post office checks it against the identity key of the address's record and keeps the latest. The pointer of a change takes the place of one left alone before it. In both cases it answers as for an address left with `"show": true`, except that the status stays `410 address-closed`, with the pointer in `move`, and without a record to anybody else. The person's own lookup gets the last record and its proof next to the pointer ([section 9.3](#93-look-up-an-address)). `"show": false` takes the pointer away. The pointer is deleted when the address is served again, or 90 days after the closure.
 
 ### 6.9. Deleting the address
 
@@ -714,9 +800,19 @@ A person can delete the address at any time, without giving a reason and without
    }
    ```
 
-2. The address stays in use for 7 more days. The post office answers `202` with `{ "at": uint }`, the time of the deletion, and sends the owner's other devices an inbox item of kind `address` with `"deletes_at"` at once, not at the delivery hour. They show it as prominently as a rebind alert. Someone with a few minutes of access to an unlocked phone can therefore not destroy an address. Any active device cancels the deletion with `POST /v0/address/delete/cancel` (`204`, also when none waits); the other devices then get an item with `"kept": true`. A request while a deletion waits answers its time again and moves nothing. While a rebind is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)) a deletion can be cancelled but not asked for (`409 conflict`), and one that waits does not happen; a rebind that takes effect ends it.
-3. After 7 days the post office deletes the address record and its versions, the devices and prekeys, the settings, the blocks, the push handles, the link between address and account, the addresses the person left with their pointers, and everything it counts under these addresses. Domains the person hosts ([section 5.3](#53-domains-hosted-for-their-owners)) lose their owner: one with addresses of other people is served as before, any other claim is dropped. Envelopes that still wait go back to their senders with reason `closed` ([section 8.4](#84-returns)). Envelopes the person sent that still wait for their recipients keep their sender address and their share of the cache until they are picked up or expire, at most 7 days; one that expires goes back to nobody.
-4. What stays are hashes without which the name could go to someone else: those of the address and its skeleton ([section 4.3](#43-no-reuse)), the hashes in the key transparency tree, and the numbers of addresses issued and of changes made, per hash of the account. For an address registered without an account the numbers of changes go with it. Without the numbers, deleting and registering again would get around the limits.
+2. The address stays in use for 7 more days. The post office answers `202` with a `deletion-response`, which names the time of the deletion, and sends the owner's other devices an inbox item of kind `address` with `"deletes_at"` at once, not at the delivery hour. They show it as prominently as a rebind alert, and a device that does not fetch it gets a notice ([section 11.8](#118-post-office-behaviour)). Someone with a few minutes of access to an unlocked phone can therefore not destroy an address. Any active device cancels the deletion with `POST /v0/address/delete/cancel` (`204`, also when none waits); the other devices then get an item with `"kept": true`. A request while a deletion waits answers its times again and moves nothing. While a rebind is on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)) a deletion can be cancelled but not asked for (`409 conflict`), and one that waits does not happen; a rebind that takes effect ends it.
+
+   ```
+   deletion-response = {
+     "at": uint,                      ; when the address is deleted
+     "place_at": uint                 ; optional, never before "at": when its place comes back to the
+                                      ; account (section 9.1); absent if it holds none
+   }
+   ```
+
+   The client shows `place_at` when it is later than `at`, so that nobody deletes an address in the belief that they can take another one the week after. A report that arrives while the deletion waits still moves an earlier time to 30 days after the request.
+3. After 7 days the post office deletes the address record and its versions, the devices and prekeys, the settings, the blocks, the push handles, the link between address and account, the addresses the person left with their pointers, and everything it counts under these addresses. Domains the person hosts ([section 5.3](#53-domains-hosted-for-their-owners)) lose their owner: one with addresses of other people is served as before, and one of them may claim it (section 5.3), any other claim is dropped. Envelopes that still wait go back to their senders with reason `closed` ([section 8.4](#84-returns)). Envelopes the person sent that still wait for their recipients keep their sender address and their share of the cache until they are picked up or expire, at most 7 days; one that expires goes back to nobody.
+4. What stays are hashes without which the name could go to someone else: those of the address and its skeleton ([section 4.3](#43-no-reuse)) and those in the key transparency tree. For the limits, the hash of the account keeps the times of its changes and of this deletion with the time its place comes back, each for at most 365 days, and none of them with an address. Without them, deleting and registering again would get around the limits. For an address registered without an account the times of its changes go with it.
 
 The address is never issued again. Lookups, prekey claims and envelopes for it, and for every address the person left, are answered `410 address-closed`: the post office finds the hash of an issued name without an address. They are never answered `no-such-address`, so no letter goes out as ordinary email instead.
 
@@ -731,10 +827,11 @@ letter = {
   "from": tstr,                      ; sender address
   ? "name": tstr,                    ; the writer's name, for display only; type "letter" only (section 7.1.1)
   "to": tstr,                        ; exactly one recipient address
-  "written": uint,                   ; Unix time, rounded to the minute
+  "written": uint,                   ; Unix time, rounded to the minute: when the person wrote it, however long ago
   "body": tstr,                      ; UTF-8 plain text
   "photos": [* photo],
   ? "format": [+ span],              ; type "letter" only: bold, italic, lists (section 7.1.2)
+  ? "earlier": [1*8 bstr .size 16],  ; type "letter" only: earlier envelopes of this letter (section 7.1.3)
   "invite_token": bstr,              ; optional, see 7.5
   ? "written_to": tstr,              ; the service address the writer chose (section 5.4)
   ? "moved_from": tstr,              ; type "move", and only there: the address left (section 6.8)
@@ -750,6 +847,7 @@ photo = {
 - A letter has exactly one recipient and no subject.
 - Clients MUST remove EXIF and all other metadata from photos before sealing.
 - A letter says nothing about whether it is a reply: the post offices decide that from acceptances they issue themselves ([section 13.2](#132-first-letters)), which travel next to the envelope, not in it.
+- `written` may lie far before `accepted` ([section 9.6](#96-receive-envelopes)): a letter leaves when it can ([section 8.4](#84-returns)). A reader never refuses or hides a letter for it.
 - A letter of type `move` has an empty `body`, no `photos` and none of the other optional fields. Clients discard one that breaks this rule, and any other letter that has `moved_from`.
 - Old email is not a letter. A post office seals it as a separate object ([section 12.5](#125-sealing)).
 - A client keeps a letter as the sender signed it, the bytes of `signed-letter`, fields it does not know included ([section 3.2](#32-encoding)), and shows what it knows of it. A later version adds to letters only what a reader may leave out without missing what the writer wrote, such as a hint for display; anything else comes with a new `type`.
@@ -799,6 +897,22 @@ span = [
 
 **Reading.** A reader ignores each span that breaks a rule or names a style it does not know, and shows the letter with the rest, so a span the writer's client got wrong never costs the letter. A span that is not an array of exactly two unsigned integers and a text string breaks a rule too, and a `format` that is not an array is read as no formatting. Of list spans that break no other rule and overlap or touch, a reader keeps the one that starts first, and of those that start at the same position the one that comes first in `format`: it takes them in that order and ignores each that overlaps or touches one it has kept, so that every reader shows the same lists. Spans of one text style that overlap or touch break no rule a reader checks: it shows each of them. A letter with more than 4096 spans, those a reader ignores included, is shown without formatting. A letter of type `move` or `device-setup` that carries `format`, whatever its value, is discarded, like one that carries `name`. Later versions may add styles; readers ignore those they do not know.
 
+#### 7.1.3. Earlier envelopes
+
+A letter that waits for long is sealed anew ([section 8.4](#84-returns)). The envelope left behind may have been accepted all the same, if the device sent it and got no answer. The new letter then names it, so that the recipient reads the letter once.
+
+**Writing.** `earlier` holds the `envelope_id`s of envelopes of this same letter that the writer left behind and that may have been accepted, the newest last, at most 8: of more, the newest. A writer MAY put it in a letter of type `letter`, and in no other type. It MUST NOT name an envelope of another letter, and leaves the field out when there is nothing to name.
+
+**Reading.** A reader remembers as **seen** the pair of the identity key that signed a letter and its `envelope_id`, for each envelope that passed every check of [section 7.3](#73-opening).
+
+- A letter that names in `earlier` an envelope seen from the same identity key is a duplicate. The reader discards it silently and acknowledges it, like any duplicate.
+- A reader that keeps the letter remembers the envelopes in `earlier` as seen from that identity key. So if the first envelope comes after the second, the first is the duplicate.
+- An id counts only together with the identity key that signed the letter naming it. Otherwise anyone who learned the id of an envelope could name it and make the reader drop somebody else's letter.
+
+Any other `earlier` than an array of 1 to 8 byte strings of 16 bytes is read as absent. A letter of type `move` or `device-setup` that carries `earlier`, whatever its value, is discarded, like one that carries `name`. A reader that does not know the field shows the letter twice and misses nothing.
+
+What the owner's other devices do with the second letter is in [SYNC.md, section 6.1](SYNC.md#61-letters).
+
 ### 7.2. Sealing
 
 The sender's device:
@@ -836,7 +950,7 @@ The sender's device:
 
 The content is encrypted once. Each additional device adds only one sealed key of about 1.2 KB.
 
-`envelope_id` is random and new for every envelope, including a letter sent again after a `lost` return ([section 8.4](#84-returns)). A retry sends the same envelope again, byte for byte ([section 8.2](#82-storing-an-envelope)); a letter sealed anew is a new envelope with a new `envelope_id`. A post office names an envelope by its recipient and its id, so an id used again for someone else never touches what it holds for this recipient ([section 13.3](#133-reports)), and the recipient's devices discard an id they have seen ([section 7.3](#73-opening)).
+`envelope_id` is random and new for every envelope, including one of a letter sealed anew, after a `lost` return or because its envelope grew too old ([section 8.4](#84-returns)). A retry sends the same envelope again, byte for byte ([section 8.2](#82-storing-an-envelope)); a letter sealed anew is a new envelope with a new `envelope_id`. A post office names an envelope by its recipient and its id, so an id used again for someone else never touches what it holds for this recipient ([section 13.3](#133-reports)), and the recipient's devices discard an id they have seen ([section 7.3](#73-opening)).
 
 The sender's address, certificate and signature are inside the ciphertext. The outer envelope carries only the recipient and the envelope id. Nobody changes an envelope on its way: the recipient's devices get the bytes the sender's device posted, so their SHA-256 names the envelope at every post office. What else travels with it goes next to it: the acceptances of a reply ([section 9.5](#95-send-an-envelope)) and what the sending post office says about it ([section 10.2](#102-deliver-an-envelope)), where it also vouches for the sender.
 
@@ -849,10 +963,10 @@ The recipient's device opens an envelope of kind `old-email` as described in [se
 3. Checks that:
    - `letter.to` is its own address, or one it left ([section 6.8](#68-changing-the-address)) for a letter sealed before the change;
    - `letter.from` is exactly the `address` of the sender certificate (both normalised, [section 4.1](#41-syntax));
-   - `envelope_id` has not been seen before;
+   - `envelope_id` has not been seen before, nor an envelope that the letter names in `earlier` ([section 7.1.3](#713-earlier-envelopes));
    - the sender's device was active when the letter arrived: the `active_from` of the sender certificate is at most 10 minutes after the `accepted` of the item ([section 9.6](#96-receive-envelopes)), or, in an item without `accepted`, after the time the device received it.
 
-   A letter that fails any of these, a duplicate included, is discarded silently.
+   A letter that fails any of these, a duplicate included, is discarded silently. Only a letter that passes all of them counts as seen.
 4. Applies trust on first use: if the sender's identity key differs from the one remembered for that address, the client MUST show a prominent warning. If the client holds a verified record of the sender, it treats a certificate whose `device_id` is revoked in it, or stands for another device there ([section 6.4](#64-address-record)), the same way.
 
 The time that counts for the sender's device is the one of the recipient's post office, which stamps `accepted` when it stores the letter: the sender's post office could date a letter as it liked. The 10 minutes are the 5 minutes the sender's post office allows for the device's clock and the 5 minutes by which the two post offices' clocks may differ ([section 9.2](#92-authentication)). This check covers the letters of honest apps, which carry the certificate the post office holds ([section 6.5](#65-adding-a-device)). It does not prove when a device became active: the certificate is signed by the identity key, which a waiting device holds too, so such a device can sign itself one that is active at once, and a sender's post office that takes its letters gets them read. Against that, the owner is protected where the new device shows, on their other devices and in key transparency, until they revoke it ([section 6.5](#65-adding-a-device)).
@@ -905,7 +1019,7 @@ For everything about letters clients talk only to their own post office. It make
 When an envelope arrives at the recipient's post office:
 
 1. The post office stores every envelope in the cache and answers only then, the same way for every sender, whether or not a device of the recipient is connected and whether or not the recipient blocks the sender: it checks the envelope against the shares of its sender and the sender's domain ([section 13.4](#134-cache-fairness)), writes it to stable storage, charges it to those shares for its 7 days and answers 202. An accepted envelope survives a crash or a power loss. Neither the status of the answer nor its timing depends on the recipient's devices, so they never show whether the recipient is online.
-2. Once the envelope is stored, the post office offers it at once to devices that hold an open stream ([section 9.6](#96-receive-envelopes)) and wakes the others with an empty push signal ([section 11.8](#118-post-office-behaviour)). The sender's answer does not wait for this: it waits for its step (below).
+2. Once the envelope is stored, the post office offers it at once to devices that hold an open stream ([section 9.6](#96-receive-envelopes)) and wakes the others with an empty push signal ([section 11.8](#118-post-office-behaviour)). The sender's answer does not wait for this: it waits for its step (below). When no device has acknowledged the envelope for 24 hours, the devices get one notice that the person sees ([section 11.8](#118-post-office-behaviour)), of which the sender learns nothing.
 3. An envelope from a sender the recipient blocks ([section 9.8](#98-block-and-report)) takes the same steps up to the answer, and is then deleted without a return.
 4. A sender that did not get the answer sends the same envelope again, byte for byte. The post office remembers every envelope it accepted, and every envelope of its own senders that another post office accepted, until the envelope's charges end ([section 13.4](#134-cache-fairness)), by a keyed hash of the sender and the SHA-256 of the envelope's encoding alone.
 
@@ -974,10 +1088,36 @@ return-notice = {
 |---|---|---|
 | `expired` | No device picked the envelope up within 7 days. | Moves its copy of the letter to Returned. |
 | `rejected` | The recipient's post office refused the envelope. | Moves its copy to Returned. |
-| `lost` | The recipient's post office could not keep the envelope ([sections 8.2](#82-storing-an-envelope) and [8.3](#83-bounded-cache-and-backpressure)). | Sends the letter again automatically, sealed anew for the recipient's current devices, in an envelope with a new `envelope_id` ([section 7.2](#72-sealing)). If that does not succeed within 7 days of the first sending, it moves the copy to Returned. |
+| `lost` | The recipient's post office could not keep the envelope ([sections 8.2](#82-storing-an-envelope) and [8.3](#83-bounded-cache-and-backpressure)). | Sends the letter again automatically, sealed anew for the recipient's current devices, in an envelope with a new `envelope_id` ([section 7.2](#72-sealing)). It goes on trying for 7 days from the first time an envelope of the letter was accepted, and then moves the copy to Returned. |
 | `closed` | The address was closed while the envelope waited ([section 5.3](#53-domains-hosted-for-their-owners)). | Moves its copy to Returned, like any return, and shows the contact as closed. |
 
 The sender's app shows a returned letter at its next delivery hour. A return carries no content. The sender's post office passes it to the sender's devices.
+
+**A letter not accepted yet.** The 7 days run from the moment the post office accepts the envelope, never from when the letter was written. A letter that no post office has accepted, because the app was closed or there was no connection, waits on the device without a time limit and leaves when it can, also a month later.
+
+- **An envelope that grew too old.** The device keeps the time at which it claimed the prekeys. It sends an envelope for at most 6 days from then, which leaves a day to the bound of [section 6.3](#63-prekeys). After that it leaves the envelope behind and seals the letter anew, with new prekeys and a new `envelope_id`. `written` stays.
+- **It may have arrived.** An envelope was not accepted if every try of it was answered with a 4xx or 503 and a code of the protocol other than `office-down`. After any other outcome (no answer, `office-down`, another 5xx, an answer without the protocol's error body) it may have been.
+  - Before the device seals such a letter anew, it reads its inbox to the end, in the same run of the app. A return for the envelope left behind shows that the letter was accepted and settles it by the table above.
+  - The new letter names the envelope in `earlier` ([section 7.1.3](#713-earlier-envelopes)).
+  - Once the new envelope is sealed, a return for one left behind says nothing about the letter any more.
+- **It comes back** without having been accepted in two cases only:
+  - on an answer that settles it: `no-such-address`, `no-post-office` for a domain the client knows nothing of ([section 5.2](#52-is-this-address-secure)), `address-closed`, `too-large`, or the person's refusal of a changed key;
+  - after 7 counted days on which the reason lay with the recipient (below). Otherwise the person would never learn that the letter cannot arrive.
+- If an envelope that may have arrived can no longer be sent and the device's own post office does not come back, the client SHOULD let the person take the letter back to Drafts, and say that it may have arrived.
+
+**Counted days.** A client SHOULD keep a count and the time of the last counted try, and nothing else. A try counts if at least 24 hours have passed since the last one that counted, the device's own post office answered it, and the reason lies with the recipient. The seventh brings the letter back. The count starts at 0 again when the letter goes a new way: the person accepted another key, or the recipient moved.
+
+| Counts | Does not count |
+|---|---|
+| `office-down` with status 502: the other post office ([section 9.2](#92-authentication)) | `office-down` with status 503: the device's own |
+| `no-prekeys`, and a claim without a usable prekey for any device | no connection, or no answer |
+| `stale-record` for the letter just sealed anew | an answer without the protocol's error body, whatever its status: it comes from something in front of the device's own post office |
+| a record, a proof or a prekey that does not verify | a proof that fails because the device's own clock is wrong ([section 16.8](#168-monitoring-by-the-owner)) |
+| an identity key the letter must not follow, while the person has not decided | the key of a QR code that is still being checked against the address |
+| `no-post-office` for a domain known to have one | `cache-full`, `rate-limited`, `first-letter-limit`, `slow-upload`, and any other 5xx but `no-prekeys` |
+| `bad-request` for the envelope, and any other 4xx with a code of the protocol, codes the client does not know included | `unauthorized`, `device-waiting`, and `forbidden` while the client knows that the domain of its own address is not served |
+
+A day on which the app was closed has no try, so it does not count.
 
 **The hidden copy.** The device that sent a letter keeps a hidden copy of it. It MUST keep the copy for at least 16 days after its post office answered that the letter was accepted, and MUST NOT delete it before a later fetch of its inbox to the end. Such a fetch:
 
@@ -1032,7 +1172,8 @@ Registration creates the address, the first device certificate, the signed addre
 
 ```
 register-request = {
-  "record": address-record,          ; version 1, exactly one device, active from the post office's now, nothing revoked
+  "record": address-record,          ; version 1, exactly one device, active from the post office's now, nothing revoked;
+                                     ; for an address the person takes back, the one after its last (section 6.8)
   "prekeys": [* prekey],             ; of that device: at most 10 one-time prekeys and one last-resort prekey
   "challenge": bstr,                 ; attested mode
   "grant": bstr,                     ; for a hosted domain (section 5.3), or the code of the operator's grant of a kept name (below)
@@ -1059,10 +1200,19 @@ attestation = {
   The post office keeps the key's public key and counter from then on, whatever happens to the rest of the request. Later requests carry `"kind": "app-attest-assertion"` with an assertion for the same `clientDataHash`, and the counter MUST grow. A post office may forget a key unused for a long time; an assertion with an unknown key is answered `attestation-failed`, and the app attests a new key.
 - **Play Integrity** (Android). The app makes a standard integrity request with `requestHash` = binding nonce. The post office decodes the token with Google's API and checks the package name, the request hash, a verdict at most 10 minutes old, that Google Play recognises the app and every signing certificate, and `MEETS_DEVICE_INTEGRITY` (`MEETS_STRONG_INTEGRITY` alone is not enough: on Android 12 and lower it does not include device integrity). A verdict whose `recentDeviceActivity` is `LEVEL_4` (more than 50 integrity requests by the app on that device in the last hour) is refused: the app asks for a token only to register or rebind an address, so that many requests come from automation, not from a person.
 
-**Accounts.** The post office stores only HMAC-SHA-256 of the provider and the stable account identifier (`sub`) under a secret key of its own, never the identifier, the e-mail or the name. It counts the addresses ever issued to an account; a deleted address does not give its place back. The DearPost post office issues at most 3 addresses per account. A change of an address ([section 6.8](#68-changing-the-address)) counts separately, at most 3 per account there, and a change to a new name on a domain the person hosts there apart from those, at most 10 per account.
+**Accounts.** The post office stores only HMAC-SHA-256 of the provider and the stable account identifier (`sub`) under a secret key of its own, never the identifier, the e-mail or the name. It counts the addresses an account holds. A post office MAY limit them, but SHOULD NOT refuse an account for good. At the DearPost post office an account has 3 **places**:
 
-**Devices.** A post office MAY limit registrations per device without learning who the person is: two DeviceCheck bits on iOS and the three device recall bits of Play Integrity on Android count the device's registrations within a year, across reinstalls and accounts.
+- An address in use holds a place, also while its deletion waits.
+- A deleted address holds its place for a while longer, because its name is used up for good. The place comes back 7 days after the request for the first 3 deletions, which is when the address is deleted, 30 days after it for the next 3, and 365 days after it for any further one, counting the deletions of the last 365 days. If reports about the person still count ([section 13.3](#133-reports)), it comes back 30 days after the request at the earliest. The answer to the deletion says when ([section 6.9](#69-deleting-the-address)).
+- An address left for another post office gives its place back by the same steps, counted from the day the person left.
+- Addresses on a domain hosted for a person who registered with the same account ([section 5.3](#53-domains-hosted-for-their-owners)) have 10 places of their own, with the same steps. They hold none of the others and do not count for the device. An address keeps the kind of place it was registered with when it changes.
+- A change of an address ([section 6.8](#68-changing-the-address)) takes no place and has limits of its own.
 
+Without a free place the answer is `403 account-limit`. Its `until` is when the next place comes back. Without `until`, addresses in use hold every place: the person deletes one or registers at another post office, and the client says so.
+
+**Devices.** A post office MAY limit registrations per device without learning who the person is: two DeviceCheck bits on iOS and the three device recall bits of Play Integrity on Android count the device's registrations within a window, across reinstalls and accounts.
+
+- Apple and Google tell only the month (UTC) in which a count was written last. The post office reads it as the first day of that month. The count is over when the window has passed since then, but not before that month ends: otherwise a device could register without limit on the last days of a long month. The DearPost post office uses 30 days, so a device waits until its month is over, for a count written in February until 2 or 3 March, and at most 31 days, after a registration on the first of a month of 31 days. `403 device-limit` names the time in `until`.
 - The new count is written only after the address is created, so a refused or failed request never uses up the device's allowance. Writing it is best effort: if Apple or Google do not answer, the address stays.
 - Device recall is open only to eligible apps ([Google's documentation](https://developer.android.com/google/play/integrity/device-recall)) and is evaluated only for devices Play can identify, with a Play-licensed account. A verdict without recall, or with recall not evaluated (`"values": {}`), is not limited per device; such a token cannot be used to write recall, and the post office counts these registrations only in aggregate. On Android, protection against device farms thus rests on the account limit, device integrity and recent device activity.
 - The count is read before the address is created. On iOS the bits are read again just before the new count is written, and the post office writes one more than the highest count it saw; Play recall comes only inside the token and cannot be read again.
@@ -1076,9 +1226,11 @@ A post office limits how many names it refuses one account: past the limit, ever
 
 **Kept names.** The person a name is kept for registers it with the operator's **grant**: a one-time code of 16 random bytes for exactly one address on one of the post office's own domains, valid for a time the operator sets (the DearPost post office: 10 minutes unless the operator gives another, at most 7 days), so the operator makes it when the person is ready to register. The request carries the code in `"grant"`; a request for that address without it, or with another code, is answered as before (`409 name-taken`; at a `closed` post office `403 forbidden`), and the registration uses the grant up, whether or not the name was kept.
 
-At a `closed` post office the operator may grant any name, kept or not, and the grant is the only way in (above); the name must still be free. The public name rules and every limit still apply, except that the operator may grant a name reserved only for the post office's own service, such as `postoffice`, to have an address that answers its service addresses ([section 5.4](#54-service-addresses)); a request for such a name with a grant is checked like one for a kept name. A name of mail operations, a service name of section 5.4, a test or example name, the project's name or a slur is never granted. A new grant of a name voids the code before it.
+At a `closed` post office the operator may grant any name, kept or not, and the grant is the only way in (above); the name must still be free, or be of an address whose person left for another post office and comes back to it ([section 6.8](#68-changing-the-address)). The public name rules and every limit still apply, except that the operator may grant a name reserved only for the post office's own service, such as `postoffice`, to have an address that answers its service addresses ([section 5.4](#54-service-addresses)); a request for such a name with a grant is checked like one for a kept name. A name of mail operations, a service name of section 5.4, a test or example name, the project's name or a slur is never granted. A new grant of a name voids the code before it.
 
-The post office keeps only keyed hashes of the address and of the code. The operator gives the person a link that opens the app: `https://dearpost.app/register#name=<address>&grant=<code>`, the address percent-encoded and the code in unpadded base64url, both in the fragment, which a browser never sends to a web server, so neither appears in a server's log. A post office with an app of its own uses that app's link.
+**Beyond the limits.** The operator may make a grant that also passes the limits of the account and the device, for a person whose case the limits did not foresee. The registration with it checks and uses neither the places of the account nor the count of the device, and its address holds no place. Everything else stays: the sign-in, the attestation, the name rules and the limit on refused names. Nothing on the wire tells such a grant from another.
+
+The post office keeps only keyed hashes of the address and of the code, and whether the grant passes the limits. The operator gives the person a link that opens the app: `https://dearpost.app/register#name=<address>&grant=<code>`, the address percent-encoded and the code in unpadded base64url, both in the fragment, which a browser never sends to a web server, so neither appears in a server's log. A post office with an app of its own uses that app's link.
 
 **Retries.** The app keeps the exact bytes of a register request until the post office answers it, with the address or a refusal, and after a lost answer sends those bytes again, never a request built anew: ML-DSA signatures are randomized, so a request built again is other bytes. The same bytes create nothing new, add no prekeys and are answered `201` again, however late and even while registration is closed: the post office compares the record with the one it holds before any check that depends on the time (the expiry of the prekeys, `active_from`, the challenge) or on its settings, so an app never reads a refusal for an address that exists and drops its keys.
 
@@ -1103,9 +1255,10 @@ An app answered `409 name-taken`, `403 account-limit`, `403 device-limit` or `40
 | 403 | `challenge-expired` | The challenge is missing, expired or used. Fetch a new one. |
 | 403 | `request-expired` | The device's `active_from` is more than 15 minutes old. The request created nothing, and no copy of it ever will. Build the request again with `active_from` from `time`, the post office's time. |
 | 403 | `attestation-failed` | The attestation or the sign-in token is not valid. |
-| 403 | `account-limit` | The account has used up its addresses. |
-| 403 | `device-limit` | The device has used up its registrations. |
+| 403 | `account-limit` | The account has no free place. `until` says when one comes back; without it, addresses in use hold them all. |
+| 403 | `device-limit` | The device has used up its registrations. `until` says when it may register again. |
 | 409 | `name-taken`, `name-reserved` | Choose another name. |
+| 409 | `conflict` | The device still belongs to an address the person left here in the last 7 days, or the last record of the address taken back changed ([section 6.8](#68-changing-the-address)). |
 | 429 | `rate-limited` | Too many requests from the network, or too many names refused to the account. `Retry-After` says when to retry. |
 | 503 | `unavailable` | Apple or Google did not answer, the post office is starting, it could not store the address in time, or the request is in its last minute (above). Send the same bytes again after `Retry-After`. |
 
@@ -1165,20 +1318,25 @@ error-response = {
   "error": tstr,
   "message": tstr,                   ; optional
   "move": move-pointer,              ; with address-moved; optional with address-closed (section 6.8)
-  "record": address-record,          ; with address-moved: the last record of the address left
+  "record": address-record,          ; with address-moved: the last record of the address left; with
+                                     ; address-closed only for the person's own requests (sections 5.3 and 9.3)
   "time": uint,                      ; optional, with request-expired: the post office's time (section 9.1)
-  "kt_proof": kt-proof,              ; with no-such-address and address-moved (section 16.7)
+  "until": uint,                     ; optional, with account-limit, device-limit and change-limit:
+                                     ; from when the same request passes
+  "kt_proof": kt-proof,              ; with no-such-address and address-moved, and beside record (section 16.7)
   "active_from": uint                ; with device-waiting: the device's active_from in the record (section 6.5)
 }
 ```
 
-`kt_proof` is present with `no-such-address`, where it proves that there is no such address, and with `address-moved`, where it proves `record`, and only there ([section 16.7](#167-proofs-for-senders)).
+`kt_proof` is present with `no-such-address`, where it proves that there is no such address, with `address-moved`, where it proves `record`, and with `address-closed` where that carries `record`, and only there ([section 16.7](#167-proofs-for-senders)).
+
+`until` is a Unix time. A limit is never a dead end: the client shows the day, and without `until` the way on that is open now ([section 9.1](#91-registration)). A client that does not know the field ignores it ([section 3.2](#32-encoding)) and shows the refusal alone.
 
 | `error` | Meaning |
 |---|---|
 | `no-such-address` | The post office exists and has no such address: ordinary email. |
 | `no-post-office` | The domain has no post office: ordinary email, unless the client knows the domain to have one ([section 5.2](#52-is-this-address-secure)). |
-| `office-down` | The post office exists but does not answer. Never fall back to ordinary email. |
+| `office-down` | The post office exists but does not answer. 502: the other post office. 503: the device's own (below). Never fall back to ordinary email. |
 | `cache-full` | 503 with `Retry-After`: the recipient's cache, or the sender's share of it, is full ([section 8.3](#83-bounded-cache-and-backpressure)). |
 | `too-large` | 413: the envelope is over the limit ([section 7.4](#74-maximum-size)) or can never fit into the recipient's cache. Do not retry. |
 | `rate-limited` | 429 with `Retry-After`. |
@@ -1188,7 +1346,7 @@ error-response = {
 | `stale-record` | 409: the envelope is sealed only for devices that are no longer active, for example the devices a rebind retired. Fetch the record and prekeys again and seal again at once. |
 | `unavailable` | A service the post office relies on (Apple, Google) does not answer, or it could not store a registration in time ([section 9.1](#91-registration)). 503 with `Retry-After`. Never fall back to ordinary email. |
 | `address-moved` | 410: the person has another address now; `move` names it ([section 6.8](#68-changing-the-address)). The client checks it, and sends the letter there. |
-| `change-limit` | 403: the account has used up its changes of address to a new name, or those on the person's own domains, which count apart ([section 6.8](#68-changing-the-address)). |
+| `change-limit` | 403: the account has used up its changes of address to a new name, or those on the person's own domains, which count apart ([section 6.8](#68-changing-the-address)). `until` says when the next ones come. |
 | `device-waiting` | 403: the device is not active yet and may not act for the address ([section 6.5](#65-adding-a-device)). `active_from` says from when it may, unless another device confirms it sooner. A letter stays on the device and leaves then. |
 | `address-closed` | 410: the address was closed when its domain passed to another owner, and is served again if the domain passes back ([section 5.3](#53-domains-hosted-for-their-owners)); or the person left it without a pointer, or deleted it (sections [6.8](#68-changing-the-address) and [6.9](#69-deleting-the-address)). The answer does not say which. Clients ask again at the next send. Never fall back to ordinary email on your own: the letter goes to Returned with reason `closed`, and `move` may lead to the owner's new address ([section 6.8](#68-changing-the-address)). |
 | `challenge-expired`, `request-expired`, `attestation-failed`, `account-limit`, `device-limit` | Registration and rebind ([section 9.1](#91-registration)). |
@@ -1196,9 +1354,17 @@ error-response = {
 | `push-unavailable` | The post office cannot reach the push gateway right now ([section 9.7](#97-device-management)). 503 with `Retry-After`. |
 | `not-found` | 404: the upload or item does not exist, or no longer ([sections 9.5](#95-send-an-envelope) and [9.6](#96-receive-envelopes)). |
 | `conflict` | 409: an upload part at another offset than the one the post office holds, or while another request writes the upload (then with `Retry-After`). Also a record version that does not follow the current one. An envelope is never answered 409 `conflict`: a reused envelope id is a retry or another recipient's envelope ([section 8.2](#82-storing-an-envelope)). |
-| `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is. |
+| `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is, except a letter, whose tries are counted ([section 8.4](#84-returns)). |
 | `unauthorized`, `forbidden`, `name-taken`, `name-reserved` | As named. |
 | `kt-unavailable`, `kt-behind`, `kt-fork`, `kt-rejected` | Key transparency, [section 16.12](#1612-generations-endpoints-and-errors). |
+
+**Whose trouble it is.** A client counts days against the recipient only when the recipient's side is at fault ([section 8.4](#84-returns)), so a post office that passes a request on tells the two apart:
+
+- Every failure of the other post office is `502 office-down`: no connection, no answer in time, no valid descriptor, a domain key that waits ([section 5.1](#51-finding-a-post-office)), an answer that is too large, does not verify or lacks the protocol's error body, a 5xx with `internal`, and a 503 with `office-down` of its own. `Retry-After` is passed on if the other post office sent one.
+- Its own trouble is `503 office-down` with `Retry-After`, never 502: its database or disk, too many calls under way ([section 10.1](#101-request-signing)), a restart.
+- What the other post office refuses with any other code, such as `no-prekeys`, `cache-full` or `rate-limited`, is passed on with its status and `Retry-After`.
+
+Clients otherwise go by the code, not by the status.
 
 Registration and record updates may also be refused by the key transparency log with `rate-limited` or `office-down`, both with `Retry-After` ([section 16.6](#166-pending-bindings)); nothing is stored then.
 
@@ -1216,9 +1382,9 @@ A client that holds acceptances from the address ([section 13.2](#132-first-lett
 
 Lookups and prekey claims count the distinct addresses a person asks for ([section 13.5](#135-prekey-claims)).
 
-**Own lookup with the identity key.** A person who lost every device, or a computer that is not in the record yet ([SYNC.md section 4.8](SYNC.md#48-adding-a-computer)), looks the address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, `410 address-moved` for an address the person left, shown or not ([section 6.8](#68-changing-the-address)), or `410 address-closed` with `move` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)).
+**Own lookup with the identity key.** A person who lost every device, or a computer that is not in the record yet ([SYNC.md section 4.8](SYNC.md#48-adding-a-computer)), looks the address up with `GET /v0/address/{address}` signed by its identity key ([section 9.2](#92-authentication)), and takes `kt_since` as above. The post office checks the signature with the `identity_key` of the address's current record, or, while a rebind is on hold, with the `identity_key` of its `rebind.previous`, and answers as to a lookup by one of its devices: the `lookup-response` with its proof, `410 address-moved` for an address the person left, shown or not ([section 6.8](#68-changing-the-address)), or `410 address-closed` for a closed address ([section 5.3](#53-domains-hosted-for-their-owners)), with `move` if it has a pointer, and with its last record in `record` and the proof of it in `kt_proof`: the change to another address starts from it ([section 6.8](#68-changing-the-address)). Its own devices get the same, and nobody else the record. All of this holds also while the hosted domain of the address is suspended, for the devices of the address and for its identity key ([section 5.3](#53-domains-hosted-for-their-owners)).
 
-Any other such request (a signature that does not verify, an address that does not exist or that the post office does not serve, a `DearPost-Identity` other than the address of the path, a time out of range or a nonce seen before) is answered exactly as a lookup without a signature: `401 unauthorized`, with the same body and headers. An address of a domain the post office serves costs one read of a record and one signature check whether it exists or not. So the request tells nobody but the holder of the identity key whether an address exists.
+Any other such request (a signature that does not verify, an address that does not exist at the post office, a `DearPost-Identity` other than the address of the path, a time out of range or a nonce seen before) is answered exactly as a lookup without a signature: `401 unauthorized`, with the same body and headers. Every address costs one read of a record and one signature check, whether it exists or not. So the request tells nobody but the holder of the identity key whether an address exists.
 
 During a rebind hold the answer is the current record, which carries the rebind, so that the owner of the old identity sees it and can cancel it ([section 6.7](#67-losing-everything-and-rebinding-an-address)); the new identity's device reads the record as a device.
 
@@ -1238,7 +1404,7 @@ A device that has no prekey at the moment is left out. The sender seals for the 
 
 The body is empty or `claim-request = { "acceptances": [* acceptance] }` (at most 2) with the acceptances the client holds from the address. A claim with a valid one comes from someone the owner wrote to: it gets one-time prekeys from a reserve that other claims cannot reach ([section 13.5](#135-prekey-claims)).
 
-Repeated claims for the same recipient without a letter wait longer each time ([section 13.5](#135-prekey-claims)). For an address at another post office, the sender's post office names the writer in the claim and passes the acceptances on ([section 10.3](#103-look-up-and-claim-prekeys)).
+Repeated claims for the same recipient without a letter wait longer each time ([section 13.5](#135-prekey-claims)). For an address at another post office, the sender's post office names the writer in the claim and passes the acceptances on ([section 10.3](#103-look-up-and-claim-prekeys)). It answers for that post office's failures as [section 9.2](#92-authentication) says.
 
 ### 9.5. Send an envelope
 
@@ -1248,13 +1414,15 @@ Repeated claims for the same recipient without a letter wait longer each time ([
 |---|---|
 | 202 | Accepted by the sender's post office. Also the answer to a retry of an envelope already accepted, before the body is read and one step after the headers, whatever the shares ([section 8.2](#82-storing-an-envelope)). |
 | 503 + `Retry-After` | `cache-full`: the recipient's cache, or this sender's share of it, is full. Retry after the given time ([section 8.3](#83-bounded-cache-and-backpressure)). |
-| 503 + `Retry-After` | `office-down`: the post office cannot take envelopes right now. Retry after the given time. |
+| 503 + `Retry-After` | `office-down`: the device's own post office cannot take envelopes right now. Retry after the given time. |
+| 502 | `office-down`: the recipient's post office does not answer or cannot take envelopes ([section 9.2](#92-authentication)). Retry later, not before `Retry-After` if there is one. |
+| 503 + `Retry-After` | `no-prekeys`: no device of the recipient is active at the moment (below). Retry after the given time. |
 | 413 | `too-large`: the envelope can never be taken. The letter goes to Returned. |
 | 429 + `Retry-After` | `first-letter-limit`: the sender wrote to many new people today ([section 13.2](#132-first-letters)); or `rate-limited`: too many requests or uploads at once from this address or the client's network. Retry later. |
-| 409 `stale-record` | The envelope has no key for any active device of the recipient. The app claims prekeys again. If the identity key is the one the letter was sealed for, it seals the letter again at once for the current devices and replaces the copy in transit. If the identity key changed ([section 6.7](#67-losing-everything-and-rebinding-an-address)), it MUST NOT seal the letter to the new key on its own: it shows the change and asks the person, and the letter goes to Returned unless they send it again. A second 409 for the same letter is handled like 503: the app keeps the letter in transit, retries later and returns it 7 days after it was written. |
+| 409 `stale-record` | The envelope has no key for any active device of the recipient. The app claims prekeys again. If the identity key is the one the letter was sealed for, it seals the letter again at once for the current devices and replaces the copy in transit. If the identity key changed ([section 6.7](#67-losing-everything-and-rebinding-an-address)), it MUST NOT seal the letter to the new key on its own: it shows the change and asks the person. The letter waits for their decision and comes back if they refuse the key, or after its counted days ([section 8.4](#84-returns)). A second 409 for the letter just sealed anew is a counted try: the app keeps the letter in transit and tries again later. |
 | 410 `address-moved` | The person has another address ([section 6.8](#68-changing-the-address)). The app looks the old address up with its `kt_since`, checks the pointer, seals the letter again for the new address and sends it there. |
 | 410 `address-closed` | The address is closed ([section 9.2](#92-authentication)), perhaps not for good. The letter goes to Returned with reason `closed`; it is never sent as ordinary email without the downgrade warning. |
-| 4xx | Malformed or rejected. |
+| Other 4xx | Malformed or rejected. The letter stays in transit, is tried again later and comes back after its counted days ([section 8.4](#84-returns)). |
 
 The recipient's post office accepts an envelope only if at least one of its keys is for a device that is active now. An address that has no active device at the moment (for example, its only device becomes active tomorrow) answers `503 no-prekeys` with `Retry-After`: there is nothing to seal for yet. `409 stale-record` is only for an envelope sealed for devices that are no longer active while others are. Devices left out of an envelope get the letter from the owner's other devices ([section 8.5](#85-between-the-owners-devices)).
 
@@ -1319,12 +1487,13 @@ stream-message = {
   "ack": ack                         ; "ack", device to office
 }
 inbox-item = {
-  "kind": "envelope" / "return" / "rebind" / "domain" / "address",
+  "kind": "envelope" / "return" / "rebind" / "device" / "domain" / "address",
   "envelope": envelope,              ; kind "envelope", when at most 64 KiB, as the sender's device posted it
   "id": bstr .size 16,               ; kind "envelope": its envelope id
   "size": uint,                      ; kind "envelope": length of its encoding
   "return": return-notice,           ; kind "return"
   "rebind": rebind-alert,            ; kind "rebind", section 6.7
+  "device": device-alert,            ; kind "device", section 6.5
   "domain": domain-alert,            ; kind "domain", section 5.3
   "address": address-notice,         ; kind "address", sections 6.8 and 6.9
   "report_tag": bstr,                ; kind "envelope", on first letters only, section 13.3
@@ -1338,10 +1507,12 @@ address-notice = {
   "deletes_at": uint,                ; the address will be deleted then (section 6.9)
   "kept": bool                       ; the deletion was cancelled
 }                                    ; exactly one of the last four
-ack = { "kind": "envelope" / "return" / "rebind" / "domain" / "address", "id": bstr .size 16 }
+ack = { "kind": "envelope" / "return" / "rebind" / "device" / "domain" / "address", "id": bstr .size 16 }
 ```
 
-Clients MUST skip items of a kind they do not know.
+Clients MUST skip items of a kind they do not know, and read on: the items behind one, and the end of the inbox, count as if it were not there. An item nobody acknowledges leaves when it expires.
+
+A client can tell how long an item has waited by the post office's clock alone: `accepted` against the `DearPost-Time` of the answer ([section 9.2](#92-authentication)). A letter that waited 24 hours shows at once ([SYNC.md, section 6.7](SYNC.md#67-devices-and-settings)).
 
 When the record of the address changes ([section 6.4](#64-address-record)), for example when a device is added, confirmed or revoked, the post office sends a `record` message with the new `version` on every open stream of the address. The message is a hint and is not kept. A device whose record is older looks the address up ([section 9.3](#93-look-up-an-address)) and checks the answer as it checks any lookup; a device that was not connected looks it up when its stream opens. So a new device learns at once that another device confirmed it, and the other devices learn at once of a new device. Clients MUST skip messages of a type they do not know.
 
@@ -1412,8 +1583,16 @@ The `acceptances` of a letter are the post offices' statements that its sender w
     "settings": address-settings,    ; absent while the owner has stored none: the defaults apply
     "old_email_here": bool,          ; this post office receives old email for the address
     "changes_left": uint,            ; changes to a new name still allowed (section 6.8); absent without a limit
+    "changes_next": uint,            ; optional, only while changes_left is 0: when the next ones come
     "own_domain_changes_left": uint, ; of those on a domain the person hosts here, counted apart (section 6.8);
                                      ; absent without a limit
+    "own_domain_changes_next": uint, ; optional, the same for own_domain_changes_left
+    "addresses_left": uint,          ; addresses the person's account may register now (section 9.1); absent
+                                     ; for a person registered without an account
+    "addresses_next": uint,          ; optional, while a place is held by a deleted address, by one left or by
+                                     ; one that waits for its deletion: when the next of them comes back
+    "own_domain_addresses_left": uint, ; the same for addresses on domains hosted here for a person of
+    "own_domain_addresses_next": uint, ; the same account (section 5.3)
     "left": [+ left-address],        ; addresses the person left, newest first; absent if none
     "deletes_at": uint               ; when the address will be deleted; absent if nobody asked (section 6.9)
   }
@@ -1473,7 +1652,7 @@ DearPost-Signature: <base64url(hybrid-signature)>
 
 The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain, and applies its rate limit for the requesting registrable domain (its public suffix and one label more, as in [section 13.4](#134-cache-fairness)) before it reads the body. For a delivery, the domain MUST be the domain of the `from` address.
 
-A post office bounds its own calls to other post offices: the calls in flight to one registrable domain and in all (the reference post office: 16 and 256), and the answers it reads (1 MiB for a lookup, a prekey claim or a delivery, each of which may be answered with an address record and its proof, and 64 KiB for an office descriptor and any other answer), counted in its memory budget as the bytes arrive. A device whose call finds no free slot gets 503 `office-down` with `Retry-After`.
+A post office bounds its own calls to other post offices: the calls in flight to one registrable domain and in all (the reference post office: 16 and 256), and the answers it reads (1 MiB for a lookup, a prekey claim or a delivery, each of which may be answered with an address record and its proof, and 64 KiB for an office descriptor and any other answer), counted in its memory budget as the bytes arrive. A device whose call finds no free slot gets 503 `office-down` with `Retry-After`: the trouble is this post office's own, whichever one the call was for ([section 9.2](#92-authentication)).
 
 A post office keeps a descriptor it fetched of another domain, and fetches it again when it is older than the post office caches it, or, after a signature fails under its key, at most once a minute. While fetches fail (no answer, 5xx, an invalid descriptor), the descriptor held serves for at most 24 hours after it was last fetched, and never past its `valid_until`; after that the domain's requests are refused (`unauthorized`) until a fetch succeeds.
 
@@ -1521,7 +1700,8 @@ The answers are otherwise those of [section 9.5](#95-send-an-envelope):
 - 202 once the envelope is on stable storage ([section 8.2](#82-storing-an-envelope)), and, before the envelope is read and one step after the headers, for a retry of an envelope already accepted, whatever the shares;
 - 503 `cache-full` with `Retry-After` when it does not fit ([section 8.3](#83-bounded-cache-and-backpressure)), 413 `too-large` when it never will;
 - 408 `slow-upload` when the delivery came too slowly, which the sending post office treats as a lost answer;
-- `409 stale-record`, `410 address-moved` and `410 address-closed`, which the sender's post office passes on to the sending device unchanged, body and `Retry-After` included.
+- `409 stale-record`, `410 address-moved` and `410 address-closed`, which the sender's post office passes on to the sending device unchanged, body and `Retry-After` included;
+- a failure of the receiving post office, `office-down` and `internal` included, which the sending post office passes on as `502 office-down` ([section 9.2](#92-authentication)).
 
 A post office that delivers an envelope again after a lost answer sends the same envelope; it is a repeat by its `sha256`, however the delivery around it differs, a new day in the `report_tag` of its `meta` included.
 
@@ -1570,7 +1750,7 @@ Post offices fetch heads of each other's logs for their clients, and witnesses f
 
 ## 11. Push gateway
 
-Only the publisher of a mobile app can send pushes to it: Apple accepts pushes only with the publisher's APNs key, and Google only with its Firebase service account. Post offices are run by anyone, so they cannot wake the app themselves. A **push gateway**, run by the publisher of an app, relays empty "check your mail" signals from any post office to Apple Push Notification service (APNs) and Firebase Cloud Messaging (FCM).
+Only the publisher of a mobile app can send pushes to it: Apple accepts pushes only with the publisher's APNs key, and Google only with its Firebase service account. Post offices are run by anyone, so they cannot wake the app themselves. A **push gateway**, run by the publisher of an app, relays "check your mail" signals from any post office to Apple Push Notification service (APNs) and Firebase Cloud Messaging (FCM). The pushes are empty, except for two fixed notices that a person sees when an app has fetched nothing for long ([section 11.7](#117-platform-delivery)), and that only the post offices of the directory can ask for ([section 11.5](#115-gateway-api)).
 
 ### 11.1. Overview
 
@@ -1579,15 +1759,15 @@ Only the publisher of a mobile app can send pushes to it: Apple accepts pushes o
 3. When the post office stores an item for a device that has a handle, it sends a **signal** for the handle ([section 11.8](#118-post-office-behaviour)). The gateway wakes the device with an empty push ([section 11.7](#117-platform-delivery)).
 4. The app connects to its post office and fetches its items silently. Letters are shown at the user's delivery hour, which never leaves the device.
 
-A signal carries no content, sender, recipient or envelope id, and is the same for every item.
+A signal carries no content, sender, recipient or envelope id, and is the same for every item. It may ask for one of the two notices, whose text the app carries: no post office can make an app show words of its own, and one outside the directory can make it show nothing.
 
 ### 11.2. Who sees what
 
 - A post office sees only handles: opaque strings of one fixed length. It learns neither the push token nor the platform or the app.
-- The gateway sees the token, platform and app of a device, and the domain of the post office that signals it, at the moment of a signal. It never sees addresses, senders, envelope ids or content.
+- The gateway sees the token, platform and app of a device, the domain of the post office that signals it, and whether the signal asks for a notice and which, at the moment of a signal. It never sees addresses, senders, envelope ids or content.
 - Handles of one device issued to different post offices, or at different times, cannot be linked by anyone but the gateway. A handle works only for the post office it was issued to.
-- No post office can learn from the gateway's answers whether another post office woke a device: the push window is kept per post office ([section 11.5](#115-gateway-api)).
-- Apple and Google see that the app is woken and when, as for any app.
+- No post office can learn from the gateway's answers whether another post office woke a device: the push window and the bounds on notices are kept per post office ([section 11.5](#115-gateway-api)).
+- Apple and Google see that the app is woken and when, as for any app. With a notice Apple also sees which of the two it is: that letters have waited for a day, or that there is a security warning. Google sees only that a push is urgent.
 
 ### 11.3. Gateway descriptor
 
@@ -1617,7 +1797,8 @@ push-token = {
   "token": bstr,                      ; see below
   "app": tstr,                        ; APNs topic (bundle id) or Android package name
   "sandbox": bool,                    ; APNs development environment; false for FCM
-  "time": uint                        ; when the device sealed it, Unix time
+  "time": uint,                       ; when the device sealed it, Unix time
+  ? "notice": true                    ; this version of the app has the texts of the notices (section 11.7)
 }
 sealed-push-token = {
   "kem_key_id": uint,                 ; from the descriptor
@@ -1635,6 +1816,7 @@ sealed-push-token = {
   ```
 
   where `domain` is the domain of the device's address in lowercase. The gateway opens the token with the authenticated domain of the post office that forwards it, so a sealed token taken by one post office cannot be registered through another.
+- An app that has the texts of the notices in its languages says so with `notice`. The gateway keeps it in the handle and shows no notice through a handle without it: iOS would show the bare keys instead of the texts. An app that gets the texts with an update therefore registers again at its first start. Any value but `true` is read as absent.
 - The gateway refuses a `time` more than 10 minutes away from its clock, so a post office cannot renew a handle long after the device gave it a sealed token.
 
 The gateway answers with a handle of at most 1024 bytes and its expiry, at most 30 days ahead. Its format is the gateway's own; to everyone else it is opaque. A handle MUST:
@@ -1651,7 +1833,7 @@ master_id = the first 4 bytes of HKDF-SHA256(master, empty salt, "DearPost-v0.1:
 key     = HKDF-SHA256(master, salt, "DearPost-v0.1:push-handle-key" || epoch)
 aad     = "DearPost-v0.1:push-handle" || 0x00 || domain || 0x00 || the first 37 bytes of the handle
 padded  = length (2 bytes, big endian) || cbor(handle-content) || zero bytes, 476 bytes in all
-handle-content = { "platform", "token", "app", "sandbox" as in push-token, "issued": uint, "expires": uint }
+handle-content = { "platform", "token", "app", "sandbox" and ? "notice" as in push-token, "issued": uint, "expires": uint }
 ```
 
 Every handle is 529 bytes. `master_id` names the master secret, so the gateway can tell a handle that another of its master secrets made (an instance started with the wrong secret, [section 11.6](#116-key-schedule)) from a forged or dead one. The device registers again when its push token changes, when the app is reinstalled, and at least once a week while the app runs, so its handle never runs out.
@@ -1661,9 +1843,13 @@ Every handle is 529 bytes. `master_id` names the master secret, so the gateway c
 Every request except the descriptor is signed by a post office as in [section 10.1](#101-request-signing), with its domain in `DearPost-Office`. The gateway finds the post office ([section 5.1](#51-finding-a-post-office)) and checks the signature with its domain key. Bodies are CBOR and errors are `error-response` ([section 9.2](#92-authentication)).
 
 - `POST /v0/register` with `{ "sealed": sealed-push-token }` answers `{ "handle": bstr, "expires": uint }`. 400 `bad-request`: the token is malformed, sealed to a key the gateway does not accept ([section 11.6](#116-key-schedule)), does not open for this post office, or is too old or too new. 403 `forbidden`: the gateway does not serve this platform or app.
-- `POST /v0/signal` with `{ "handles": [1*100 bstr] }` answers `{ "results": [* signal-result] }`, one result per handle, in order:
+- `POST /v0/signal` with a `signal-request` answers `{ "results": [* signal-result] }`, one result per handle, in order:
 
   ```
+  signal-request = {
+    "handles": [1*100 bstr],
+    ? "notice": "letters" / "security"  ; for all handles of the request; any other value: as if absent
+  }
   signal-result = {
     "status": "sent" / "gone" / "later",
     ? "retry_after": uint             ; seconds, with "later"
@@ -1682,7 +1868,23 @@ The reference gateway answers a signal at once and keeps no queue: the post offi
 
 #### Push window
 
-The gateway sends at most one push to a device per post office per window (20 minutes in the reference gateway, so at most three an hour, the most Apple recommends for background pushes). Many letters become one wake-up. The window is kept per post office and device, not per device, so the answers do not tell one post office what another one did. A push that was not sent does not count.
+The gateway sends at most one push to a device per post office per window (20 minutes in the reference gateway, so at most three an hour, the most Apple recommends for background pushes). Many letters become one wake-up. The window is kept per post office and device, not per device, so the answers do not tell one post office what another one did. A push that was not sent does not count. A signal that asks for a notice falls under the window like any other.
+
+#### Notices
+
+Any post office, listed in the post office directory ([section 15](#15-post-office-directory)) or not, may wake its own people's apps: it registers their devices and sends ordinary signals. Only a listed one may ask for a notice, a push that the person sees ([section 11.7](#117-platform-delivery)).
+
+A notice appears in the name of the app, so the gateway, which the publisher of the app runs, decides what a person gets to see:
+
+- **Who.** It shows a notice only if the domain key that verified the request has the `domain_key_fingerprint` of a post office in the directory. The key counts, not the name: a domain hosted for its owner ([section 5.3](#53-domains-hosted-for-their-owners)) is signed for with the domain key of the post office that hosts it, and has that one's notices; whoever takes over a listed domain without its key has none. A post office that changes its domain key has notices under the new key once the directory lists it.
+- **What.** The words are the app's own, and there are only the two notices.
+- **How many.** Per post office and device, at most one `letters` notice in 24 hours and three `security` notices in 24 hours. A notice whose push was not sent does not count.
+
+In every other case, of a post office outside the directory, above the bounds, or for an app without the texts, the signal is an ordinary empty push. The answer to the post office does not say which it was.
+
+The gateway goes by the newest directory it accepted under the rules of [section 15.3](#153-serving-fetching-and-keeping), with the directory keys its operator gave it. It asks for a newer one more often than an app does, about once an hour in the reference gateway, so that a post office taken off the list soon loses its notices. A directory counts until a newer one replaces it, also after it expired and while it cannot be fetched: nobody may miss the warning that someone takes their address because a signature is late. A gateway without a directory shows no notices.
+
+A gateway or a post office of an earlier version ignores the field, and the push is an ordinary one.
 
 #### Dead tokens
 
@@ -1803,14 +2005,31 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 
 - HTTP/2 to APNs with token authentication: an ES256 JWT with the team id as `iss` and the key id as `kid`, reused for 50 minutes (Apple refuses tokens older than an hour and tokens renewed too often).
 - Headers `apns-push-type: background`, `apns-priority: 5`, `apns-topic: <app>`, `apns-expiration` seven days ahead; payload `{"aps":{"content-available":1}}`.
-- Not alert notifications. An alert is shown at once, which breaks the delivery hour. Hiding it needs a notification service extension with Apple's filtering entitlement, which is granted rarely and fails open: if the extension does not finish in time, the alert is shown. An empty alert such as "you have mail" is exactly the instant notification DearPost does not send.
+- Not alert notifications, except for the two notices below. An alert is shown at once, which breaks the delivery hour. Hiding it needs a notification service extension with Apple's filtering entitlement, which is granted rarely and fails open: if the extension does not finish in time, the alert is shown. An alert such as "you have mail" for each letter is exactly the instant notification DearPost does not send.
 - The cost: iOS rations background notifications, holds them in Low Power Mode and does not deliver them to an app the user swiped away. The app therefore also fetches with Background App Refresh and whenever it is opened, and its items wait in the post office for up to 7 days.
+
+**Apple: the two notices.** Someone who swipes the app away would never learn of a letter, nor of an attempt to take their address. For these two cases, and only for them, the gateway sends an alert, if the post office may ask for one ([section 11.5](#115-gateway-api)):
+
+| Notice | `letters` | `security` |
+|---|---|---|
+| When | A letter waited 24 hours and no device fetched it | A security warning waited 25 minutes on this device |
+| `apns-push-type` | `alert` | `alert` |
+| `apns-priority` | 5 | 10 |
+| `apns-collapse-id` | `waiting` | `security` |
+| `interruption-level` | `passive` | `active` |
+| `sound` | none | `default` |
+| `title-loc-key`, `loc-key` | `push.waiting.title`, `push.waiting.body` | `push.security.title`, `push.security.body` |
+
+- `apns-topic` is as above, and `apns-expiration` at most six days ahead: the letter goes back on the seventh. The payload is `{"aps":{"alert":{"title-loc-key":...,"loc-key":...},"interruption-level":...,"content-available":1}}`, with `"sound"` for `security`, and nothing else: no address, no number, no badge.
+- The `letters` notice does not break the delivery hour. After 24 hours every delivery hour of a schedule has passed (but for a night in which the clocks go back, or a trip), so nobody learns of a letter before they asked to. What came is shown at once when the app is opened after it ([SYNC.md, section 6.7](SYNC.md#67-devices-and-settings)): the notice must not promise letters that are not there.
+- Security warnings are not letters and never wait for a delivery hour ([section 6.7](#67-losing-everything-and-rebinding-an-address)).
+- An app that is running does not show a notice: it fetches and shows what it finds. It removes a delivered notice, by its collapse id, once it has shown the letters or its own warning. If nothing it can show has come, it says so.
 
 **Android: FCM data messages.**
 
 - FCM HTTP v1 with an OAuth 2.0 access token obtained with the service account (an RS256 JWT for the scope `https://www.googleapis.com/auth/firebase.messaging`), reused until five minutes before it expires.
 - A data-only message `{"dearpost": "check"}` with `android.priority` `NORMAL`, `ttl` seven days, `collapse_key` `dearpost` and `restricted_package_name` set to the app.
-- Normal, not high priority. High priority is meant for messages that show something to the user at once; Android lowers the priority of apps that use it without showing a notification. A normal message arrives at once when the device is awake and in the next maintenance window when it dozes, in time for a delivery hour. The collapse key keeps one waiting wake-up per device.
+- Normal, not high priority. High priority is meant for messages that show something to the user at once; Android lowers the priority of apps that use it without showing a notification. The one exception is a signal with the notice `security` from a post office of the directory ([section 11.5](#115-gateway-api)): the same message with priority `HIGH`, at which the app fetches the warning and shows it at once. The notice `letters` is an ordinary message, since Android wakes an app that was swiped away. A normal message arrives at once when the device is awake and in the next maintenance window when it dozes, in time for a delivery hour. The collapse key keeps one waiting wake-up per device.
 
 ### 11.8. Post office behaviour
 
@@ -1819,23 +2038,40 @@ The gateway accepts tokens sealed to the previous, current and next epoch's key,
 - A device that holds an open stream gets the item through it. If the item is still not acknowledged a minute later, the connection is probably dead (a phone that fell asleep with its socket open), and the device is signalled.
 - Just before signalling, the post office checks that the device still has items it has not acknowledged, or still needs prekeys. A device that fetched meanwhile is not woken.
 - Waiting signals are kept in a durable outbox with at most one entry per device, written in the same transaction that stores the item, so a crash loses none. An item that arrives while a signal is in flight keeps the entry, and the device is signalled again once the window allows.
-- Signals are sent in requests of at most 100 handles, grouped by gateway and by the domain that signs. `later` moves the entry to the time given. Once an entry has had three unsuccessful attempts in a row (`later` answers, failed requests, 429 or 503), every further `later` waits at least as long as a failure would, growing in the same way, so that a push service outage does not keep a post office signalling every few seconds. A failed request, 429 or 503 is retried with exponential backoff and jitter, from 15 seconds up to 30 minutes. An entry not sent within 24 hours is dropped; the items stay in the cache, and the device gets them at its next fetch.
+- Signals are sent in requests of at most 100 handles, grouped by gateway and by the domain that signs. `later` moves the entry to the time given. Once an entry has had three unsuccessful attempts in a row (`later` answers, failed requests, 429 or 503), every further `later` waits at least as long as a failure would, growing in the same way, so that a push service outage does not keep a post office signalling every few seconds. A failed request, 429 or 503 is retried with exponential backoff and jitter, from 15 seconds up to 30 minutes. An entry not sent within 24 hours is dropped, and one with a notice after 7 days; the items stay in the cache, and the device gets them at its next fetch.
 - A post office forgets a handle when it expires, when the gateway answers `gone`, when the device registers another one or removes it, and when the device leaves the address record.
-- A post office signals only through gateways its operator configured, and registers tokens only with them.
+- A post office signals only through gateways its operator configured, and registers tokens only with them. The reference post office uses `https://push.dearpost.app`, the gateway of the DearPost apps, unless its operator names others or none.
+
+**Notices.** The gateway shows a notice only for a post office of the directory ([section 11.5](#115-gateway-api)). Any other may ask as well: its signal then wakes the app once more, as an ordinary one. A post office asks for a notice in two cases:
+
+- **`letters`**: an envelope, of a letter or old email, has waited 24 hours and no device of the address has acknowledged it. The active devices it waits for are signalled with the notice.
+  - One notice per absence: none while another envelope of the address that was already announced is still not acknowledged. An envelope that comes due meanwhile takes the mark over, so the absence stays announced when older ones expire.
+  - When a device acknowledges an envelope, the older ones that wait for the same device give no notice any more: the device was there and left them, because it cannot open them or fetches them later.
+  - An envelope of a sender the person blocks gives none.
+- **`security`**: a device has not acknowledged a warning 25 minutes after it was stored. The rule: there is a notice only for what the person still has days to stop.
+  - So the warnings are a rebind asked for ([section 6.7](#67-losing-everything-and-rebinding-an-address)), a device added that waits its 24 hours ([section 6.5](#65-adding-a-device)), another owner's claim to the person's domain ([section 5.3](#53-domains-hosted-for-their-owners), event `takeover`) and a deletion of the address asked for ([section 6.9](#69-deleting-the-address), `deletes_at`), also of a closed address.
+  - What has happened gives none: a domain that was suspended, passed on or handed over, an address that was changed or moved, a deletion taken back. Those items are signalled like any other.
+  - The ordinary signal goes at once as for any item. The notice follows once per item, to each device that has not acknowledged it. When the matter is settled first, by a cancel, a confirmation or a revocation, there is none.
+
+The time a notice is due, and the mark that it was given, are kept on the waiting item and leave with it. A post office MUST NOT keep when a person or a device was last there. The mark is on stable storage before the signal goes, so a restart neither loses a notice nor repeats it, and just before every attempt the post office checks that the notice is still true. The work per round is bounded, however many are due at once.
+
+Nothing a sender can observe changes with a notice: not the answers, nor the returns, nor their times ([section 8.2](#82-storing-an-envelope)).
 
 ### 11.9. What a gateway sees and stores
 
 | Data | Seen | Stored |
 |---|---|---|
-| Push token, platform and app of a device | At registration and at each signal | Only inside handles, which post offices hold |
+| Push token, platform and app of a device, and whether the app has the texts of the notices | At registration and at each signal | Only inside handles, which post offices hold |
+| Notices a post office asks for, per device | Yes | Which notice and when, per post office and device, under a keyed hash, in memory for one to two days, bounded |
 | Domain of the post office that signals | Yes | Time of the last push per post office and device, under a keyed hash, in memory for one to two windows; the domain key of each post office whose request verified, and after a change of key up to two previous ones for 7 days, with the descriptor's expiry, the times of its first verified request, of its last request, of the last use of each key and of its key changes within 7 days, and per registrable domain (per name under a private suffix) how many devices and days, up to three, its pushes were accepted for, with the last day counted, bounded, on disk in the reference gateway, dropped after 90 days without a request |
 | Tokens the push service no longer knows, or accepted a push for | Yes | Keyed hash and time, in memory, bounded; keyed hashes of the up to three devices that count for a registrable domain's standing, each counting for one domain only while that domain is known, in memory |
 | Pushes per registrable domain to tokens no push was accepted for | Yes | How many, and how many were invalid, in the current and the previous hour, in memory, bounded |
+| The post office directory, which is public | About once an hour, from its URL | The newest one accepted, on disk |
 | Addresses, senders, envelope ids, letter content | Never | Never |
 | IP addresses | While connected | Never logged; connection counts and rate limits per address and network (IPv4 address and /24, IPv6 /64, /48 and /32), in memory only |
 | Gateway secrets | | Signing key seed and master secret, on disk |
 
-The keyed hashes use a random key per process that is never written down. A restart forgets everything in memory, which costs at most one extra push per device; the post office keys on disk are public keys that anyone can look up, so a gateway that cannot read them starts without them.
+The keyed hashes use a random key per process that is never written down. A restart forgets everything in memory, which costs at most one extra push per device, and lets a post office show notices up to the bound anew; the post office keys on disk are public keys that anyone can look up, so a gateway that cannot read them starts without them.
 
 **Shared resources.** Anyone can connect and name any domain, and anyone with a domain can run a post office. Every resource a gateway shares therefore has a bound per consumer (connecting address or network, registrable domain) in front of any global bound, and a global bound delays only parties that are new or over their share, never post offices within their limits. Tables are capped in memory; a full table drops entries rather than refusing requests.
 
@@ -1861,6 +2097,7 @@ The reference gateway:
 | Sends to a push service | Post offices | A quarter of the slots per registrable domain; waiting, as many as its requests under way carry, at least a quarter | 256, in turn per registrable domain; past 64 held by domains that are not established, established ones first; 2 s wait | `later` |
 | Pushes to tokens never accepted | Post offices, with handles of any token | 10 invalid ones an hour per registrable domain that is not established; one an hour for any domain with more than a fifth invalid | 1,048,576 accepted tokens remembered; 100,000 domains counted | `later`; tokens a push was accepted for are not affected |
 | Push service quotas | Post offices, through the sends | One push per device and post office per window; the signal rate and send share | The sends at once: about 100,000 to 300,000 calls a minute at usual latencies, below FCM's default project quota | `later` with the push service's wait; never an outage, since it may be about one device |
+| Notices | Post offices of the directory | One `letters` and three `security` in 24 hours per post office and device | 1,048,576 | An ordinary empty push instead |
 | Push windows, dead tokens | Post offices | One window per post office and device | 1,048,576 each | One extra push, or one more call to the push service |
 | Circuit breaker per app | Failures of the push service that hold for every device | — | — | `later` for that app until a probe succeeds |
 
@@ -1894,7 +2131,7 @@ address-settings = {
 ```
 
 - Settings are a separate object, not part of the address record. They concern only the owner's own post office, are never shown to other people and change without touching key transparency.
-- A device listed in the address record signs them, so the post office cannot invent them and every device of the owner can check what the post office applies. Settings signed by a device that was revoked later still verify: they stay in force until the owner changes them.
+- A device listed in the address record signs them, so the post office cannot invent them and every device of the owner can check what the post office applies. Settings signed by a device that was revoked later still verify: they stay in force until the owner changes them. Once the record does not list that device any more, because the certificate of a revoked device was dropped ([section 6.6](#66-revoking-a-device)) or the address got a new identity ([section 6.7](#67-losing-everything-and-rebinding-an-address)), nobody can check the signature: a client takes such settings as what the post office applies, and any active device can replace them. It refuses settings whose signer is listed and whose signature does not verify.
 - An address without settings uses the defaults: old email accepted, refusals in English (`"en"`). Clients recommend this default at registration and explain it: a friend's letter from an ordinary address arrives and the friend can be invited from it, while a refused friend gets a notice of non-delivery that people rarely read. They store the language of the device's interface with the first settings and let the person choose another.
 - The settings of a person's address also apply to old email for the addresses the person left and still shows ([section 6.8](#68-changing-the-address)). A change replaces the settings by those it brings, or by the defaults.
 - `language` is lower case, `language[-subtag]...`, with a primary subtag of 2 or 3 letters and at most 35 characters ([RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)).
@@ -2086,7 +2323,14 @@ Defences react to behaviour that people do not show, such as writing to thousand
 
 ### 13.1. Registration
 
-[Section 9.1](#91-registration) makes every new address cost a real device with the genuine app and an Apple or Google account, and caps addresses per account and, optionally, per device. On top of that:
+[Section 9.1](#91-registration) makes every new address cost a real device with the genuine app and an Apple or Google account, and caps addresses per account and, optionally, per device. What the caps take comes back by steps, so that no honest person is locked out, and the steps grow, so that using them up does not pay:
+
+- **Taking names.** A deleted or changed name is never issued again, so each costs a place or a change. At the DearPost post office an account that never pauses gets 3 names at once, 3 more after a week and 3 more a month later, and 9 more by changes, then nothing for a year. The device it uses registers 3 in a month.
+- **Shedding reports.** A change sheds none. Deleting a reported address keeps its place for 30 days, by when a report of an unwanted letter has faded by itself, and the next address starts with the smallest budget of first letters ([section 13.2](#132-first-letters)).
+- **Many accounts on one device.** The count of the device is the same for all of them. It only slows such a person down. What stops them is that every 3 addresses need another Apple or Google account.
+- **An own domain.** Its names are of no use to anyone else, and 10 of its addresses at a time are free of the caps for its owner's account, however many grants the owner makes. Addresses of other accounts there use their own places and count for their devices.
+
+On top of that:
 
 - Challenge, registration and rebind requests are limited per network: IPv4 per address, IPv6 per /64, since one person easily holds a whole /64. Registration and rebinds are also limited per IPv4 /24 and IPv6 /48, and a /48 from which many /64s ask at once counts as one network, so a site cannot spread its requests over its /64s. Nothing is grouped wider than a /24 or a /48, so an attacker cannot lock out a whole provider. Rebinds have a budget of their own, so a flood of registrations from the same /24 or /48 cannot keep someone who lost everything from their address. Challenges are limited per address or /64 only. A post office behind a reverse proxy believes `X-Forwarded-For` only from proxies it trusts. The limit applies before anything else.
 - Before a request is attested, registration tells only whether a public rule refuses the name (`name-reserved`). Whether a name is issued or kept privately is told only to an attested request, in one answer for both, and each account is refused only a few names a day ([section 9.1](#91-registration)). So registration is no way to list addresses, nor the names a post office keeps for people. An `open` post office has no account to count those refusals by, so it MUST NOT keep names for people privately (the DearPost post office refuses to start with them). A `closed` one may: it answers only requests that carry the operator's grant of exactly their address.
@@ -2238,13 +2482,13 @@ This table is complete for the reference post office: everything its database an
 | Envelopes (already end-to-end encrypted) | Yes | In the cache until delivered or expired ([section 8.3](#83-bounded-cache-and-backpressure)) |
 | Unfinished uploads: the sender, the size and the parts received ([section 9.5](#95-send-an-envelope)) | Yes | Until finished, at most 24 hours |
 | Return notices (envelope id, reason, sender address) | Yes | At the recipient's post office until the sender's post office took them, at most until 7 days after the envelope expired (2 days after the notice was made, if that is later), with the time and the failures of the last attempts per sender domain; at the sender's post office until the sender's devices took them, at most 30 days ([section 8.4](#84-returns)) |
-| Alerts for the owner of an address or a domain, and notices to a person's other devices of a change or deletion of the address (sections [5.3](#53-domains-hosted-for-their-owners), [6.7](#67-losing-everything-and-rebinding-an-address), [6.8](#68-changing-the-address) and [6.9](#69-deleting-the-address)) | Yes | Until the owner's devices took them, at most 7 days |
+| Alerts for the owner of an address or a domain, a device added to the address included, and notices to a person's other devices of a change or deletion of the address (sections [5.3](#53-domains-hosted-for-their-owners), [6.5](#65-adding-a-device), [6.7](#67-losing-everything-and-rebinding-an-address), [6.8](#68-changing-the-address) and [6.9](#69-deleting-the-address)) | Yes | Until the owner's devices took them, at most 7 days |
 | Aggregate counters for operations (envelopes accepted and refused, cache use) | Yes | As the operator keeps metrics; never per address or per IP |
 | Public keys and address records, with the time the address was created | Yes | Until the address is deleted ([section 6.9](#69-deleting-the-address)) |
 | Prekeys | Yes | One-time prekeys until handed out or replaced, last-resort prekeys until replaced or expired; all of them until the address is deleted |
 | Per device: `next_prekey_id` and the SHA-256 of its last stock replace | Yes | While the device is in the address record |
-| Keyed hash of the registration account and the number of addresses issued to it | Yes | Yes |
-| Which address was registered with which account hash | Yes | Until the address is deleted, for rebinding ([section 6.7](#67-losing-everything-and-rebinding-an-address)) |
+| Places given back, under the keyed hash of the registration account: when the address was deleted or left and when its place comes back or came back, and whether it was one for own domains; never which address ([section 9.1](#91-registration)) | Yes | 365 days |
+| Which address was registered with which keyed hash of an account, and which of its limits it counts against | Yes | Until the address is deleted, for rebinding ([section 6.7](#67-losing-everything-and-rebinding-an-address)) and for the places |
 | Rebinds: the address, when one was asked for, its record's version, when it takes effect or was cancelled ([section 6.7](#67-losing-everything-and-rebinding-an-address)) | Yes | Until 30 days after the end of the hold or the cancellation |
 | App Attest public keys and counters | Yes | Until unused for 2 years |
 | Registration challenges | Yes | Until they expire |
@@ -2252,13 +2496,15 @@ This table is complete for the reference post office: everything its database an
 | Hosted domains and claims of domains, their owners and DNS check results | Yes | While hosted or claimed; a claim whose records never check out 7 days |
 | Number of domain claims an account hash, or an address without one, added | Yes | For a day |
 | Hashes of grants for hosted domains | Yes | Until used or expired |
-| Keyed hashes of the operator's grants of kept names: the address and the code | Yes | Until used or expired |
+| Keyed hashes of the operator's grants of kept names: the address and the code, and whether the grant passes the limits | Yes | Until used or expired |
 | Number of names refused to each account hash | Yes | For a day |
+| Which owner gave out an address on a hosted domain | Yes | Until the address is deleted; the owner's address goes with their own deletion, and a random name takes its place |
 | Closed addresses on hosted domains | Yes | While closed |
+| That a change of a closed address did not count ([section 6.8](#68-changing-the-address)) | Yes | Until the address is deleted |
 | Addresses a person left: the last record, the pointer, whether it is shown, when it was left, and the first address the person had here, which ties them together and under which everything the person is counted for is kept | Yes | Until the person deletes the address |
-| Numbers of changes of address, those on the person's own domains apart: per account hash, or under the first address for someone registered without an account | Yes | Per account hash for good, like the number of addresses an account registered; otherwise until the address is deleted |
+| Changes of address to a new name: when, whether on the person's own domain, and when the next ones come, per account hash, or under the first address for someone registered without an account; never the names | Yes | 365 days; without an account at most until the address is deleted |
 | SHA-256 of a person's last change of address, so that a retry gets the same answer | Yes | Until the next change or the deletion |
-| Waiting deletions: the address and the time | Yes | Until the deletion, or until it is cancelled |
+| Waiting deletions: the address, when it was asked for, when it happens and when the place comes back | Yes | Until the deletion, or until it is cancelled |
 | Person who left for another post office: the devices, with what waits for them ([section 6.8](#68-changing-the-address)) | Yes | 7 days |
 | Move pointers of closed addresses | Yes | While closed, at most 90 days after the closure |
 | Hashes of blocked senders | Yes | Until the user unblocks |
@@ -2274,7 +2520,8 @@ This table is complete for the reference post office: everything its database an
 | Cache room held for old email a front mail server has queued, per message and recipient | Yes | In memory only, until delivered, at most 10 minutes |
 | Recipients of old email admitted at the end of data, under a keyed hash of the front mail server's queue id, with the client network's bytes | Yes | In memory only, at most 4 days |
 | Opaque push handles, with their gateway and expiry | Yes | Until replaced, removed, reported `gone` or expired (at most 30 days) |
-| Waiting push signals (device, due time, attempts) | Yes | Until sent, at most 24 hours |
+| Waiting push signals (device, due time, attempts, the notice asked for) | Yes | Until sent, at most 24 hours, with a notice 7 days |
+| When a waiting letter or security warning is due for a notice, or that the notice was given ([section 11.8](#118-post-office-behaviour)) | Yes | On the waiting item, and gone with it. Never when a person or a device was last there |
 | Tickets of push gateways, per gateway and own domain ([section 11.5](#115-gateway-api)) | Yes | Until replaced, or 90 days unused |
 | Domain keys of other post offices: the domain, the fingerprint of its key and the day of first contact ([section 5.1](#51-finding-a-post-office)) | Yes | Yes: forgetting a key would let another one take its place. The day sets how many first letters the domain may send ([section 13.2](#132-first-letters)) |
 | New domain keys that wait: the domain, the fingerprint, the first and the last look ([section 5.1](#51-finding-a-post-office)) | Yes | Until the key counts or the wait ends, at most 48 hours after the last look |
@@ -2304,7 +2551,7 @@ The reference post office writes such a backup itself (`postoffice backup`). It 
 
 ## 15. Post office directory
 
-The directory lists the post offices that apps offer when someone registers an address, and what key transparency requires of each of them ([section 16](#16-key-transparency)). Being listed is approval for registration only: any post office, listed or not, exchanges letters with any other. Post offices apply to be listed by a pull request to the protocol repository, whose `directory/` folder holds the source of the directory and the conditions (section 15.5).
+The directory lists the post offices that apps offer when someone registers an address, and what key transparency requires of each of them ([section 16](#16-key-transparency)). Being listed is approval for two things: for registration in the apps, and for the two notices that the push gateway shows a person in the name of the app ([section 11.5](#115-gateway-api)). Any post office, listed or not, exchanges letters with any other and wakes its own people's apps. Post offices apply to be listed by a pull request to the protocol repository, whose `directory/` folder holds the source of the directory and the conditions (section 15.5).
 
 ### 15.1. Document
 
@@ -2369,7 +2616,7 @@ A directory key is replaced through app updates: the maintainers sign with a new
 
 The maintainers publish the signed directory at `https://dearpost.org/directory/v0.1.cbor`, with `Content-Type: application/cbor`. Its authenticity comes only from its signatures, so any mirror may serve it too. They sign a new directory at least every 14 days, with `valid_until` 30 days after `issued`, and at once after any change of the list.
 
-Apps ship the latest signed directory and the 3 public directory keys. They fetch the directory at most once a day, with a conditional GET (`If-None-Match`, `If-Modified-Since`), and before they show the registration list if they last checked it more than a day ago; a fetch that failed is tried again later (the reference client: an hour later in the background, a minute later before the registration list). A client accepts a directory only if:
+Apps ship the latest signed directory and the 3 public directory keys. They fetch the directory at most once a day, with a conditional GET (`If-None-Match`, `If-Modified-Since`), and before they show the registration list if they last checked it more than a day ago; a fetch that failed is tried again later (the reference client: an hour later in the background, a minute later before the registration list). A push gateway goes by the same rules, but asks about once an hour ([section 11.5](#115-gateway-api)). A client accepts a directory only if:
 
 1. it is a document of [section 15.1](#151-document) of a version it knows (`"v": "0.1"`);
 2. the signatures of at least 2 different directory keys it ships verify (section 15.2);
@@ -2393,9 +2640,11 @@ Witnesses guard against a break-in: whoever steals a post office's domain key ca
 
 ### 15.5. Approval and delisting
 
-A post office is listed if it passes the protocol conformance suite `dearpost-conformance` ([section 17](#17-versioning-and-conformance)), publishes a privacy policy, names its country and operator, lists abuse contacts that reach a human ([section 4.2](#42-reserved-names)), publishes its limits on registration and sending, runs key transparency with witnesses as in section 15.4, and registers new addresses. The maintainers check the source of an application with `dearpost-directory check -online`, which anybody can run.
+A post office is listed if it passes the protocol conformance suite `dearpost-conformance` ([section 17](#17-versioning-and-conformance)), publishes a privacy policy, names its country and operator, lists abuse contacts that reach a human ([section 4.2](#42-reserved-names)), publishes its limits on registration and sending, runs key transparency with witnesses as in section 15.4, signals through a push gateway its descriptor names ([section 11.3](#113-gateway-descriptor)), and registers new addresses. Without a push gateway the people of a post office learn of a letter only when they open the app. The maintainers check the source of an application with `dearpost-directory check -online`, which anybody can run.
 
 The maintainers read the reports of the witnesses of every listed post office (`GET /v0/kt/witness/{log}`, [section 16.9](#169-witnesses)). A post office whose log withholds updates, restarts while stalled or leaves evidence of misbehaviour is delisted. They act only on evidence that verifies by itself, or on a stall, or a restart during one, reported by a strict majority of the witnesses the directory lists for the office: one witness alone cannot have a post office delisted. A post office that stops meeting the conditions above is delisted too.
+
+Apps no longer offer a delisted post office at registration, and the push gateway no longer shows its notices. Its people keep their addresses, their letters go on as before, and their apps are still woken.
 
 ## 16. Key transparency
 
@@ -2470,9 +2719,10 @@ kt-step = {                           ; one version of a record, without the lea
 
 - **One version per epoch.** Each version of an address enters the tree in its own epoch. When a record changes again before its previous version is in the tree, the new version waits for the following epoch.
 - **Versions only grow.** After its first leaf, every change of an address is its next version (`version + 1`) with `prev` equal to the history of the previous leaf.
+- **Coming back.** An address taken back, by a change or by a registration ([section 6.8](#68-changing-the-address)), has its leaf already. Its new record is the next version, and its history goes on.
 - **First leaf.** A new address enters the tree with version 1 and `prev` of 32 zero bytes. Only the tree of epoch 0 of a generation holds first leaves of higher versions: the addresses that existed when the generation started, each at its current version (section 16.12).
 - **No removal.** A leaf is never removed, because addresses are never reused ([section 4.3](#43-no-reuse)). An address a person left keeps the leaf of its last record ([section 6.8](#68-changing-the-address)). So does a deleted one, although the post office no longer has the record ([section 6.9](#69-deleting-the-address)): the leaf holds only hashes, and lookups get no proof of it, like those of a closed address. A new generation has no leaf for deleted addresses.
-- **Closure.** The closure of an address on a hosted domain ([section 5.3](#53-domains-hosted-for-their-owners)) and its reopening change no record, so they change no leaf: the log shows the keys an address had, and a closure adds none. The owner's devices learn of a closure from the alerts of the hosted domain and from `410 address-closed`.
+- **Closure.** The closure of an address on a hosted domain ([section 5.3](#53-domains-hosted-for-their-owners)) and its reopening change no record, so they change no leaf: the log shows the keys an address had, and a closure adds none. The owner's devices learn of a closure from the alerts of the hosted domain and from `410 address-closed`. A domain that passes on without closing addresses changes nothing here either.
 
 Folding a version onto a history means computing the next `history` from it. A history therefore commits to every version and to the epoch in which each became public.
 
@@ -2570,7 +2820,7 @@ A client MUST reject a promise for an epoch more than 8 epochs (`max_promise_ahe
 
 ```
 kt-proof = {
-  "descriptor": office-descriptor,    ; of the address's domain
+  "descriptor": office-descriptor,    ; of the address's domain, for the own address also of a suspended one (section 5.3)
   "head": signed-head,
   "vrf_proof": bstr .size 80,
   ? "leaf": kt-leaf,                  ; the leaf at the index in this head; absent if there is none
@@ -2592,7 +2842,7 @@ kt-steps = {
 }
 ```
 
-An `address-moved` answer ([section 6.8](#68-changing-the-address)) carries the proof of the `record` in it, which is checked in the same way before the pointer. `head` is the latest published head, or, while it lacks the cosignatures required by section 16.9, the head before it if that one has them and the tree of the latest epoch is not being built on yet. `back` is present if and only if the client sent `kt_since` lower than `leaf.version - 1`, in the same generation, and the post office still keeps those versions (30 days). The post office signs `back`, so steps that do not lead to the leaf are evidence against it. `ahead` steps carry the epochs the post office assigned to them.
+An `address-moved` answer ([section 6.8](#68-changing-the-address)), and an `address-closed` answer that carries a `record` ([section 9.3](#93-look-up-an-address)), carry the proof of that record, which is checked in the same way before the pointer. `head` is the latest published head, or, while it lacks the cosignatures required by section 16.9, the head before it if that one has them and the tree of the latest epoch is not being built on yet. `back` is present if and only if the client sent `kt_since` lower than `leaf.version - 1`, in the same generation, and the post office still keeps those versions (30 days). The post office signs `back`, so steps that do not lead to the leaf are evidence against it. `ahead` steps carry the epochs the post office assigned to them.
 
 When the address does not exist, the `no-such-address` error carries a `kt_proof` without `leaf` and `pending`, proving that the index is empty. A prekey claim is answered only after its proof is built, so a claim that cannot be proven uses up no one-time prekey.
 
@@ -2713,7 +2963,7 @@ A device switched off, or without a network, adds a week at most for the gap, so
 
 A post office that hides the history from one device thus cannot keep doing so for more than 3 weeks of that device's failed checks, even while it keeps the witnesses from the device.
 
-**Checks that do not run.** A device that cannot check, for example because the system rarely lets the app run in the background, protects its owner no better than one that does not check at all. When no check of an own address has passed for 7 days (`unchecked_notice`), counted from when the device began to watch the address if none has, the app tells the owner quietly: "Your post office hasn't been checked for N days", with the mail at the delivery hour and on the address screen. It is not an alarm and not a notification of its own.
+**Checks that do not run.** A device that cannot check, for example because the system rarely lets the app run in the background, protects its owner no better than one that does not check at all. When no check of an own address has passed for 7 days (`unchecked_notice`), counted from when the device began to watch the address if none has, the app says so quietly on the address screen: "Your post office hasn't been checked for N days". The owner has nothing to do and it passes by itself, so it is not an alarm, not a notification and not shown with the mail.
 
 Asking for the notice may save the time the device began to watch an address it had not watched yet, and brings back a watch time left in the future, as below; it changes nothing else. Each time the device checks or asks for the notice, a watch time that a clock that ran ahead left in the future is brought back to the present, once a head the witnesses vouch for shows that the clock is not behind (above); without one, the device cannot tell a clock that ran ahead from one that is behind now, and keeps the time. A passed check cannot leave a time far ahead, since it needs a head fresh by the device clock (section 16.7). While the clock is behind there is no notice.
 
@@ -2895,7 +3145,7 @@ A log can lose its state, for example when a post office is restored from an old
   A record that differs from the version the client knew, or is older, is accepted only after the person confirms it, like a key change: an honest restore can lose recent versions. So is the record of another person's address the client first looked up less than 7 days before the new generation's `kt_start`, even if it continues the version the client knew: the old generation may have shown the client a key its owner never checked, and the owner's devices can no longer check it (they are told of a `generation-gap`, section 16.8). An owner's device that checks less often than about every 3.5 days raises the overdue alarm more than 7 days after its first failed check; its owner is still told of the gap.
 - **A new domain key** ([section 5.1](#51-finding-a-post-office)) goes one of two ways. If the old key signed it, the log goes on in the same generation. The post office signs the heads it still serves signed, and the promises that are not yet in the tree, again with the new key before it publishes the new descriptor; their contents MUST stay the same. Clients keep the versions, histories, devices and heads they know of the log and its epochs, and hold it to them. They drop what only the old key signed and could serve as evidence, since evidence is checked with one key (section 16.11): a contradiction between the two keys is then rejected, not proven.
 
-  If the old key did not sign the new one, it cannot vouch for its log either: the post office MUST start a new generation under the new key. To a client the log under the new key is of a newer generation than the one it knows, whatever the two numbers are, and the rules above for a newer generation apply, without the comparison of `kt_start` with earlier heads: records that changed or went back, and those of addresses first looked up less than 7 days before, are accepted only after the person confirms them, and an owner's device asks for its history since 0 and reports a `generation-gap`.
+  If the old key did not sign the new one, it cannot vouch for its log either: the post office MUST start a new generation under the new key. To a client the log under the new key is of a newer generation than the one it knows, whatever the two numbers are, and the rules above for a newer generation apply, without the comparison of `kt_start` with earlier heads: records that changed or went back, and those of addresses first looked up less than 7 days before, are accepted only after the person confirms them, and an owner's device asks for its history since 0 and reports a `generation-gap`. While the new key waited, no check of the device's own addresses there could pass, whatever the post office did: when the key counts, their run of failed checks ends ([section 16.8](#168-monitoring-by-the-owner)), so that one more failed check raises no overdue alarm.
 - **Witnesses** apply the same rule to the heads they accepted: `kt_start` MUST NOT be earlier than the time of the newest head they accepted, signed or reached across a gap, and the first head of the new generation MUST NOT be older than `kt_start`. They keep `bad-generation` evidence of a log whose generation starts before a head it signed.
 - **The post office** compares its log with its witnesses before it publishes after a start: `GET /v0/federation/kt/witnessed/{log}` returns the last head of the log the witness accepted, as the log signed it (`kt-witnessed-response = { "head": signed-head }`). While any witness holds a head of the current generation that the post office does not have (a later epoch, or another chain for an epoch it has) or of a later generation, the post office publishes nothing and alerts its operator. It waits up to an hour for witnesses that do not answer.
 
@@ -2971,7 +3221,7 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 
   Checkpoints, cosignatures, seen heads, request signatures and the signature of a domain key change cover values built from named fields, not an encoding of their own, so a field a reader does not know next to them changes nothing and is ignored. Envelopes and the `meta` of deliveries have rules of their own ([sections 9.5](#95-send-an-envelope) and [10.2](#102-deliver-an-envelope)). In the bodies of requests and answers, fields the reader does not know are ignored.
 - Before 1.0 any version may break compatibility.
-- The protocol repository has [test vectors](testvectors/) for the objects and the cryptography, for fields a reader does not know, for key transparency, for the post office directory and for device synchronisation, which every client and post office should pass, and `dearpost-smoke`, which sends letters both ways between two post offices with open registration.
+- The protocol repository has [test vectors](testvectors/) for the objects and the cryptography, for fields a reader does not know, for key transparency, for the post office directory, for the answers about limits, for push tokens and signals, for letters that name earlier envelopes and for device synchronisation, which every client and post office should pass, and `dearpost-smoke`, which sends letters both ways between two post offices with open registration.
 - `dearpost-conformance` checks a running post office from outside, as the directory maintainers check one that applies to be listed ([section 15](#15-post-office-directory)) and as its operator can before applying: `dearpost-conformance -domain example.org`. Each check names the section it checks and ends with pass, fail, warn (a SHOULD not met) or skip (with the reason). The tool exits with status 1 if any check fails; `-json` writes the report for machines.
   - By default it only reads: GET requests without a signature, DNS queries and TLS handshakes. It checks:
     - discovery ([section 5.1](#51-finding-a-post-office));
@@ -2979,7 +3229,7 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
     - TLS 1.3 and the certificate of the API host, with a warning when X25519MLKEM768 is not offered;
     - that each endpoint which needs a signature, of a device or of a post office, answers a request without one with `401 unauthorized`;
     - the witness reports (`GET /v0/kt/witness/{log}`, [section 16.9](#169-witnesses));
-    - the descriptor of the push gateway ([section 11.3](#113-gateway-descriptor));
+    - the descriptor of the push gateway ([section 11.3](#113-gateway-descriptor)), with a warning when the post office names none;
     - that every answer of the API carries `Date` and `DearPost-Time`, with a clock within 5 minutes, error bodies in CBOR, and `Retry-After` on each 429 and 503 it happens to get. It never tries to provoke one.
   - With `-write` it also registers two test addresses: with the operator's grants of two names kept for it (`-grant-a` and `-grant-b`, each the code or the registration link, [section 9.1](#91-registration)), or under made-up names on a post office with open registration. It uploads prekeys, checks the head of the log, looks up both addresses and one that does not exist and checks each proof ([section 16.7](#167-proofs-for-senders)), claims prekeys, sends a letter from one address to the other and a reply, and with `-reference <domain>` exchanges letters with an address at that post office ([section 10](#10-federation-api)). Then it asks for the deletion of every address it created ([section 6.9](#69-deleting-the-address)); their names are never issued again ([section 4.3](#43-no-reuse)), so each run needs new ones. It also sends the requests that carry a body, without a signature, to see them refused. Lookups, proofs and prekeys answer only a signed-in device, so a run without `-write` skips those checks. A post office with attested registration registers no address for a tool: its operator runs the write checks on a post office of the same build with open registration.
 

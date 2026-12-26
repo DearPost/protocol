@@ -16,8 +16,10 @@ These files let an implementation of a DearPost client or post office check that
 | [Service addresses](#service-addresses) | `service-v0.1.json` |
 | [The writer's name](#the-writers-name) | `name-v0.1.json` |
 | [Formatting](#formatting) | `format-v0.1.json` |
+| [Earlier envelopes](#earlier-envelopes) | `earlier-v0.1.json` |
 | [Invitation links](#invitation-links) | `invitation-v0.1.json` |
 | [Changing and deleting an address](#changing-and-deleting-an-address) | `change-v0.1.json` |
+| [Limits](#limits) | `limits-v0.1.json` |
 | [Key transparency](#key-transparency) | `kt-v0.1.json` |
 | [Old email, settings, acceptances and reports](#old-email-settings-acceptances-and-reports) | `oldmail-v0.1.json` |
 | [Role mail for another post office](#role-mail-for-another-post-office) | `rolemail-v0.1.json` |
@@ -54,7 +56,11 @@ These files let an implementation of a DearPost client or post office check that
 
 1. Derive `kem_public` from `kem_seed`, decode the descriptor, re-encode it to the same bytes, produce `descriptor_signed` and verify the signature with the key derived from `signing_seed`.
 2. Build the HPKE info string `info` for `office_domain` and open `sealed` with `kem_seed`: the plaintext is `cbor`.
-3. Seal a push token with the descriptor for `office_domain` that `go run ./cmd/dearpost-vectors open-push <file>` opens.
+3. Seal a push token with the descriptor for `office_domain` that `go run ./cmd/dearpost-vectors open-push <file>` opens. The app that carries the texts of the notices ([PROTOCOL.md, section 11.7](../PROTOCOL.md#117-platform-delivery)) seals `notice`: `true`, as in `push_token_notice`, whose plaintext is its `cbor`; one that does not leaves the field out.
+
+`signal` is for post offices and gateways: the body of `POST /v0/signal` for one made-up handle, `ordinary` without `notice` and `letters` and `security` with it. The first is what a post office of an earlier version sends, and a gateway of an earlier version takes the others as an ordinary signal.
+
+`device_item` is the inbox item that warns of an added device ([PROTOCOL.md, section 6.5](../PROTOCOL.md#65-adding-a-device)). Every client decodes `cbor` to the `id` of the added device and the `version` of the record, and acknowledges it with kind `device` and that id. A client that does not know the kind skips it, reads the items behind it, and reaches the end of its inbox all the same.
 
 ## Prekey stock
 
@@ -98,6 +104,20 @@ A client that seals a letter with a name can check it with `go run ./cmd/dearpos
 
 A client that seals a letter with formatting can check it with `go run ./cmd/dearpost-vectors open <file>`, which prints the spans it shows.
 
+## Earlier envelopes
+
+`earlier-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-earlier`. It covers a letter that was sealed anew and names the earlier envelopes that may have arrived ([PROTOCOL.md, section 7.1.3](../PROTOCOL.md#713-earlier-envelopes)), and uses Alice, Bob and Bob's prekey from `v0.1.json`. Every client must:
+
+1. Build a letter from the fields of `letter` (`from`, `to`, `written`, `body`, `earlier` and no photos) and encode it to exactly `letter.cbor`. Open `letter.envelope` with Bob's prekey seed: its plain text is `letter.signed_letter`, which decodes and encodes again to the same bytes. Produce `letter.signed` from it and verify its signature with Alice's device key. The letter was written 30 days before `now`, and shows like any other.
+2. For each of `reader`, decode `letter` and go by exactly the ids of `names`. Decoding never fails on `earlier`, and the letter shows whatever it holds: a list that breaks a rule names nothing.
+3. Discard each letter of `discarded`: move notices and device setups that carry `earlier`, whatever its value.
+4. For each of `seen`, start with a device that has no letters and take the letters of `steps` one after another. `sender` is the identity fingerprint that signed the letter, `earlier` the ids it names. A step with `own_device` is a letter the device gets from another own device: it is always taken. For a letter from the post office, `result` says what the device does with it, and it acknowledges it in any case:
+   - `new`: it keeps the letter and shows it;
+   - `repeat`: it discards the letter silently;
+   - `copy`: it discards the letter silently, and writes its item as deleted for the owner's other devices ([SYNC.md, section 6.1](../SYNC.md#61-letters)).
+
+A client that seals a letter anew can check it with `go run ./cmd/dearpost-vectors open <file>`, which prints the envelopes it names.
+
 ## Invitation links
 
 `invitation-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-invitation`. It covers invitation links and the QR mark ([PROTOCOL.md, section 7.5](../PROTOCOL.md#75-invitations)). Every client, and the invitation page of the website, must:
@@ -122,6 +142,16 @@ A client that seals a letter with formatting can check it with `go run ./cmd/dea
 9. Open the envelope of `v0.1.json` also after Bob changed his address: it was sealed for the address he left.
 
 A post office must accept `change.change`, `change_away.change` and, with `change.record` as the current record, `change_back.change` from `asking_device`, refuse every change of `refused` with 400, and take exactly the deletions with `ok` true at their time `now`.
+
+## Limits
+
+`limits-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-limits`. It covers what a post office says about its limits and about when more comes back (PROTOCOL.md, sections [6.8](../PROTOCOL.md#68-changing-the-address), [6.9](../PROTOCOL.md#69-deleting-the-address), [9.1](../PROTOCOL.md#91-registration) and [9.9](../PROTOCOL.md#99-address-settings)), and a hosted domain handed over ([section 5.3](../PROTOCOL.md#53-domains-hosted-for-their-owners)). Nothing in it is signed. Every client must:
+
+1. Decode the `body` of each of `refusals`, `settings` and `deletions`, and `hand_over.request` and `hand_over.item`, and encode them again to the same bytes.
+2. Read `until` of a refusal and `place_at` of a deletion, 0 where the field is absent, and never show a time for an absent one.
+3. Read `hand_over.item` as the news that `domain` now belongs to the person at `to`.
+
+A client from before these fields reads the same answers and ignores them ([section 3.2](../PROTOCOL.md#32-encoding)).
 
 ## Key transparency
 

@@ -459,9 +459,20 @@ func (v *Verifier) pin(domain string, p Pin, d dearpost.OfficeDescriptor) {
 	v.st.Pins[domain] = p
 	v.st.Descriptors[p.id()] = d
 	delete(v.st.Waiting, domain)
-	if ok && old.id() != p.id() {
-		v.dropLog(old.id())
+	if !ok || old.id() == p.id() {
+		return
 	}
+	if !old.DomainKey.Equal(p.DomainKey) {
+		// While the key waited no check could pass: that was an outage,
+		// nothing the post office hid.
+		for address, o := range v.st.Own {
+			if _, d := dearpost.SplitAddress(address); d == domain {
+				o.FailSince, o.Run, o.Due = 0, 0, 0
+				v.st.Own[address] = o
+			}
+		}
+	}
+	v.dropLog(old.id())
 }
 
 // Verified is a checked answer.

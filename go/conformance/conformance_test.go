@@ -552,7 +552,7 @@ func TestPushGateway(t *testing.T) {
 	want(t, rep, "push.gateway", Fail, "expired")
 
 	rep = check(t, newOffice(t, func(o *office) { o.edit = func(d *dearpost.OfficeDescriptor) { d.PushGateway = "" } }))
-	want(t, rep, "push.gateway", Skip, "no push gateway")
+	want(t, rep, "push.gateway", Warn, "no push gateway")
 }
 
 func TestAPIDown(t *testing.T) {

@@ -51,6 +51,14 @@ func genPush() {
 	}
 	sealed, err := dearpost.SealPushToken(desc, pushOffice, tok)
 	must(err)
+	withNotice := tok
+	withNotice.Notice = true
+	sealedNotice, err := dearpost.SealPushToken(desc, pushOffice, withNotice)
+	must(err)
+	signal := func(notice string) string {
+		return hx(dearpost.MustMarshal(dearpost.SignalRequest{Handles: [][]byte{seed("push handle", 32)}, Notice: notice}))
+	}
+	device := dearpost.DeviceAlert{ID: seed("added device id", dearpost.DeviceIDSize), Version: 7}
 	v := map[string]any{
 		"description": "DearPost v0.1 push gateway vectors (PROTOCOL.md, section 11). All byte strings are hex. The sealed token is randomized; check it by opening, not by comparing bytes.",
 		"gateway": map[string]string{
@@ -67,6 +75,25 @@ func genPush() {
 			"info":          hx(dearpost.PushTokenInfo(pushOffice)),
 			"cbor":          hx(dearpost.MustMarshal(tok)),
 			"sealed":        hx(dearpost.MustMarshal(sealed)),
+		},
+		// The same token from an app that carries the texts of the
+		// notices (section 11.7).
+		"push_token_notice": map[string]string{
+			"office_domain": pushOffice,
+			"cbor":          hx(dearpost.MustMarshal(withNotice)),
+			"sealed":        hx(dearpost.MustMarshal(sealedNotice)),
+		},
+		// Bodies of POST /v0/signal for one made-up handle.
+		"signal": map[string]string{
+			"ordinary": signal(""),
+			"letters":  signal(dearpost.NoticeLetters),
+			"security": signal(dearpost.NoticeSecurity),
+		},
+		// The inbox item that warns of an added device (section 6.5).
+		"device_item": map[string]string{
+			"cbor":    hx(dearpost.MustMarshal(dearpost.InboxItem{Kind: dearpost.ItemDevice, Device: &device})),
+			"id":      hx(device.ID),
+			"version": fmt.Sprint(device.Version),
 		},
 	}
 	enc := json.NewEncoder(os.Stdout)
@@ -91,6 +118,6 @@ func openPush(path string) {
 	_, kem := pushKeys()
 	tok, err := dearpost.OpenPushToken(kem.Seed, pushOffice, s)
 	must(err)
-	fmt.Printf("opened push token: platform %s, app %s, sandbox %v, %d token bytes, sealed at %s\n",
-		tok.Platform, tok.App, tok.Sandbox, len(tok.Token), time.Unix(int64(tok.Time), 0).UTC().Format(time.RFC3339))
+	fmt.Printf("opened push token: platform %s, app %s, sandbox %v, notice %v, %d token bytes, sealed at %s\n",
+		tok.Platform, tok.App, tok.Sandbox, tok.Notice, len(tok.Token), time.Unix(int64(tok.Time), 0).UTC().Format(time.RFC3339))
 }

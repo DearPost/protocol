@@ -135,6 +135,7 @@ func TestDomainKeyThatNothingVouchesFor(t *testing.T) {
 		if _, err := look(v, f.log, boris.address); !errors.Is(err, ErrKeyWaits) {
 			t.Fatalf("after %d hours: %v", h, err)
 		}
+		v.CheckFailed(anna.address)
 		// The state survives a restart of the app.
 		data, err := v.Export()
 		if err != nil {
@@ -151,6 +152,10 @@ func TestDomainKeyThatNothingVouchesFor(t *testing.T) {
 	res, err := look(v, f.log, boris.address)
 	if err != nil || !res.Relinked || res.Version != 1 {
 		t.Fatalf("after 72 hours: %v %+v", err, res)
+	}
+	v.CheckFailed(anna.address)
+	if err := v.OwnOverdue(anna.address); err != nil {
+		t.Fatalf("the checks that failed while the key waited accuse the post office: %v", err)
 	}
 	since := v.MonitorSince(anna.address)
 	if since != 0 {
