@@ -469,7 +469,7 @@ func TestInvitationQRMark(t *testing.T) {
 }
 
 func TestEnvelopeKinds(t *testing.T) {
-	e := Envelope{V: Version, EnvelopeID: make([]byte, 16), To: "bob@b.test", Keys: []SealedKey{{DeviceID: make([]byte, 16)}}, Nonce: make([]byte, 12)}
+	e := Envelope{V: Version, EnvelopeID: make([]byte, 16), To: "bob@b.test", Keys: testEnvelope(1, 0).Keys, Nonce: make([]byte, 12)}
 	if err := e.CheckShape(); err != nil {
 		t.Fatal(err)
 	}

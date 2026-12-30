@@ -472,6 +472,23 @@ type SealedKey struct {
 	SealedKey []byte `cbor:"sealed_key"`
 }
 
+// MaxSealedKeys is the most sealed keys of an envelope (section 7.2): one
+// for each device of the recipient, and twice as many as a person may have.
+const MaxSealedKeys = 64
+
+// Sizes of a content key sealed with X-Wing and AES-256-GCM.
+const (
+	sealedEncSize = 1120
+	sealedKeySize = 32 + 16
+)
+
+func (k SealedKey) checkShape() error {
+	if len(k.DeviceID) != DeviceIDSize || len(k.Enc) != sealedEncSize || len(k.SealedKey) != sealedKeySize {
+		return errors.New("dearpost: malformed envelope key")
+	}
+	return nil
+}
+
 // Envelope is a sealed letter with routing data (section 7.2).
 type Envelope struct {
 	V          string      `cbor:"v"`
@@ -543,12 +560,12 @@ func (e Envelope) CheckShape() error {
 	if e.Kind != EnvelopeKindLetter && e.Kind != EnvelopeKindOldEmail {
 		return fmt.Errorf("dearpost: unknown envelope kind %q", e.Kind)
 	}
-	if len(e.EnvelopeID) != EnvelopeIDSize || len(e.Nonce) != 12 || len(e.Keys) == 0 {
+	if len(e.EnvelopeID) != EnvelopeIDSize || len(e.Nonce) != 12 || len(e.Keys) == 0 || len(e.Keys) > MaxSealedKeys {
 		return errors.New("dearpost: malformed envelope")
 	}
 	for _, k := range e.Keys {
-		if len(k.DeviceID) != DeviceIDSize {
-			return errors.New("dearpost: malformed envelope key")
+		if err := k.checkShape(); err != nil {
+			return err
 		}
 	}
 	if to, err := NormalizeAddress(e.To); err != nil || to != e.To {

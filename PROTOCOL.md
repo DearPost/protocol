@@ -942,13 +942,14 @@ The sender's device:
      "kind": "old-email",            ; absent for letters; section 12.5
      "envelope_id": bstr .size 16,
      "to": tstr,
-     "keys": [* { "device_id": bstr, "prekey_id": uint, "enc": bstr, "sealed_key": bstr }],
+     "keys": [1*64 { "device_id": bstr .size 16, "prekey_id": uint,
+                     "enc": bstr .size 1120, "sealed_key": bstr .size 48 }],
      "nonce": bstr .size 12,
      "ciphertext": bstr
    }
    ```
 
-The content is encrypted once. Each additional device adds only one sealed key of about 1.2 KB.
+The content is encrypted once. Each additional device adds only one sealed key of about 1.2 KB. An envelope has at most 64 of them, one for each device of its one recipient, and a person has far fewer devices; a post office answers one with more, or with a field of another size, with 400 `bad-request`.
 
 `envelope_id` is random and new for every envelope, including one of a letter sealed anew, after a `lost` return or because its envelope grew too old ([section 8.4](#84-returns)). A retry sends the same envelope again, byte for byte ([section 8.2](#82-storing-an-envelope)); a letter sealed anew is a new envelope with a new `envelope_id`. A post office names an envelope by its recipient and its id, so an id used again for someone else never touches what it holds for this recipient ([section 13.3](#133-reports)), and the recipient's devices discard an id they have seen ([section 7.3](#73-opening)).
 

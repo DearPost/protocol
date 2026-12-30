@@ -314,3 +314,32 @@ func TestReadEnvelopeBoundsKeys(t *testing.T) {
 		t.Fatal("a deep key was accepted")
 	}
 }
+
+// An envelope has at most MaxSealedKeys keys, and each has the sizes of its
+// algorithms; it is refused before the first key past them is kept.
+func TestSealedKeysHaveAMaximum(t *testing.T) {
+	try := func(e Envelope) (stream, parsed error, kept int) {
+		data := MustMarshal(e)
+		_, stream = ReadEnvelope(bytes.NewReader(data), int64(len(data)), io.Discard, func(SealedKey) error { kept++; return nil })
+		return stream, e.CheckShape(), kept
+	}
+	if stream, parsed, kept := try(testEnvelope(MaxSealedKeys, 10)); stream != nil || parsed != nil || kept != MaxSealedKeys {
+		t.Fatalf("%d keys: %v, %v, %d kept", MaxSealedKeys, stream, parsed, kept)
+	}
+	if stream, parsed, kept := try(testEnvelope(MaxSealedKeys+1, 10)); stream == nil || parsed == nil || kept != 0 {
+		t.Fatalf("one key more: %v, %v, %d kept", stream, parsed, kept)
+	}
+	for what, change := range map[string]func(*SealedKey){
+		"no enc":         func(k *SealedKey) { k.Enc = nil },
+		"a longer enc":   func(k *SealedKey) { k.Enc = RandomBytes(sealedEncSize + 1) },
+		"a short key":    func(k *SealedKey) { k.SealedKey = RandomBytes(sealedKeySize - 1) },
+		"a longer id":    func(k *SealedKey) { k.DeviceID = RandomBytes(DeviceIDSize + 1) },
+		"a key too long": func(k *SealedKey) { k.SealedKey = RandomBytes(1000) },
+	} {
+		e := testEnvelope(2, 10)
+		change(&e.Keys[1])
+		if stream, parsed, kept := try(e); stream == nil || parsed == nil || kept != 1 {
+			t.Errorf("%s: %v, %v, %d kept", what, stream, parsed, kept)
+		}
+	}
+}

@@ -179,7 +179,7 @@ func (i EnvelopeInfo) CheckShape() error {
 	if i.V != Version {
 		return fmt.Errorf("dearpost: unsupported envelope version %q", i.V)
 	}
-	if len(i.EnvelopeID) != EnvelopeIDSize || len(i.Nonce) != 12 || i.Keys == 0 ||
+	if len(i.EnvelopeID) != EnvelopeIDSize || len(i.Nonce) != 12 || i.Keys == 0 || i.Keys > MaxSealedKeys ||
 		i.Kind != EnvelopeKindLetter && i.Kind != EnvelopeKindOldEmail {
 		return errors.New("dearpost: malformed envelope")
 	}
@@ -193,18 +193,18 @@ func (i EnvelopeInfo) CheckShape() error {
 }
 
 // Bounds for reading an envelope as a stream: fields other than the keys
-// and the ciphertext are short, and one sealed key is a few KiB.
+// and the ciphertext are short, and one sealed key takes 1.2 KB.
 const (
 	maxStreamText = 512
-	maxSealedKey  = 16 << 10
-	maxStreamKeys = 1 << 16
+	maxSealedKey  = 2 << 10
 )
 
 // ReadEnvelope reads the deterministic encoding of an envelope from r, and
 // not a byte more, holding at most one sealed key in memory: each sealed
 // key goes to key (if not nil), the ciphertext to ciphertext (io.Discard to
-// skip it). It accepts exactly what ParseEnvelope accepts. size, if not
-// negative, is the length the encoding must have, so a short or long body
+// skip it). It accepts what ParseEnvelope accepts, if its keys have the
+// number and the sizes that CheckShape asks for: a key that has not is
+// refused as it comes. size, if not negative, is the length the encoding must have, so a short or long body
 // fails before its ciphertext is read.
 func ReadEnvelope(r io.Reader, size int64, ciphertext io.Writer, key func(SealedKey) error) (EnvelopeInfo, error) {
 	sr := &streamReader{r: r}
@@ -241,7 +241,7 @@ func ReadEnvelope(r io.Reader, size int64, ciphertext io.Writer, key func(Sealed
 	if err != nil {
 		return fail(err)
 	}
-	if n == 0 || n > maxStreamKeys {
+	if n == 0 || n > MaxSealedKeys {
 		return fail(errors.New("dearpost: malformed envelope"))
 	}
 	info.Keys = int(n)
@@ -257,6 +257,9 @@ func ReadEnvelope(r io.Reader, size int64, ciphertext io.Writer, key func(Sealed
 		}
 		if again, err := Marshal(k); err != nil || !bytes.Equal(again, buf) {
 			return fail(errors.New("dearpost: envelope is not in deterministic encoding"))
+		}
+		if err := k.checkShape(); err != nil {
+			return fail(err)
 		}
 		if key != nil {
 			if err := key(k); err != nil {
