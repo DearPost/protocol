@@ -1165,7 +1165,8 @@ func (c *Client) OpenStream(ctx context.Context) (*Stream, error) {
 }
 
 // Next waits for the next message from the post office. An envelope
-// listed without its body is fetched (FetchEnvelope).
+// listed without its body is fetched (FetchEnvelope). The caller skips
+// messages of a type it does not know (section 9.6).
 func (s *Stream) Next(ctx context.Context) (dearpost.StreamMessage, error) {
 	var m dearpost.StreamMessage
 	_, data, err := s.conn.Read(ctx)

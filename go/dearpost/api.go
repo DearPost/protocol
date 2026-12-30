@@ -230,7 +230,8 @@ type AckRequest struct {
 const (
 	StreamItem       = "item"        // office -> device
 	StreamPrekeysLow = "prekeys-low" // office -> device: upload more prekeys
-	StreamRecord     = "record"      // office -> device: the address record changed
+	StreamInboxSent  = "inbox-sent"  // office -> device: all items stored until now were sent
+	StreamRecord     = "record"      // office -> device: the version of the address record, on a new stream and when it changes
 	StreamAck        = "ack"         // device -> office
 )
 
@@ -248,7 +249,7 @@ type StreamMessage struct {
 	Item    *InboxItem `cbor:"item,omitempty"`
 	Ack     *Ack       `cbor:"ack,omitempty"`
 	Count   int        `cbor:"count,omitempty"`
-	Version uint64     `cbor:"version,omitempty"` // StreamRecord: the new version of the address record
+	Version uint64     `cbor:"version,omitempty"` // StreamRecord: the version of the address record now
 }
 
 // UploadRequest opens a resumable upload of an envelope (POST
