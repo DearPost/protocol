@@ -2,6 +2,7 @@ package dearpost
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -105,12 +106,14 @@ func hostileBodies() (all []hostileBody) {
 
 	// Lists of objects that are far larger decoded than an empty element.
 	register, commit, record, replace, upload := types[0].into, types[2].into, types[3].into, types[4].into, func() any { return new(PrekeysUpload) }
+	heads := func() any { return new(KTHeadsResponse) } // of another post office
 	for _, e := range []struct{ name, elem string }{{"empty", "\xa0"}, {"null", "\xf6"}, {"wrong", "\x00"}} {
 		add("register/prekeys "+e.name, register, func(n int) cbor.RawMessage { return inside(filled(e.elem, n), "prekeys") })
 		add("commit/prekeys "+e.name, commit, func(n int) cbor.RawMessage { return inside(filled(e.elem, n), "prekeys") })
 		add("replace/prekeys "+e.name, replace, func(n int) cbor.RawMessage { return inside(filled(e.elem, n), "prekeys") })
 		add("upload/prekeys "+e.name, upload, func(n int) cbor.RawMessage { return inside(filled(e.elem, n), "prekeys") })
 		add("record/devices "+e.name, record, func(n int) cbor.RawMessage { return inside(filled(e.elem, n), "devices") })
+		add("heads/heads "+e.name, heads, func(n int) cbor.RawMessage { return inside(filled(e.elem, n), "heads") })
 	}
 	add("replace/prekeys of indefinite length", replace, func(n int) cbor.RawMessage {
 		b := append([]byte("\xa1\x67prekeys\x9f"), bytes.Repeat([]byte{0xa0}, n)...)
@@ -268,7 +271,7 @@ func TestLargestHonestBodiesDecode(t *testing.T) {
 		var commit RebindCommit
 		err = Unmarshal(body, &commit)
 		if depth > MaxRebindDepth {
-			if err == nil || rec.Verify() == nil {
+			if !errors.Is(err, ErrDecodeLimit) || rec.Verify() == nil {
 				t.Fatalf("a record under %d rebinds: %v", depth, err)
 			}
 			break
@@ -281,6 +284,26 @@ func TestLargestHonestBodiesDecode(t *testing.T) {
 		}
 		if allocated, _ := decodeCost(body, new(RebindCommit)); allocated > uint64(decodeBase+decodeFactor*len(body)) {
 			t.Fatalf("an honest body of %d bytes allocated %d", len(body), allocated)
+		}
+	}
+}
+
+// Every limit of the decoder says that it was one: a post office counts
+// those refusals.
+func TestDecodeLimitsAreTold(t *testing.T) {
+	for name, body := range map[string]cbor.RawMessage{
+		"keys":     inside(filled("\xa0", 4<<10), "record", "devices"),
+		"elements": inside(rawArray([]byte{0}, 1<<16+1), "zz"),
+		"pairs":    append([]byte{0xb9, 0x10, 0x01}, bytes.Repeat([]byte{0}, 2*(1<<12+1))...),
+		"levels":   append(bytes.Repeat([]byte{0x81}, 40), 0),
+	} {
+		if err := Unmarshal(body, new(RegisterRequest)); !errors.Is(err, ErrDecodeLimit) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, body := range map[string][]byte{"text": []byte("not cbor"), "wrong type": MustMarshal(map[string]string{"record": "a"})} {
+		if err := Unmarshal(body, new(RegisterRequest)); err == nil || errors.Is(err, ErrDecodeLimit) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

@@ -244,14 +244,20 @@ type KeyList[T any] []T
 
 // UnmarshalCBOR decodes the list if it is long enough for its elements.
 func (l *KeyList[T]) UnmarshalCBOR(data []byte) error {
+	return decodeList(data, minKeyed, (*[]T)(l))
+}
+
+// decodeList decodes an array into list, unless it has less than least bytes
+// for each of its elements.
+func decodeList[T any](data []byte, least int, list *[]T) error {
 	major, n, off, err := head(data, 0)
 	if err != nil {
 		return err // also a list of indefinite length, whose elements are not counted
 	}
-	if major == 4 && n > uint64(len(data)-off)/minKeyed {
-		return fmt.Errorf("%w: list shorter than the keys of its elements", ErrDecodeLimit)
+	if major == 4 && n > uint64((len(data)-off)/least) {
+		return fmt.Errorf("%w: list too short for its elements", ErrDecodeLimit)
 	}
-	return decMode.Unmarshal(data, (*[]T)(l))
+	return decMode.Unmarshal(data, list)
 }
 
 // cborEntry is one key and value of an encoded CBOR map, as encoded.
