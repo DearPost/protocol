@@ -649,6 +649,9 @@ func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, &APIError{Status: resp.StatusCode}
 	}
+	if t := resp.Header.Get("Content-Type"); !strings.HasPrefix(t, dearpost.ContentType) {
+		return nil, &answerError{fmt.Errorf("dearpost: a page of type %q, not %s", t, dearpost.ContentType)}
+	}
 	return data, nil
 }
 

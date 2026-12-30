@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +155,24 @@ func TestDiscoverSRVFailure(t *testing.T) {
 		}
 		if strings.Join(d.hosts, ",") != strings.Join(want, ",") || answered != tc.answered {
 			t.Errorf("%s: connected to %v, answered %v (%v); want %v, %v", tc.domain, d.hosts, answered, err, want, tc.answered)
+		}
+	}
+}
+
+// A page of another type is a web page, whatever it says: no post office
+// and no witness (section 5.1).
+func TestGetTakesOnlyTheMediaTypeOfTheProtocol(t *testing.T) {
+	kind := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", kind)
+		w.Write(dearpost.MustMarshal(map[string]any{"v": dearpost.Version}))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+	for k, ok := range map[string]bool{dearpost.ContentType: true, "text/html; charset=utf-8": false, "application/octet-stream": false} {
+		kind = k
+		if _, err := c.get(context.Background(), srv.URL); (err == nil) != ok || err != nil && !isAnswer(err) {
+			t.Errorf("%s: %v", k, err)
 		}
 	}
 }
