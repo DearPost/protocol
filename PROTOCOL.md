@@ -2867,7 +2867,7 @@ If the answer verifies, the client remembers the version, its history and the ep
   - one that was revoked and no longer is;
   - one that was revoked without a certificate and now has one.
 
-The client remembers the new version as above, since the log did publish it, but if any device id changed it MUST NOT use the record before the person confirms it, with the same warning as for a change of the identity key. After a new generation only the first case counts, as the record may be an older one; section 16.12 covers the rest.
+The client remembers the new version as above, since the log did publish it, but if any device id changed it MUST NOT use the record before the person confirms it, with the same warning as for a change of the identity key. Since the next answer no longer differs from what it remembers, the client keeps with the address that it waits for the person, across restarts and later versions, and does the same for the confirmations of [section 16.12](#1612-generations-endpoints-and-errors). After a new generation only the first case counts, as the record may be an older one; section 16.12 covers the rest.
 
 The record in a prekey bundle is checked exactly like a looked-up record, before any prekey is used. Step 8 forbids going back: a post office cannot answer a claim with an older record, for example one from before a device was revoked, once the client has verified a newer one. Each prekey MUST belong to a device that is active in that record.
 

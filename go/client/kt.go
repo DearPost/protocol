@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -166,7 +167,9 @@ var ErrKTDown = errors.New("dearpost: answer without a valid key transparency pr
 // before, or the generation started less than kt.NewContactGap after the
 // client first looked the address up (section 16.12). The client has
 // accepted the new record; the app treats this like a key change and asks
-// before it uses the record.
+// before it uses the record. Until ConfirmAddress every answer about the
+// address gives this error again; about the device's own address, which
+// its person cannot be asked to confirm, it comes once.
 var ErrRelinked = errors.New("dearpost: the post office restarted its key transparency log: confirm this address before writing")
 
 // ErrDevicesChanged means a device id of the address stands for another
@@ -175,8 +178,15 @@ var ErrRelinked = errors.New("dearpost: the post office restarted its key transp
 // 6.4): whoever made the record holds the identity key and hides a device
 // of theirs behind one the owner knows. The client has accepted the new
 // record; the app treats this like a key change and asks before it uses
-// the record.
+// the record. It comes again as ErrRelinked does.
 var ErrDevicesChanged = errors.New("dearpost: a device of this address was replaced by another: confirm this address before writing")
+
+// ConfirmAddress keeps that the person confirmed an address after
+// ErrRelinked or ErrDevicesChanged: its record may be used again.
+func (c *Client) ConfirmAddress(address string) error {
+	c.verifier().Confirm(address)
+	return c.saveKT()
+}
 
 // checkRecord checks a record and its proof before the record is used.
 // answer is the exact answer the record came in.
@@ -201,10 +211,14 @@ func (c *Client) checkRecord(address string, answer []byte, rec *dearpost.Addres
 	if err := c.saveKT(); err != nil {
 		return err
 	}
+	relinked, replaced := res.Relinked, len(res.ChangedDevices) > 0
+	if !slices.Contains(c.Device.Addresses(), address) {
+		relinked, replaced = c.verifier().Unconfirmed(address)
+	}
 	switch {
-	case res != nil && len(res.ChangedDevices) > 0:
+	case replaced:
 		return ErrDevicesChanged
-	case res != nil && res.Relinked:
+	case relinked:
 		return ErrRelinked
 	}
 	return nil
