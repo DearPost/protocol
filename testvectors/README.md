@@ -187,7 +187,7 @@ Byte strings are hex and objects are deterministic CBOR; decode every object and
 
 The sender checks of [section 16.7](../PROTOCOL.md#167-proofs-for-senders). Each case starts with a client that knows nothing about the log.
 
-- If `policy` is present, the client requires `quorum` cosignatures from the listed `witnesses` for this domain (a strict majority of them, `floor(n / 2) + 1` of `n`, for a directory-listed office: [section 15.4](../PROTOCOL.md#154-witnesses)), and refuses an invalid cosignature of a listed witness.
+- If `policy` is present, the client requires `quorum` cosignatures from the listed `witnesses` for this domain (a strict majority of them, `floor(n / 2) + 1` of `n`, for a directory-listed office: [section 15.4](../PROTOCOL.md#154-witnesses)). An invalid cosignature counts as a missing one: `witness-majority-beside-invalid` passes with the two valid ones, `check3-invalid-cosignature` fails with one.
 - The client verifies the `steps` in order, with its clock at the step's `now`. Before each step it would send `kt_since` equal to the step's `kt_since`.
 - A step has a `record` (null for `no-such-address`) and a `kt_proof` (null for an answer that came without one).
 

@@ -374,6 +374,54 @@ func TestMajority(t *testing.T) {
 	}
 }
 
+// An invalid cosignature counts as a missing one (section 16.9): a head
+// passes with a strict majority of valid ones whatever else it carries, and
+// with nothing less.
+func TestInvalidCosignatureIsMissing(t *testing.T) {
+	f := newFixture(t)
+	anna := newPerson(t, "anna@example.org", f.now)
+	f.log.put(anna.next(t))
+	f.tick()
+	keys := map[string]dearpost.HybridPublicKey{}
+	valid, newKey := map[string]dearpost.Cosignature{}, map[string]dearpost.Cosignature{}
+	rec, p := f.log.lookup(anna.address, 0)
+	cp := p.Head.Head.Checkpoint()
+	other := cp
+	other.Epoch++
+	var elsewhere dearpost.Cosignature // of w3.org, on another head
+	for _, w := range []string{"w1.org", "w2.org", "w3.org"} {
+		listed, _ := dearpost.NewSigningKey()
+		changed, _ := dearpost.NewSigningKey()
+		keys[w] = listed.Public()
+		valid[w], _ = dearpost.Cosign(listed, w, cp)
+		newKey[w], _ = dearpost.Cosign(changed, w, cp) // its key changed after the directory was signed
+		elsewhere, _ = dearpost.Cosign(listed, w, other)
+	}
+	for _, tc := range []struct {
+		name   string
+		cosigs []dearpost.Cosignature
+		ok     bool
+	}{
+		{"two valid, one under a new key", []dearpost.Cosignature{valid["w1.org"], valid["w2.org"], newKey["w3.org"]}, true},
+		{"the invalid one first", []dearpost.Cosignature{newKey["w3.org"], valid["w1.org"], valid["w2.org"]}, true},
+		{"two valid, one of another head", []dearpost.Cosignature{valid["w1.org"], valid["w2.org"], elsewhere}, true},
+		{"a witness with a valid one after an invalid one", []dearpost.Cosignature{newKey["w1.org"], valid["w1.org"], valid["w2.org"]}, true},
+		{"one valid, two under new keys", []dearpost.Cosignature{valid["w1.org"], newKey["w2.org"], newKey["w3.org"]}, false},
+		{"one valid, one of another head", []dearpost.Cosignature{valid["w1.org"], elsewhere}, false},
+		{"one valid, copied under the other names", []dearpost.Cosignature{valid["w1.org"], {Witness: "w2.org", Sig: valid["w1.org"].Sig}, {Witness: "w3.org", Sig: valid["w1.org"].Sig}}, false},
+		{"one valid, three times", []dearpost.Cosignature{valid["w1.org"], valid["w1.org"], valid["w1.org"]}, false},
+		{"none valid", []dearpost.Cosignature{newKey["w1.org"], newKey["w2.org"], newKey["w3.org"]}, false},
+	} {
+		v := f.verifier()
+		v.Policy = func(string) Policy { return Policy{Witnesses: WitnessPolicy{Keys: keys, Quorum: Majority(len(keys))}} }
+		p.Head.Cosigs = tc.cosigs
+		_, err := v.VerifyLookup(anna.address, rec, p)
+		if tc.ok && err != nil || !tc.ok && !errors.Is(err, ErrWitnesses) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
 // An office the directory lists with one witness needs that witness's
 // cosignature, and no other witness's counts in its place (section 16.9).
 func TestMajorityOfOne(t *testing.T) {
