@@ -31,7 +31,7 @@ func (c *Client) RegisterPush(ctx context.Context, pinned dearpost.HybridPublicK
 	if err != nil {
 		return time.Time{}, err
 	}
-	now := c.Now()
+	now := c.officeNow()
 	_, domain := dearpost.SplitAddress(c.Device.Address)
 	for _, gw := range gws {
 		if gw.VerifyPinned(pinned, now) != nil {

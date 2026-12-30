@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -197,5 +198,72 @@ func TestPrekeysOfARefusedRegistration(t *testing.T) {
 	}
 	if _, err := c.PrekeyStatus(ctx); err != nil {
 		t.Fatalf("status after a refused registration: %v", err)
+	}
+}
+
+// A device clock that is set, forward or back, neither stops the device nor
+// makes it delete private parts early: requests, prekeys and their upkeep
+// go by the post office's time (section 9.2).
+func TestDeviceClockIsSet(t *testing.T) {
+	ctx, office := context.Background(), time.Unix(1_800_000_000, 0)
+	expires, next := uint64(0), uint64(5) // of the last-resort prekey; next_prekey_id
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(dearpost.HeaderTime, strconv.FormatInt(office.Unix(), 10))
+		signed, _ := strconv.ParseInt(r.Header.Get(dearpost.HeaderTime), 10, 64)
+		if d := office.Sub(time.Unix(signed, 0)).Abs(); d > dearpost.MaxClockSkew {
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write(dearpost.MustMarshal(dearpost.ErrorResponse{Error: dearpost.ErrCodeUnauthorized}))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path == dearpost.PathPrekeysReplace {
+			var up dearpost.PrekeyReplace
+			if err := dearpost.Unmarshal(body, &up); err != nil {
+				t.Error(err)
+			}
+			var st dearpost.PrekeysStatus
+			for _, k := range up.Prekeys {
+				st.NextPrekeyID = max(st.NextPrekeyID, k.PrekeyID+1)
+				if k.Kind == dearpost.PrekeyLastResort {
+					expires = k.Expires
+				} else {
+					st.OneTimeLeft++
+				}
+			}
+			next = st.NextPrekeyID
+			w.Write(dearpost.MustMarshal(st))
+			return
+		}
+		w.Write(dearpost.MustMarshal(dearpost.PrekeysStatus{NextPrekeyID: next}))
+	}))
+	defer srv.Close()
+	d, err := dearpost.NewDevice("anna@a.test", nil, office)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(srv.URL, d)
+	clock := office
+	c.Now = func() time.Time { return clock }
+	keys, err := d.MakePrekeys(3, true, office)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.RegisteredPrekeys(keys, office)
+	if _, err := c.PrekeyStatus(ctx); err != nil && !errors.Is(err, ErrStockMismatch) { // all claimed: 14 days to go
+		t.Fatal(err)
+	}
+	for _, off := range []time.Duration{30 * 24 * time.Hour, 0, -30 * 24 * time.Hour, 0} {
+		clock = office.Add(off)
+		if err := c.MaintainPrekeys(ctx, 3, 1); err != nil {
+			t.Fatalf("clock off by %v: %v", off, err)
+		}
+		for _, k := range keys {
+			if !d.HasPrekey(k.PrekeyID) {
+				t.Errorf("clock off by %v: private part %d is gone", off, k.PrekeyID)
+			}
+		}
+	}
+	if want := uint64(office.Add(dearpost.LastResortLifetime).Unix()); expires != want {
+		t.Errorf("a last-resort prekey until %d, want %d", expires, want)
 	}
 }

@@ -33,7 +33,7 @@ func refused(err error) bool {
 // were never stored; without an answer they may or may not be, and the
 // device has lost track.
 func (c *Client) settleUpload(keys []dearpost.Prekey, st dearpost.PrekeysStatus, err error) {
-	now := c.Now()
+	now := c.officeNow()
 	switch {
 	case err == nil:
 		c.Device.PrekeysAccepted(keys, st, now)
@@ -51,7 +51,7 @@ func (c *Client) PrekeyStatus(ctx context.Context) (dearpost.PrekeysStatus, erro
 	if err := c.do(ctx, http.MethodPost, dearpost.PathPrekeys, dearpost.PrekeysUpload{}, &st, true); err != nil {
 		return st, err
 	}
-	if !c.Device.Reconcile(st, c.Now()) {
+	if !c.Device.Reconcile(st, c.officeNow()) {
 		return st, ErrStockMismatch
 	}
 	return st, nil
@@ -67,7 +67,7 @@ func (c *Client) ReplacePrekeys(ctx context.Context, n int) (dearpost.PrekeysSta
 		body := c.Device.PendingReplace()
 		if body == nil {
 			var err error
-			if body, err = c.Device.MakeReplace(n, c.Now()); err != nil {
+			if body, err = c.Device.MakeReplace(n, c.officeNow()); err != nil {
 				return dearpost.PrekeysStatus{}, err
 			}
 		}
@@ -75,21 +75,21 @@ func (c *Client) ReplacePrekeys(ctx context.Context, n int) (dearpost.PrekeysSta
 		err := c.do(ctx, http.MethodPost, dearpost.PathPrekeysReplace, cbor.RawMessage(body), &st, true)
 		switch {
 		case err == nil:
-			if !c.Device.ReplaceAccepted(st, c.Now()) {
+			if !c.Device.ReplaceAccepted(st, c.officeNow()) {
 				return st, ErrStockMismatch
 			}
 			return st, nil
 		case IsCode(err, dearpost.ErrCodeConflict) && attempt == 0:
 			// The post office accepted higher ids than this device knows
 			// of, as after a restore from a backup.
-			c.Device.ReplaceRefused(c.Now())
+			c.Device.ReplaceRefused(c.officeNow())
 			var cur dearpost.PrekeysStatus
 			if err := c.do(ctx, http.MethodPost, dearpost.PathPrekeys, dearpost.PrekeysUpload{}, &cur, true); err != nil {
 				return cur, err
 			}
 			c.Device.SkipPrekeyIDs(cur.NextPrekeyID)
 		case refused(err):
-			c.Device.ReplaceRefused(c.Now())
+			c.Device.ReplaceRefused(c.officeNow())
 			return st, err
 		default:
 			// No answer, 401, 429 or 5xx: the same bytes go again next time.
@@ -100,8 +100,8 @@ func (c *Client) ReplacePrekeys(ctx context.Context, n int) (dearpost.PrekeysSta
 
 // MaintainPrekeys is the reference upkeep of the stock, run at least every
 // UpkeepEvery while the post office can be reached. It asks for the status
-// first: only once that signed request succeeded is the clock known to be
-// good, so a clock far off neither deletes private parts nor makes prekeys.
+// first: from then on the post office's time is known, and the stock goes by
+// it, so a device clock far off deletes no private part early.
 // Then it deletes private parts whose time is up, replaces the whole stock
 // with target prekeys when the device lost track or the stock is due for
 // rotation, and otherwise tops it up to target when fewer than low are left.
@@ -110,15 +110,15 @@ func (c *Client) MaintainPrekeys(ctx context.Context, target, low int) error {
 	if err != nil && !errors.Is(err, ErrStockMismatch) {
 		return err
 	}
-	c.Device.PrunePrekeys(c.Now())
-	if err == nil && !c.Device.NeedsReplace(c.Now()) && st.OneTimeLeft < low {
+	c.Device.PrunePrekeys(c.officeNow())
+	if err == nil && !c.Device.NeedsReplace(c.officeNow()) && st.OneTimeLeft < low {
 		if n := min(target, dearpost.MaxOneTimeStock) - st.OneTimeLeft; n > 0 {
-			if _, err := c.UploadPrekeys(ctx, n, false); err != nil && !c.Device.NeedsReplace(c.Now()) {
+			if _, err := c.UploadPrekeys(ctx, n, false); err != nil && !c.Device.NeedsReplace(c.officeNow()) {
 				return err
 			}
 		}
 	}
-	if !c.Device.NeedsReplace(c.Now()) {
+	if !c.Device.NeedsReplace(c.officeNow()) {
 		return nil
 	}
 	_, err = c.ReplacePrekeys(ctx, target)

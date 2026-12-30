@@ -381,7 +381,7 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 	if err != nil {
 		return none, err
 	}
-	m, err := dearpost.NewMovePointer(c.Device.Identity, cur.Address, to, c.Now())
+	m, err := dearpost.NewMovePointer(c.Device.Identity, cur.Address, to, c.officeNow())
 	if err != nil {
 		return none, err
 	}
@@ -421,7 +421,7 @@ func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterO
 	} else if err != nil {
 		return nil, err
 	}
-	dev, err := c.Device.At(to, c.Now())
+	dev, err := c.Device.At(to, c.officeNow())
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +512,7 @@ func (c *Client) pointer(from, to string) (dearpost.MovePointer, error) {
 	if c.Device.Identity == nil {
 		return dearpost.MovePointer{}, errors.New("dearpost: the device does not hold the identity key")
 	}
-	return dearpost.NewMovePointer(c.Device.Identity, from, to, c.Now())
+	return dearpost.NewMovePointer(c.Device.Identity, from, to, c.officeNow())
 }
 
 // SetMove turns on or off whether an address the person left says that
@@ -568,7 +568,7 @@ func (c *Client) DeleteAddress(ctx context.Context) (Deletion, error) {
 	if c.Device.Identity == nil {
 		return Deletion{}, errors.New("dearpost: the device does not hold the identity key")
 	}
-	d, err := dearpost.NewAddressDeletion(c.Device.Identity, c.Device.Address, c.Now())
+	d, err := dearpost.NewAddressDeletion(c.Device.Identity, c.Device.Address, c.officeNow())
 	if err != nil {
 		return Deletion{}, err
 	}

@@ -253,7 +253,7 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 	}
 	if registrationRefused(err) {
 		c.PendingRegistration = nil
-		c.Device.PrekeysRefused(req.Prekeys, false, c.Now())
+		c.Device.PrekeysRefused(req.Prekeys, false, c.officeNow())
 	}
 	if err != nil {
 		return dearpost.AddressRecord{}, err
@@ -297,7 +297,7 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 	c.verifier().RecordUpload(rec.Address, rec)
 	if same {
 		// The prekeys of the accepted request are the device's first stock.
-		c.Device.RegisteredPrekeys(req.Prekeys, c.Now())
+		c.Device.RegisteredPrekeys(req.Prekeys, c.officeNow())
 	} else {
 		// "Already yours" stores none: which ones are there, only the
 		// request that created the address knows.
@@ -348,7 +348,7 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 	if err != nil {
 		if registrationRefused(err) {
 			c.PendingRebind = nil
-			c.Device.PrekeysRefused(sent.Prekeys, false, c.Now())
+			c.Device.PrekeysRefused(sent.Prekeys, false, c.officeNow())
 		}
 		return out.Record, err
 	}
@@ -361,7 +361,7 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 		return out.Record, err
 	}
 	c.PendingRebind = nil // not before: an answer that does not verify is asked for again
-	c.Device.RegisteredPrekeys(sent.Prekeys, c.Now())
+	c.Device.RegisteredPrekeys(sent.Prekeys, c.officeNow())
 	c.verifier().WatchOwn(rec.Address)
 	c.verifier().RecordUpload(rec.Address, rec)
 	return out.Record, c.saveKT()

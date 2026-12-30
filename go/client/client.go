@@ -224,8 +224,19 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	return c.requestAs(ctx, method, path, body, header, sign)
 }
 
-// requestAs is request with the request signed by sign, if not nil.
+// requestAs is request with the request signed by sign, if not nil. One
+// refused only because the device clock was set since the last answer goes
+// once more, signed with the time this answer told.
 func (c *Client) requestAs(ctx context.Context, method, path string, body []byte, header http.Header, sign func(*http.Request) error) (*http.Response, []byte, error) {
+	before, _ := c.clockSkew()
+	resp, data, err := c.requestOnce(ctx, method, path, body, header, sign)
+	if after, _ := c.clockSkew(); sign != nil && IsCode(err, dearpost.ErrCodeUnauthorized) && (after-before).Abs() > dearpost.MaxClockSkew {
+		return c.requestOnce(ctx, method, path, body, header, sign)
+	}
+	return resp, data, err
+}
+
+func (c *Client) requestOnce(ctx context.Context, method, path string, body []byte, header http.Header, sign func(*http.Request) error) (*http.Response, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, err
@@ -286,8 +297,8 @@ func apiError(resp *http.Response, data []byte) *APIError {
 }
 
 // ErrClockSkew means the device clock differs from the post office's by
-// more than dearpost.MaxClockSkew: proofs cannot be checked, and the office
-// refuses signed requests, until the device clock is set right.
+// more than dearpost.MaxClockSkew: proofs cannot be checked until the device
+// clock is set right.
 var ErrClockSkew = errors.New("dearpost: the device clock differs from the post office's: check the device clock")
 
 // clockSkew returns how far the device clock is ahead of the post office's
@@ -471,7 +482,7 @@ func (c *Client) OpenLetter(item dearpost.InboxItem, held []dearpost.Acceptance,
 			signers = append(signers, a)
 		}
 	}
-	kept, err := dearpost.KeepAcceptancesOf(held, item.Acceptances, signers, c.Device.Addresses(), c.Now())
+	kept, err := dearpost.KeepAcceptancesOf(held, item.Acceptances, signers, c.Device.Addresses(), c.officeNow())
 	return sl, kept, err
 }
 
@@ -1012,7 +1023,7 @@ func (c *Client) Ack(ctx context.Context, items ...dearpost.InboxItem) error {
 
 // UploadPrekeys adds one-time prekeys and, optionally, a new last-resort one.
 func (c *Client) UploadPrekeys(ctx context.Context, n int, lastResort bool) (int, error) {
-	keys, err := c.Device.MakePrekeys(n, lastResort, c.Now())
+	keys, err := c.Device.MakePrekeys(n, lastResort, c.officeNow())
 	if err != nil {
 		return 0, err
 	}
@@ -1124,7 +1135,7 @@ func (c *Client) PublishMove(ctx context.Context, to string) error {
 	if err != nil {
 		return err
 	}
-	m, err := dearpost.NewMovePointer(c.Device.Identity, c.Device.Address, to, c.Now())
+	m, err := dearpost.NewMovePointer(c.Device.Identity, c.Device.Address, to, c.officeNow())
 	if err != nil {
 		return err
 	}
