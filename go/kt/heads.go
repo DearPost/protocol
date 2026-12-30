@@ -102,19 +102,21 @@ func CheckGenesis(h dearpost.TreeHead) error {
 	return nil
 }
 
-// Linked reports whether next follows prev by hash alone: the same log and
-// generation, the next epoch, and prev equal to the chain of prev.
+// Linked reports whether next follows prev by hash alone: the next epoch,
+// and prev equal to the chain of prev.
 func Linked(prev, next dearpost.TreeHead) bool {
-	return next.Log == prev.Log && next.Gen == prev.Gen && next.Epoch == prev.Epoch+1 && bytes.Equal(next.Prev, prev.Chain())
+	return next.Epoch == prev.Epoch+1 && bytes.Equal(next.Prev, prev.Chain())
 }
 
 // CheckRules checks the rules of section 16.5 between two linked heads:
-// shape, VRF key, time and size.
+// shape, log, generation, VRF key, time and size.
 func CheckRules(prev, next dearpost.TreeHead) error {
 	if err := next.CheckShape(); err != nil {
 		return err
 	}
 	switch {
+	case next.Log != prev.Log || next.Gen != prev.Gen:
+		return fmt.Errorf("%w: another log or generation", ErrHeadRules)
 	case !bytes.Equal(next.VRFKey, prev.VRFKey):
 		return fmt.Errorf("%w: VRF key changed", ErrHeadRules)
 	case next.Time < prev.Time:
@@ -133,8 +135,8 @@ func CheckNext(prev, next dearpost.TreeHead) error {
 	return CheckRules(prev, next)
 }
 
-// CheckLinks checks that heads are consecutive heads of one log and
-// generation, each linked to the one before by its chain.
+// CheckLinks checks that heads are consecutive, each linked to the one
+// before by its chain.
 func CheckLinks(heads []dearpost.TreeHead) error {
 	if len(heads) == 0 {
 		return fmt.Errorf("%w: no heads", ErrHeadRules)

@@ -51,16 +51,17 @@ func seenOK(s *dearpost.SeenHead, key dearpost.HybridPublicKey, log string) bool
 	return s != nil && s.Log == log && len(s.Chain) == dearpost.KTHashSize && s.Verify(key) == nil
 }
 
-// linkedTo checks that heads are linked consecutive heads of the log from
-// epoch first to the head of b, which they end at.
-func linkedTo(heads []dearpost.TreeHead, log string, first uint64, b *dearpost.SeenHead) error {
+// names reports whether the log signed s for what its head h says; that
+// its chain is the one of h is checked before.
+func names(s dearpost.SeenHead, h dearpost.TreeHead) bool {
+	return s.Log == h.Log && s.Gen == h.Gen && s.Time == h.Time
+}
+
+// linkedTo checks that heads are linked consecutive heads from epoch first
+// to the head of b, which they end at.
+func linkedTo(heads []dearpost.TreeHead, first uint64, b *dearpost.SeenHead) error {
 	if len(heads) == 0 || heads[0].Epoch != first || uint64(len(heads)) != b.Epoch-first+1 {
 		return notEvidence("heads do not cover the epochs")
-	}
-	for _, h := range heads {
-		if h.Log != log || h.Gen != b.Gen {
-			return notEvidence("heads of another log")
-		}
 	}
 	if CheckLinks(heads) != nil {
 		return notEvidence("heads do not link")
@@ -90,7 +91,7 @@ func splitView(ev dearpost.KTEvidence, key dearpost.HybridPublicKey, log string)
 	if a.Epoch > b.Epoch {
 		return notEvidence("a is later than b")
 	}
-	if err := linkedTo(ev.Heads, log, a.Epoch, b); err != nil {
+	if err := linkedTo(ev.Heads, a.Epoch, b); err != nil {
 		return err
 	}
 	if bytes.Equal(ev.Heads[0].Chain(), a.Chain) {
@@ -100,17 +101,17 @@ func splitView(ev dearpost.KTEvidence, key dearpost.HybridPublicKey, log string)
 }
 
 // badChain: a signed head that commits, through its chain, to heads that
-// break the rules of section 16.5, or whose signed time is not the time of
-// the head it names.
+// break the rules of section 16.5, or whose signed time, log or generation
+// is not that of the head it names.
 func badChain(ev dearpost.KTEvidence, key dearpost.HybridPublicKey, log string) error {
 	b := ev.B
 	if !seenOK(b, key, log) || len(ev.Heads) == 0 {
 		return notEvidence("head")
 	}
-	if err := linkedTo(ev.Heads, log, ev.Heads[0].Epoch, b); err != nil {
+	if err := linkedTo(ev.Heads, ev.Heads[0].Epoch, b); err != nil {
 		return err
 	}
-	if CheckChain(ev.Heads) == nil && ev.Heads[len(ev.Heads)-1].Time == b.Time {
+	if CheckChain(ev.Heads) == nil && names(*b, ev.Heads[len(ev.Heads)-1]) {
 		return notEvidence("the heads follow the rules")
 	}
 	return nil

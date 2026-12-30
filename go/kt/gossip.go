@@ -205,24 +205,20 @@ func (v *Verifier) CheckLink(s dearpost.SeenHead, heads []dearpost.TreeHead, las
 	if len(heads) == 0 || heads[0].Epoch != a.Epoch || uint64(len(heads)) != b.Epoch-a.Epoch+1 {
 		return invalid("heads do not cover the epochs")
 	}
-	for _, h := range heads {
-		if h.Log != s.Log || h.Gen != s.Gen {
-			return invalid("heads of another log")
-		}
-	}
 	if err := CheckLinks(heads); err != nil {
 		return invalid("%v", err)
 	}
 	end := heads[len(heads)-1]
-	if bytes.Equal(end.Chain(), b.Chain) && end.Time != b.Time {
-		// The log signed a time that is not the time of the head it names.
-		return &AlarmError{Reason: "the log signed a head with another time than its own", Evidence: &dearpost.KTEvidence{
+	if bytes.Equal(end.Chain(), b.Chain) && !names(b, end) {
+		// The log signed a time that is not the time of the head it names,
+		// or a head of another log or generation as its own.
+		return &AlarmError{Reason: "the log signed a head as another one than it is", Evidence: &dearpost.KTEvidence{
 			Kind: dearpost.EvidenceBadChain, Descriptor: d, B: &b, Heads: heads}}
 	}
 	if !bytes.Equal(end.Chain(), b.Chain) {
 		// The log answered with heads that end elsewhere. Only its
 		// signature on that end makes it evidence.
-		if last == nil || last.Verify(pin.DomainKey) != nil || !bytes.Equal(dearpost.MustMarshal(last.Head), dearpost.MustMarshal(end)) {
+		if last == nil || end.Log != b.Log || end.Gen != b.Gen || last.Verify(pin.DomainKey) != nil || !bytes.Equal(dearpost.MustMarshal(last.Head), dearpost.MustMarshal(end)) {
 			return invalid("heads do not end at the seen head")
 		}
 		lastSeen := last.Seen()
@@ -233,8 +229,8 @@ func (v *Verifier) CheckLink(s dearpost.SeenHead, heads []dearpost.TreeHead, las
 		return &AlarmError{Reason: "two heads of the log do not share a history", Evidence: &dearpost.KTEvidence{
 			Kind: dearpost.EvidenceSplitView, Descriptor: d, A: &a, B: &b, Heads: heads}}
 	}
-	if heads[0].Time != a.Time {
-		return &AlarmError{Reason: "the log signed a head with another time than its own", Evidence: &dearpost.KTEvidence{
+	if !names(a, heads[0]) {
+		return &AlarmError{Reason: "the log signed a head as another one than it is", Evidence: &dearpost.KTEvidence{
 			Kind: dearpost.EvidenceBadChain, Descriptor: d, B: &a, Heads: heads[:1]}}
 	}
 	if err := CheckChain(heads); err != nil {
