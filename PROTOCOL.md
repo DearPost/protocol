@@ -590,6 +590,24 @@ address-record = {
 
 The record is signed by the identity key, so a post office cannot add a device, remove a revocation or change the identity key without the owner's key. Clients MUST verify the signature and every device certificate. A post office MUST reject a new record whose `version` is not exactly one higher than the current one.
 
+**A record has a maximum**, far above what a person with many devices reaches: everybody who writes to the address fetches it, and its post office keeps every version for 30 days.
+
+| Part | At most |
+|---|---|
+| Devices that are not revoked | 32 |
+| Certificates in `devices`, those of revoked devices included | 64 |
+| Device ids: those in `devices` and those in `revoked`, each counted once | 1000 |
+| One encoded certificate | 10 KiB |
+| Everything else in the record, without `rebind.previous` | 16 KiB |
+
+- Every id in `revoked` has exactly 16 bytes. The record in `rebind.previous` has the same maxima for itself.
+- A record over a maximum does not verify, wherever it comes from. A post office answers an upload of one with `400 bad-request`, and one that another post office serves with `502 office-down`.
+- A revocation never takes a record over a maximum: it moves an id from one list to the other, or marks a listed one. So the owner can always revoke every device.
+- Where the previous version is over a maximum already, because it was stored before there were any, the next one may hold as much of that part as it did: its owner goes on revoking and confirming devices, and adds none until the record is below.
+- An app that uploads a record SHOULD leave out the certificates of revoked devices. A revoked device may read the history of the address for 30 days without one ([section 16.8](#168-monitoring-by-the-owner)).
+
+A record without a rebind takes at most 0.69 MB, so an answer that carries one fits into 1 MiB with its proof and a prekey for each device. With the certificates of today, about 7.5 KB each, a person with three devices has a record of 28 KB, one with ten of 81 KB.
+
 **A device id stands for one device for ever.** Whoever holds the identity key can sign any record, also a thief, so the next version of a record under the same identity key is bound to the one before:
 
 - A certificate listed under a `device_id` of the previous version MUST have the same `device_key`, `created` and `v`, and an `active_from` that is not later. Only an active device moves `active_from` to an earlier time, when the person confirms a waiting device ([section 6.5](#65-adding-a-device)).
@@ -626,6 +644,10 @@ device-alert = {
 - An app that does not know the kind skips it, and learns of the device from the `record` message or its next check of the address ([section 16.8](#168-monitoring-by-the-owner)).
 
 A device that adds itself, without an existing device, MUST NOT change anything else: the post office refuses its record with `403 forbidden` unless every certificate of the previous version is in it byte for byte, `revoked` is the same, and the only new certificate is its own, with an `active_from` at least 24 hours ahead. A device that was revoked does not add itself again under its old `device_id`.
+
+At most 4 devices of a record wait for their `active_from` at a time. The post office refuses a record that adds one more with `rate-limited` and a `Retry-After` until the first of them becomes active; it passes sooner once an active device confirms or revokes one. So whoever has only the identity key adds few devices in the 24 hours the owner has to revoke them.
+
+**The owner always gets through.** Whatever others who have the identity key upload, the post office takes a revocation or a confirmation from an active device at once, or in the next epoch of the log: other changes leave it a place among the versions that wait for the tree ([section 16.6](#166-pending-bindings)), and no limit on how often a record changes holds for it ([section 9.7](#97-device-management)).
 
 **A device that is not active yet** acts for the address only from its `active_from`, or once another device confirms it by signing its certificate again with the current time (step 2). Until then, with 5 minutes for clocks, the post office lets it only prepare itself:
 
@@ -1392,7 +1414,7 @@ error-response = {
 | `first-letter-limit` | 429 with `Retry-After`: the sender wrote to many new people today ([section 13.2](#132-first-letters)). The client keeps the letter in transit and sends it again later. |
 | `no-prekeys` | No recipient device has a prekey right now. 503 with `Retry-After`. |
 | `stale-record` | 409: the envelope is sealed only for devices that are no longer active, for example the devices a rebind retired. Fetch the record and prekeys again and seal again at once. |
-| `unavailable` | A service the post office relies on (Apple, Google) does not answer, or it could not store a registration in time ([section 9.1](#91-registration)). 503 with `Retry-After`. Never fall back to ordinary email. |
+| `unavailable` | A service the post office relies on (Apple, Google) does not answer, or it could not store a registration in time ([section 9.1](#91-registration)), or it has no memory for a history now ([section 16.8](#168-monitoring-by-the-owner)). 503 with `Retry-After`. Never fall back to ordinary email. |
 | `address-moved` | 410: the person has another address now; `move` names it ([section 6.8](#68-changing-the-address)). The client checks it, and sends the letter there. |
 | `change-limit` | 403: the account has used up its changes of address to a new name, or those on the person's own domains, which count apart ([section 6.8](#68-changing-the-address)). `until` says when the next ones come. |
 | `device-waiting` | 403: the device is not active yet and may not act for the address ([section 6.5](#65-adding-a-device)). `active_from` says from when it may, unless another device confirms it sooner. A letter stays on the device and leaves then. |
@@ -1596,7 +1618,7 @@ The `acceptances` of a letter are the post offices' statements that its sender w
 
 ### 9.7. Device management
 
-- `PUT /v0/address-record?kt_since=<version>` uploads a new signed address record (add or revoke a device) and answers with a `lookup-response`. Its proof carries the pending binding of the new version ([section 16.6](#166-pending-bindings)), with the steps from `kt_since`, the last version the device has verified (the previous version if absent). When 4 versions of the address already wait for the tree, it answers `rate-limited`. The post office MUST refuse with `403 forbidden` every record that breaks the rules of [section 6.4](#64-address-record) for device ids, whoever uploads it, and with `409 conflict` one that lists a `device_id` of another address.
+- `PUT /v0/address-record?kt_since=<version>` uploads a new signed address record (add or revoke a device) and answers with a `lookup-response`. Its proof carries the pending binding of the new version ([section 16.6](#166-pending-bindings)), with the steps from `kt_since`, the last version the device has verified (the previous version if absent). It answers `rate-limited` with `Retry-After` when too many versions of the address wait for the tree ([section 16.6](#166-pending-bindings)), when too many devices of the record wait for their `active_from` ([section 6.5](#65-adding-a-device)), and when the earlier versions of the person's records that it keeps have no room for another ([section 16.8](#168-monitoring-by-the-owner)); requests from devices that no address knows are limited per network too. The post office MUST refuse with `403 forbidden` every record that breaks the rules of [section 6.4](#64-address-record) for device ids, whoever uploads it, and with `409 conflict` one that lists a `device_id` of another address.
 - `GET /v0/kt/history/{address}?since=<version>` returns the versions of the device owner's address record from the last 30 days, with proofs ([section 16.8](#168-monitoring-by-the-owner)).
 - `POST /v0/prekeys` uploads `{ "prekeys": [* prekey] }` (one-time prekeys or a new last-resort prekey) and answers a `prekeys-status` ([section 6.3](#63-prekeys)). An upload with an id below `next_prekey_id`, or one that would take the stock over the limit, is refused whole, with `409 conflict` or, for a request that is wrong by itself, `400 bad-request` ([section 6.3](#63-prekeys)).
 - `POST /v0/prekeys/replace` replaces the whole one-time stock ([section 9.10](#910-replace-the-prekey-stock)).
@@ -1611,7 +1633,7 @@ The `acceptances` of a letter are the post offices' statements that its sender w
 
 ### 9.8. Block and report
 
-- `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes that arrive from then on; letters the devices already fetched stay with them ([SYNC.md section 6.2](SYNC.md#62-contacts)). `POST /v0/blocks/remove` takes it off.
+- `POST /v0/blocks` with `{ "address": tstr }` adds a sender address to the device owner's block list. The post office stores `SHA-256(sender_address)` and discards matching envelopes that arrive from then on; letters the devices already fetched stay with them ([SYNC.md section 6.2](SYNC.md#62-contacts)). `POST /v0/blocks/remove` takes it off. A post office MAY limit how many addresses a person blocks (the reference post office: 10,000). It then refuses a new one with `rate-limited` and `Retry-After`, and never one that is blocked already, which another device of the person may send again; unblocking an address makes room. The devices drop letters from a blocked sender themselves, so the block holds either way.
 - `POST /v0/reports` reports a letter from Requests:
 
   ```
@@ -2863,7 +2885,7 @@ The post office keeps the content of every head of the current generation, which
 
 ### 16.6. Pending bindings
 
-A record version enters the tree when the epoch it is assigned to is published. That is normally the open epoch, within the hour. Each further version of the same address that waits for the tree takes the epoch after the one before it, so the last of the at most 4 that may wait enters within 4 epochs, and an epoch without room for a change (below) passes it on to the next. No version is assigned more than 6 epochs after the latest published one (`assign_ahead`, below): every stored version enters the tree within 6 epochs. While the log publishes on time, a version enters the tree within the hour, and under 6 hours when several changes of one address come in a row or a surge of changes fills epochs.
+A record version enters the tree when the epoch it is assigned to is published. That is normally the open epoch, within the hour. Each further version of the same address that waits for the tree takes the epoch after the one before it, so the last of the at most 6 that may wait enters within 6 epochs, and an epoch without room for a change (below) passes it on to the next. No version is assigned more than 6 epochs after the latest published one (`assign_ahead`, below): every stored version enters the tree within 6 epochs. While the log publishes on time, a version enters the tree within the hour, and under 6 hours when several changes of one address come in a row or a surge of changes fills epochs.
 
 So that nobody waits, the post office signs a **pending binding**, a promise to include the version, as soon as the record changes:
 
@@ -2885,8 +2907,8 @@ A post office assigns each new record version to an epoch in the same transactio
 
 - It assigns the version to the open epoch, or to the epoch after the previous version of the same address, whichever is later.
 - An epoch holds at most 16384 changes, of which at most 8192 are new addresses, so that changes of existing addresses always find room; a post office may admit fewer new addresses per epoch (the reference post office: `-kt-new-per-epoch`). An epoch has no room for a new address once it has admitted as many new addresses as the post office admits per epoch, and none for any change once it holds 16384 changes; the post office then assigns the following one.
-- It never assigns an epoch more than 6 epochs after its latest published one (`assign_ahead`: the open epoch, three more for the waiting versions of one address, and two for full epochs). If no epoch up to there has room, the change is refused with `office-down` (503 with `Retry-After` until the next epoch closes) and nothing is stored: a registration does not take the name.
-- At most 4 versions of one address may wait for the tree. Further changes are refused with `rate-limited` (429) and `Retry-After` until the next epoch closes.
+- It never assigns an epoch more than 6 epochs after its latest published one (`assign_ahead`: the open epoch and one for each further waiting version of one address; the epochs a shorter queue leaves are for full epochs). If no epoch up to there has room, the change is refused with `office-down` (503 with `Retry-After` until the next epoch closes) and nothing is stored: a registration does not take the name.
+- At most 6 versions of one address may wait for the tree. Further changes are refused with `rate-limited` (429) and `Retry-After` until the next epoch closes. The last places are kept for securing the address, so that nobody who also has the identity key, or a stolen device, can take them all: a device that adds itself is refused the same way once 4 wait, and a change by an active device that neither revokes a device nor confirms a waiting one, or that adds one, once 5 wait. Revocations, confirmations, rebinds and their cancels use all 6. A registration and two devices that add themselves and are confirmed fit into one epoch.
 - A version that does not continue its address in the log (a version other than the next one, or a new address at another version than 1) is refused with `office-down` and not stored. The post office alerts its operator, who repairs the log by starting a new generation (section 16.12).
 - Registration ([section 9.1](#91-registration)), record updates ([section 9.7](#97-device-management)) and the commit and cancel of a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)) answer with a `lookup-response` whose proof carries the pending binding, so the uploading device can check it like any sender.
 
@@ -2971,9 +2993,9 @@ kt-version = { "epoch": uint, "record": address-record }
 
 The request is signed by a device listed in the current record, revoked or not, by a device that a version of the last 30 days removed from the record, or, for an address the person left, by a device of the person's address; otherwise the answer is 401 `unauthorized`. A device that was removed from the record without the owner's consent can still see how.
 
-The post office authenticates first, which costs one indexed read and one signature verification like any signed request, and then limits: requests that fail authentication per network source (section 9.2), answered `rate-limited` beyond their budget, and requests that pass it per device. Nobody can use up a device's budget, from its network or from behind the same reverse proxy, without its key. A request for an address that does not exist fails authentication like any other: no device can sign for it. Records are public through lookups, so the history reveals nothing beyond what lookups over 30 days would.
+The post office authenticates first, which costs one indexed read and one signature verification like any signed request, and then limits: requests that fail authentication per network source (section 9.2), answered `rate-limited` beyond their budget, and requests that pass it per device, by number, by the size of what they ask for and by how many are answered at once. A post office without memory for an answer refuses it with `unavailable` (503) and `Retry-After`. Nobody can use up a device's budget, from its network or from behind the same reverse proxy, without its key. A request for an address that does not exist fails authentication like any other: no device can sign for it. Records are public through lookups, so the history reveals nothing beyond what lookups over 30 days would.
 
-The post office keeps every version of an address for 30 days after the version that replaced it entered the tree (by the `time` of the head of its epoch), and the current version always. `from` is `since`, or the version before the oldest later version the post office still keeps if that is higher; if `since` is not below the current version, `from` is the current version and `versions` is empty. In a new generation of the log (section 16.12) the versions start at the one the generation started with, whose history begins at 32 zero bytes: `from` is the version before it and `base` is 32 zero bytes.
+The post office keeps every version of an address for 30 days after the version that replaced it entered the tree (by the `time` of the head of its epoch), and the current version always. It MAY limit the size of the replaced versions it keeps of one person's records, and then refuses a change that would go beyond with `rate-limited` and a `Retry-After` until enough of them are 30 days old. The limit MUST leave room for revoking and confirming every device of the record, which it never refuses, nor a rebind or its cancel, and the whole history MUST stay below 32 MiB, since a client MAY refuse an answer above that. The reference post office keeps 24 MiB: about 900 changes in 30 days with three devices, 310 with ten. `from` is `since`, or the version before the oldest later version the post office still keeps if that is higher; if `since` is not below the current version, `from` is the current version and `versions` is empty. In a new generation of the log (section 16.12) the versions start at the one the generation started with, whose history begins at 32 zero bytes: `from` is the version before it and `base` is 32 zero bytes.
 
 **The checkpoint.** Each device keeps, per own address, a monitoring checkpoint: the generation of the log, the version its last successful history check ended at, that version's history and record, and when that check found the version current. Only a successful history check moves the checkpoint. Lookups of the device's own address (section 16.7, for example to check a promise that falls due or to build its next record) move the device's anchor for lookups, never the checkpoint: a version the device accepted in a lookup is still checked by the history. `since` is the checkpoint's version; it is 0 for the first check and for the first check after the log started a newer generation than the checkpoint's.
 
@@ -3266,7 +3288,7 @@ Measured with the reference post office (SQLite page sizes, indexes included) wi
 |---|---|
 | Tree | 167 bytes per address: 121 for its leaf with the index, 46 for inner nodes. 167 MB for one million addresses |
 | Heads | About 130 bytes per hour, about 1.1 MB per year; signatures for 30 days |
-| Record versions and their steps | 117 bytes per change, kept 30 days after the version that superseded them entered the tree |
+| Record versions and their steps | 117 bytes per change and the record itself, kept 30 days after the version that superseded them entered the tree; at most 24 MiB of records per person ([section 16.8](#168-monitoring-by-the-owner)) |
 | Pending bindings | Until the version is in the tree |
 | Updates for witnesses | 478 bytes per change, kept 8 days |
 | Nodes a build replaced | About 340 bytes per change of the last epoch, until the next build |
