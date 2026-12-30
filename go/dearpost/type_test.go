@@ -97,7 +97,6 @@ func TestSealChecksTheType(t *testing.T) {
 // A reader discards a broken device setup and one from somebody else, and
 // keeps a letter with what it does not understand (sections 7.1 and 7.3).
 func TestOpenChecksTheType(t *testing.T) {
-	now := time.Now()
 	root := make([]byte, RecoveryRootSize)
 	for _, tc := range []struct {
 		why    string
@@ -127,7 +126,7 @@ func TestOpenChecksTheType(t *testing.T) {
 			p.alice = p.bobMac
 		}
 		tc.change(l)
-		env, _ := sealRaw(t, l, p, now)
+		env, _ := sealRaw(t, l, p, time.Now())
 		if _, err := p.bob.Open(env); (err == nil) != tc.opens {
 			t.Errorf("%s: %v", tc.why, err)
 		}
@@ -137,13 +136,12 @@ func TestOpenChecksTheType(t *testing.T) {
 // Once a one-time prekey has opened a content key, its private part goes,
 // whatever the content turns out to be (section 7.3).
 func TestOpenDeletesThePrekeyOfABadLetter(t *testing.T) {
-	now := time.Now()
 	forged := func(p pair, prekeys []Prekey) Envelope {
 		l := rawLetter(LetterTypeLetter, "Hello", nil)
 		delete(l, "format")
 		l["from"] = "eve@a.test" // not the certificate's address
 		p.bobLastResort = prekeys
-		env, _ := sealRaw(t, l, p, now)
+		env, _ := sealRaw(t, l, p, time.Now())
 		return env
 	}
 	p := setup(t)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,11 +30,11 @@ func TestTransfersThatGetNowhereEnd(t *testing.T) {
 		"breaks": func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			parts := 0
+			var parts atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method {
 				case http.MethodPut:
-					parts++
+					parts.Add(1)
 					part(w)
 					return
 				case http.MethodPost:
@@ -48,17 +49,17 @@ func TestTransfersThatGetNowhereEnd(t *testing.T) {
 			start := time.Now()
 			err := newTestClient(t, srv.URL).SendUpload(ctx, env, UploadOptions{})
 			if err == nil || ctx.Err() != nil {
-				t.Fatalf("after %d parts: %v", parts, err)
+				t.Fatalf("after %d parts: %v", parts.Load(), err)
 			}
-			if took := time.Since(start); parts != FetchAttempts || took < least {
-				t.Errorf("%d parts in %v", parts, took)
+			if took := time.Since(start); parts.Load() != FetchAttempts || took < least {
+				t.Errorf("%d parts in %v", parts.Load(), took)
 			}
 		})
 	}
 	t.Run("download", func(t *testing.T) {
-		tries := 0
+		var tries atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-			tries++
+			tries.Add(1)
 			panic(http.ErrAbortHandler)
 		}))
 		defer srv.Close()
@@ -66,8 +67,8 @@ func TestTransfersThatGetNowhereEnd(t *testing.T) {
 		if _, err := newTestClient(t, srv.URL).FetchEnvelope(context.Background(), dearpost.RandomBytes(16), 1000); err == nil {
 			t.Fatal("no error")
 		}
-		if took := time.Since(start); tries < FetchAttempts || took < least {
-			t.Errorf("%d tries in %v", tries, took)
+		if took := time.Since(start); tries.Load() < FetchAttempts || took < least {
+			t.Errorf("%d tries in %v", tries.Load(), took)
 		}
 	})
 }
