@@ -573,6 +573,9 @@ func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dea
 	if identity != nil && !b.Record.IdentityKey.Equal(*identity) {
 		return dearpost.Envelope{}, dearpost.HybridPublicKey{}, &KeyChangedError{Record: b.Record}
 	}
+	// A letter written before a change of address comes from the address the
+	// person has now, the one its certificate vouches for (section 6.8).
+	letter.From = c.Device.Cert.Address
 	_, toDomain := dearpost.SplitAddress(letter.To)
 	env, err := dearpost.Seal(dearpost.SealOptions{
 		Letter:     letter,

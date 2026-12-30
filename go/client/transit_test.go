@@ -503,3 +503,34 @@ func TestTransitToAnotherKey(t *testing.T) {
 		t.Fatal(f, err)
 	}
 }
+
+// A letter written before the person changed their address, and sealed
+// after it, comes from the address they have now: every recipient compares
+// it with the certificate (sections 6.8 and 7.3).
+func TestTransitAfterAChangeOfAddress(t *testing.T) {
+	w := newTransitWorld(t)
+	w.write()
+	written := w.load().Letter.Written
+	rec, err := dearpost.NewRecord(w.sender.Identity, w.sender.Address, 1, []dearpost.DeviceCertificate{w.sender.Cert}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := dearpost.ChangeRecord(w.sender.Identity, rec, "anna@new.test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.sender.ChangeAddress(moved); err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(time.Hour)
+	if f, err := w.open(true); f != Accepted || err != nil {
+		t.Fatalf("%v, %v", f, err)
+	}
+	sl, err := w.boris.Open(w.arrived[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sl.Letter.From != "anna@new.test" || sl.Letter.Written != written {
+		t.Fatalf("from %s, written %d", sl.Letter.From, sl.Letter.Written)
+	}
+}

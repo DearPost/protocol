@@ -143,6 +143,28 @@ func TestSealRefusesABrokenMoveNotice(t *testing.T) {
 	}
 }
 
+// Nobody opens a letter whose from is not the address in the sender's
+// certificate (section 7.3), so none is sealed: it would be lost only at
+// the recipient, where the sender never learns of it.
+func TestSealRefusesAnotherSender(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	anna, rec := changeFixture(t, now)
+	ben, err := NewDevice("ben@new.test", nil, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := anna.MakePrekeys(1, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []string{"ben@old.test", ""} {
+		if _, err := Seal(SealOptions{Letter: Letter{Type: LetterTypeLetter, From: from, To: anna.Address, Written: uint64(now.Unix()), Body: "Hello"},
+			SenderCert: ben.Cert, SenderKey: ben.Key, Recipient: rec, Prekeys: keys, Now: now}); err == nil {
+			t.Errorf("sealed a letter from %q under the certificate of %s", from, ben.Address)
+		}
+	}
+}
+
 func TestAddressNoticeSizeHint(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	anna, rec := changeFixture(t, now)

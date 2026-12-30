@@ -87,6 +87,10 @@ func Seal(o SealOptions) (Envelope, error) {
 	if o.Letter.To != o.Recipient.Address {
 		return Envelope{}, errors.New("dearpost: letter recipient does not match the record")
 	}
+	if o.Letter.From != o.SenderCert.Address {
+		// Nobody would open it (section 7.3).
+		return Envelope{}, errors.New("dearpost: letter sender does not match the certificate")
+	}
 	if len(o.SeenHeads) > MaxSeenHeads {
 		return Envelope{}, errors.New("dearpost: too many seen heads")
 	}
