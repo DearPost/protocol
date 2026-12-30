@@ -1474,7 +1474,7 @@ upload-status = {
 
 ### 9.6. Receive envelopes
 
-A device opens a WebSocket at `GET /v0/stream`. The post office sends cached envelopes in the order it accepted them, and then streams new ones as they arrive. The device acknowledges each envelope by id after storing it, and the post office deletes it once all the devices it waits for have acknowledged it. Acknowledging an item twice, or an item the post office no longer has, is not an error.
+A device opens a WebSocket at `GET /v0/stream`, a request without a body: a post office may refuse one that announces a body (400 `bad-request`). The post office sends cached envelopes in the order it accepted them, and then streams new ones as they arrive. The device acknowledges each envelope by id after storing it, and the post office deletes it once all the devices it waits for have acknowledged it. Acknowledging an item twice, or an item the post office no longer has, is not an error.
 
 Each WebSocket message is binary and holds one CBOR map:
 
