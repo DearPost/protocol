@@ -113,11 +113,11 @@ func TestPendingReplaceGoesFirst(t *testing.T) {
 	if kept() != len(first) {
 		t.Errorf("without an answer %d of %d private parts are left", kept(), len(first))
 	}
-	// Two of the new ones were claimed meanwhile: the answer says so, and
-	// the stock is filled up in the same upkeep.
-	lose, statusDown, left = false, false, 1
-	upkeep("answered", false, "replace", "upload")
-	if len(bodies) != 3 || !bytes.Equal(bodies[0], bodies[1]) || !bytes.Equal(bodies[0], bodies[2]) {
+	// The answer comes after so long that the new stock is old itself, with a
+	// last-resort prekey that expired: it is replaced in the same upkeep.
+	lose, statusDown = false, false
+	upkeep("answered", false, "replace", "replace")
+	if len(bodies) != 4 || bytes.Equal(bodies[2], bodies[3]) || !bytes.Equal(bodies[0], bodies[1]) || !bytes.Equal(bodies[0], bodies[2]) {
 		t.Error("the replace went again with other bytes")
 	}
 	if d.PendingReplace() != nil || left != 3 || len(d.Stock().Held) != 3 {
@@ -129,7 +129,13 @@ func TestPendingReplaceGoesFirst(t *testing.T) {
 		t.Errorf("%d private parts are left, want those of the one-time prekeys", kept())
 	}
 	office = office.Add(6 * day)
-	upkeep("next rotation", false, "status", "replace")
+	lose = true
+	upkeep("next rotation, answer lost", true, "status", "replace")
+	// Two of the new ones were claimed meanwhile: the answer says so, and
+	// the stock is filled up in the same upkeep.
+	office = office.Add(time.Hour)
+	lose, left = false, 1
+	upkeep("answered soon", false, "replace", "upload")
 	office = office.Add(day)
 	upkeep("nothing due", false, "status")
 }

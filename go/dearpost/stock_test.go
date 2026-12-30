@@ -172,6 +172,25 @@ func TestStockReplace(t *testing.T) {
 	}
 }
 
+// The week of a stock counts from when it was made, not from the answer: the
+// last-resort prekey of a replace answered days later expires all the same.
+func TestStockWeekFromWhenItWasMade(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	d := registered(t, t0)
+	if _, err := d.MakeReplace(5, t0); err != nil {
+		t.Fatal(err)
+	}
+	if !d.ReplaceAccepted(PrekeysStatus{OneTimeLeft: 5, NextPrekeyID: d.Stock().Next}, t0.Add(3*24*time.Hour)) {
+		t.Fatal("replace status refused")
+	}
+	if d.NeedsReplace(t0.Add(StockRotation - UpkeepEvery - time.Second)) {
+		t.Fatal("replaced too early")
+	}
+	if !d.NeedsReplace(t0.Add(StockRotation - UpkeepEvery)) {
+		t.Fatal("the stock is kept longer than a week")
+	}
+}
+
 func TestStockOpenAndLastResort(t *testing.T) {
 	t0 := time.Unix(1_800_000_000, 0)
 	alice, _ := NewDevice("alice@a.test", nil, t0)

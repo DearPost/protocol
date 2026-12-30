@@ -36,8 +36,9 @@ type stock struct {
 	hasAccepted bool
 	accepted    uint64    // highest prekey id the post office accepted
 	lostTrack   bool      // a status did not fit, or a request got no answer
-	stockFrom   time.Time // when the current one-time stock began: registration or the last replace
+	stockFrom   time.Time // when the current one-time stock began: registration, or when the last replace was made
 	pending     []byte    // body of a replace that has no answer yet
+	pendingMade time.Time // when it was made
 	pendingIDs  []uint64
 }
 
@@ -219,7 +220,7 @@ func (d *Device) MakeReplace(n int, now time.Time) ([]byte, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.stock.pending = body
+	d.stock.pending, d.stock.pendingMade = body, now
 	d.stock.pendingIDs = d.stock.pendingIDs[:0]
 	for _, p := range keys {
 		d.stock.pendingIDs = append(d.stock.pendingIDs, p.PrekeyID)
@@ -256,7 +257,9 @@ func (d *Device) ReplaceAccepted(st PrekeysStatus, now time.Time) bool {
 	d.stock.accept(r.Prekeys, now)
 	d.stock.pending, d.stock.pendingIDs = nil, nil
 	d.stock.lostTrack = false
-	d.stock.stockFrom = now
+	// Not from the answer, which may come days later: the last-resort prekey
+	// lives from when it was made.
+	d.stock.stockFrom = d.stock.pendingMade
 	return d.stock.reconcile(st, now)
 }
 
