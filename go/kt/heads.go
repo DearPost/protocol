@@ -22,11 +22,14 @@ const (
 	UpdateWindow    = 7 * 24 * time.Hour
 	UpdateRetention = 8 * 24 * time.Hour
 	// MaxPendingVersions is how many versions of one address may wait for
-	// the tree. A device that adds itself needs only the identity key, so
-	// it is admitted only while fewer than MaxPendingSelfAdds wait: the
-	// places above them are for the active devices, whose revocations
-	// therefore never find every place taken by somebody else.
+	// the tree. The last place is for a version that secures the address: a
+	// revocation, a confirmation, a rebind or its cancel. Other changes are
+	// admitted while fewer than MaxPendingChanges wait, and a device that
+	// adds itself, which needs only the identity key, while fewer than
+	// MaxPendingSelfAdds do. So whoever else changes the record, securing
+	// it never finds every place taken.
 	MaxPendingVersions = 6
+	MaxPendingChanges  = 5
 	MaxPendingSelfAdds = 4
 	// AssignAhead is the furthest a post office assigns a version beyond
 	// its latest published epoch: the open epoch and one for each further
