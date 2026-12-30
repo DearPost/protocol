@@ -192,9 +192,12 @@ type WitnessPolicy struct {
 var ErrWitnesses = errors.New("kt: not enough witness cosignatures")
 
 // CheckCosigs counts distinct trusted witnesses with a valid cosignature on
-// the head and checks the quorum.
+// the head and checks the quorum, which alone lets a head pass. An invalid
+// cosignature counts as a missing one: the log does not sign the
+// cosignatures, so whoever passes a head on can leave one out, and refusing
+// the head for it would only hold up letters after a witness changed its key.
 func (p WitnessPolicy) CheckCosigs(h dearpost.SignedHead) error {
-	if p.Quorum <= 0 && len(p.Keys) == 0 {
+	if p.Quorum <= 0 {
 		return nil
 	}
 	cp := h.Head.Checkpoint()

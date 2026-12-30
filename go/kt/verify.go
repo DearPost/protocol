@@ -922,24 +922,7 @@ func (v *Verifier) checkSignedHead(pin Pin, h dearpost.SignedHead, d dearpost.Of
 			return ErrStaleHead
 		}
 	}
-	if err := wp.CheckCosigs(h); err != nil {
-		return err
-	}
-	return checkPresentCosigs(wp, h)
-}
-
-// checkPresentCosigs rejects a head that carries an invalid cosignature of
-// a witness the client knows (section 16.9: checked when present).
-func checkPresentCosigs(wp WitnessPolicy, h dearpost.SignedHead) error {
-	cp := h.Head.Checkpoint()
-	for _, c := range h.Cosigs {
-		if key, ok := wp.Keys[c.Witness]; ok {
-			if err := c.Verify(key, cp); err != nil {
-				return invalid("cosignature of %s does not verify", c.Witness)
-			}
-		}
-	}
-	return nil
+	return wp.CheckCosigs(h)
 }
 
 // proveLeaf runs steps 4 and 5 of section 16.7.

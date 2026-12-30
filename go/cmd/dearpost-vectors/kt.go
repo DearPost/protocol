@@ -919,15 +919,20 @@ func genKT(w io.Writer) {
 		add("check2-split-view", "Two heads of epoch 4 with different chains, both signed by the log.", nil,
 			ok(at(4), alice, 0, "a5 after 4"), bad(at(4), alice, 5, r, p, 2, dearpost.EvidenceSplitView))
 	}
-	// Check 3: witnesses.
+	// Check 3: witnesses. Of three listed ones, two must cosign.
+	three := &ktPolicy{Witnesses: map[string]string{witness: cborHex(witnessKey.Public())}, Quorum: kt.Majority(3)}
+	for name, k := range extraWitness {
+		three.Witnesses[name] = cborHex(k.Public())
+	}
 	{
 		r, p := get("a1")
 		add("check3-no-cosignature", "The client requires one cosignature of w.test; the head has none.", witnessPolicy(1), bad(at(1), alice, 0, r, p, 3, "witnesses"))
 		r, p = get("a1")
-		wrong, err := dearpost.Cosign(witnessKey, witness, honest.heads[0].Head.Checkpoint())
+		p.Head = h1c
+		wrong, err := dearpost.Cosign(extraWitness["w2.test"], "w2.test", honest.heads[0].Head.Checkpoint())
 		must(err)
-		p.Head.Cosigs = []dearpost.Cosignature{wrong}
-		add("check3-invalid-cosignature", "w.test is a listed witness without a quorum; its cosignature on the head is for another checkpoint.", witnessPolicy(0), bad(at(1), alice, 0, r, p, 3, "invalid"))
+		p.Head.Cosigs = append(p.Head.Cosigs, wrong)
+		add("check3-invalid-cosignature", "Three witnesses are listed for the office; the head has the cosignature of one and one of w2.test for another checkpoint, which counts as missing.", three, bad(at(1), alice, 0, r, p, 3, "witnesses"))
 	}
 	// Check 4: index.
 	{
@@ -1011,21 +1016,23 @@ func genKT(w io.Writer) {
 		r, p = get("c2 first pending")
 		add("check7-first-version-above-1", "carol's first version, promised for epoch 1 with no versions ahead, is version 2.", nil, bad(at(0), "carol@a.test", 0, r, p, 7, "invalid"))
 	}
-	// The witness majority: three listed witnesses, two must cosign.
+	// The witness majority.
 	{
-		pol := &ktPolicy{Witnesses: map[string]string{witness: cborHex(witnessKey.Public())}, Quorum: kt.Majority(3)}
-		for name, k := range extraWitness {
-			pol.Witnesses[name] = cborHex(k.Public())
-		}
 		r, p := get("a1")
 		p.Head = h1c
-		add("check3-minority-of-witnesses", "Three witnesses are listed for the office; the head has the cosignature of one.", pol, bad(at(1), alice, 0, r, p, 3, "witnesses"))
+		add("check3-minority-of-witnesses", "Three witnesses are listed for the office; the head has the cosignature of one.", three, bad(at(1), alice, 0, r, p, 3, "witnesses"))
 		r, p = get("a1")
 		p.Head = h1c
 		c2, err := dearpost.Cosign(extraWitness["w2.test"], "w2.test", h1.Head.Checkpoint())
 		must(err)
 		p.Head.Cosigs = append(p.Head.Cosigs, c2)
-		add("witness-majority", "Three witnesses are listed for the office; the head has the cosignatures of two.", pol, step(at(1), alice, 0, r, p, "accept", 0, ""))
+		add("witness-majority", "Three witnesses are listed for the office; the head has the cosignatures of two.", three, step(at(1), alice, 0, r, p, "accept", 0, ""))
+		// w3.test signs with a key the client does not know, as after a
+		// change of its key that the directory does not have yet.
+		wrong, err := dearpost.Cosign(ktSeedKey("w3.test new domain"), "w3.test", h1.Head.Checkpoint())
+		must(err)
+		p.Head.Cosigs = append([]dearpost.Cosignature{wrong}, p.Head.Cosigs...)
+		add("witness-majority-beside-invalid", "Three witnesses are listed for the office; the head has the cosignatures of two, and one of w3.test under another key, which counts as missing.", three, step(at(1), alice, 0, r, p, "accept", 0, ""))
 	}
 	// Generations (section 16.12).
 	relinked := func(s ktStep) ktStep {
