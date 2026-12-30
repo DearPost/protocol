@@ -155,8 +155,8 @@ func TestReadInboxPastUnknownKinds(t *testing.T) {
 	// Two unknown items and the one left fill a page of three: what waits
 	// behind them could not be read, and the client says so instead of
 	// taking it for the end.
-	if err := read(); err != nil && !errors.Is(err, ErrInboxStuck) {
-		t.Fatal(err)
+	if err := read(); !errors.Is(err, ErrInboxStuck) {
+		t.Fatalf("want ErrInboxStuck, got %v", err)
 	}
 	if len(got) != 3 || len(o.items) != 5 {
 		t.Fatalf("took %d, %d wait", len(got), len(o.items))
