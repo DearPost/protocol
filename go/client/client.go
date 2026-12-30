@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -636,10 +637,11 @@ func (c *Client) Inbox(ctx context.Context) ([]dearpost.InboxItem, error) {
 
 // InboxPage returns one page of items waiting for this device and whether
 // more wait after it. The next page comes after this one is acknowledged.
-// Envelopes listed without their body are fetched (FetchEnvelope).
+// Envelopes listed without their body are fetched (FetchEnvelope), and the
+// page fails if one of them does not come: ReadInbox leaves it and goes on.
 func (c *Client) InboxPage(ctx context.Context) ([]dearpost.InboxItem, bool, error) {
-	var out dearpost.InboxResponse
-	if err := c.do(ctx, http.MethodGet, "/v0/inbox", nil, &out, true); err != nil {
+	out, err := c.inboxPage(ctx)
+	if err != nil {
 		return nil, false, err
 	}
 	for i := range out.Items {
@@ -650,6 +652,12 @@ func (c *Client) InboxPage(ctx context.Context) ([]dearpost.InboxItem, bool, err
 	return out.Items, out.More, nil
 }
 
+// inboxPage is InboxPage without fetching what is listed.
+func (c *Client) inboxPage(ctx context.Context) (dearpost.InboxResponse, error) {
+	var out dearpost.InboxResponse
+	return out, c.do(ctx, http.MethodGet, "/v0/inbox", nil, &out, true)
+}
+
 // ErrInboxStuck means a whole page of the inbox holds nothing the device
 // takes, so what waits behind it cannot be read now.
 var ErrInboxStuck = errors.New("client: the inbox holds a page of items this device leaves")
@@ -658,9 +666,10 @@ var ErrInboxStuck = errors.New("client: the inbox holds a page of items this dev
 // without more. take stores an item, in the order the post office took
 // them, and says whether to acknowledge it; an item it leaves, such as an
 // envelope for the owner's other devices, comes again next time. Items of
-// a kind this version does not know are left without asking take, and
-// neither they nor those take leaves keep the items behind them, or the
-// end, from being reached (section 9.6).
+// a kind this version does not know are left without asking take, and so
+// are envelopes that cannot be downloaded now; neither they nor those take
+// leaves keep the items behind them, or the end, from being reached
+// (section 9.6). A listed envelope is fetched just before take gets it.
 //
 // A return without an error is the full read that section 8.4 asks for
 // before a letter that may have arrived is sealed anew, and before the
@@ -668,12 +677,12 @@ var ErrInboxStuck = errors.New("client: the inbox holds a page of items this dev
 func (c *Client) ReadInbox(ctx context.Context, take func(dearpost.InboxItem) (bool, error)) error {
 	left := map[string]bool{}
 	for {
-		items, more, err := c.InboxPage(ctx)
+		page, err := c.inboxPage(ctx)
 		if err != nil {
 			return err
 		}
-		var done []dearpost.InboxItem
-		for _, it := range items {
+		var done []dearpost.Ack
+		for _, it := range page.Items {
 			id := it.Kind + string(it.ID())
 			switch it.Kind {
 			case dearpost.ItemEnvelope, dearpost.ItemReturn, dearpost.ItemRebind, dearpost.ItemDomain, dearpost.ItemAddress, dearpost.ItemDevice:
@@ -683,20 +692,28 @@ func (c *Client) ReadInbox(ctx context.Context, take func(dearpost.InboxItem) (b
 			if left[id] {
 				continue // asked before in this read
 			}
-			ok, err := take(it)
+			ok := false
+			err := c.fill(ctx, &it)
+			var none *noAnswerError
+			switch {
+			case err == nil:
+				ok, err = take(it)
+			case ctx.Err() == nil && !errors.As(err, &none):
+				err = nil // only this envelope does not come
+			}
 			if err != nil {
-				return errors.Join(err, c.ackAll(ctx, done))
+				return errors.Join(err, c.ack(ctx, done))
 			}
 			if ok {
-				done = append(done, it)
+				done = append(done, dearpost.Ack{Kind: it.Kind, ID: it.ID()})
 			} else {
 				left[id] = true
 			}
 		}
-		if err := c.ackAll(ctx, done); err != nil {
+		if err := c.ack(ctx, done); err != nil {
 			return err
 		}
-		if !more {
+		if !page.More {
 			return nil
 		}
 		if len(done) == 0 {
@@ -705,11 +722,11 @@ func (c *Client) ReadInbox(ctx context.Context, take func(dearpost.InboxItem) (b
 	}
 }
 
-func (c *Client) ackAll(ctx context.Context, items []dearpost.InboxItem) error {
-	if len(items) == 0 {
+func (c *Client) ack(ctx context.Context, acks []dearpost.Ack) error {
+	if len(acks) == 0 {
 		return nil
 	}
-	return c.Ack(ctx, items...)
+	return c.do(ctx, http.MethodPost, "/v0/inbox/ack", dearpost.AckRequest{Acks: acks}, nil, true)
 }
 
 // fill fetches the body of an envelope listed without it.
@@ -728,6 +745,9 @@ func (c *Client) fill(ctx context.Context, it *dearpost.InboxItem) error {
 // FetchAttempts bounds how often FetchEnvelope and an Upload pick up a
 // broken transfer in a row before giving up.
 const FetchAttempts = 8
+
+// retryBase is about how long a transfer waits after its first failure.
+var retryBase = 250 * time.Millisecond
 
 // FetchEnvelope downloads an envelope that an inbox page or the stream
 // listed by id and size (GET /v0/items, section 9.6). A broken transfer
@@ -750,6 +770,9 @@ func (c *Client) FetchEnvelope(ctx context.Context, id []byte, size uint64) (dea
 			return dearpost.Envelope{}, err
 		default:
 			if failures++; failures >= FetchAttempts {
+				return dearpost.Envelope{}, err
+			}
+			if err := pause(ctx, failures, 0); err != nil {
 				return dearpost.Envelope{}, err
 			}
 		}
@@ -779,7 +802,7 @@ func (c *Client) fetchFrom(ctx context.Context, path string, buf []byte) ([]byte
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return buf, err
+		return buf, &noAnswerError{err}
 	}
 	defer resp.Body.Close()
 	switch {
@@ -802,11 +825,11 @@ func (c *Client) fetchFrom(ctx context.Context, path string, buf []byte) ([]byte
 			break
 		}
 		if err != nil {
-			return buf, err
+			return buf, &noAnswerError{err}
 		}
 	}
 	if len(buf) < cap(buf) {
-		return buf, io.ErrUnexpectedEOF
+		return buf, &noAnswerError{io.ErrUnexpectedEOF}
 	}
 	return buf, nil
 }
@@ -867,9 +890,10 @@ func (u *Upload) Status() dearpost.UploadStatus { return u.status }
 
 // Run sends the rest of the envelope and returns nil once the post office
 // accepted it, as Post does. A broken connection is picked up where the
-// post office stopped, up to FetchAttempts times in a row, and so is a
-// part the post office found too slow (408 slow-upload); any other answer
-// of the post office ends Run with an *APIError.
+// post office stopped, up to FetchAttempts times in a row without getting
+// further, each after a longer wait, and so is a part the post office found
+// too slow (408 slow-upload) or did not take (409 conflict); any other
+// answer of the post office ends Run with an *APIError.
 func (u *Upload) Run(ctx context.Context) error {
 	return u.c.checkNoOffice(u.to, u.run(ctx))
 }
@@ -879,7 +903,16 @@ func (u *Upload) run(ctx context.Context) error {
 		return nil
 	}
 	path := "/v0/uploads/" + dearpost.B64(u.status.UploadID)
-	for failures := 0; ; {
+	failures := 0
+	// again waits for the next try after one that got nothing further, or
+	// returns why there is none.
+	again := func(err error, least time.Duration) error {
+		if failures++; failures >= FetchAttempts {
+			return err
+		}
+		return pause(ctx, failures, least)
+	}
+	for {
 		off := u.status.Offset
 		if off > uint64(len(u.data)) {
 			return errors.New("dearpost: the post office holds more than the envelope")
@@ -887,42 +920,35 @@ func (u *Upload) run(ctx context.Context) error {
 		end := min(off+uint64(u.chunk), uint64(len(u.data)))
 		resp, data, err := u.c.request(ctx, http.MethodPut, path+"/"+strconv.FormatUint(off, 10), u.data[off:end], nil, true)
 		var api *APIError
+		var least time.Duration
 		switch {
 		case err == nil && resp.StatusCode == http.StatusAccepted:
 			u.status.Done = true
 			return nil
 		case err == nil:
 			if err := dearpost.Unmarshal(data, &u.status); err != nil {
-				return err
+				return &noAnswerError{err}
 			}
 			if u.status.Done {
 				return nil // accepted before; only an answer was lost
 			}
-			failures = 0
-			continue
+			if u.status.Offset > off {
+				failures = 0
+				continue
+			}
+			err = errors.New("dearpost: the post office takes no more of the envelope")
 		case errors.As(err, &api) && api.Status == http.StatusConflict && api.Code == dearpost.ErrCodeConflict:
 			// Another offset than ours, or a broken request still holds
 			// the upload: wait as asked, then ask where it stands.
-			if api.RetryAfter > 0 {
-				if failures++; failures >= FetchAttempts {
-					return err
-				}
-				t := time.NewTimer(min(api.RetryAfter, time.Minute))
-				select {
-				case <-t.C:
-				case <-ctx.Done():
-					t.Stop()
-					return ctx.Err()
-				}
-			}
+			least = min(api.RetryAfter, time.Minute)
 		case errors.As(err, &api) && api.Status == http.StatusRequestTimeout && api.Code == dearpost.ErrCodeSlowUpload,
 			!errors.As(err, &api) && ctx.Err() == nil:
 			// The part came too slowly, or the connection broke: ask
 			// where the upload stands and go on from there.
-			if failures++; failures >= FetchAttempts {
-				return err
-			}
 		default:
+			return err
+		}
+		if err := again(err, least); err != nil {
 			return err
 		}
 		var st dearpost.UploadStatus
@@ -930,7 +956,7 @@ func (u *Upload) run(ctx context.Context) error {
 			if errors.As(err, &api) || ctx.Err() != nil {
 				return err
 			}
-			if failures++; failures >= FetchAttempts {
+			if err := again(err, 0); err != nil {
 				return err
 			}
 			continue
@@ -942,6 +968,21 @@ func (u *Upload) run(ctx context.Context) error {
 		if st.Done {
 			return nil // the answer to the last part was lost
 		}
+	}
+}
+
+// pause waits before the try after n failures in a row, at least for
+// least: longer each time and with jitter, so that the devices a broken
+// post office left do not all come back at once (section 9.2).
+func pause(ctx context.Context, n int, least time.Duration) error {
+	d := min(retryBase<<(n-1), time.Minute)
+	t := time.NewTimer(max(least, d/2+rand.N(d)))
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -961,11 +1002,11 @@ func (c *Client) SendUpload(ctx context.Context, env dearpost.Envelope, opt Uplo
 
 // Ack acknowledges stored items.
 func (c *Client) Ack(ctx context.Context, items ...dearpost.InboxItem) error {
-	req := dearpost.AckRequest{}
-	for _, it := range items {
-		req.Acks = append(req.Acks, dearpost.Ack{Kind: it.Kind, ID: it.ID()})
+	acks := make([]dearpost.Ack, len(items))
+	for i, it := range items {
+		acks[i] = dearpost.Ack{Kind: it.Kind, ID: it.ID()}
 	}
-	return c.do(ctx, http.MethodPost, "/v0/inbox/ack", req, nil, true)
+	return c.ack(ctx, acks)
 }
 
 // UploadPrekeys adds one-time prekeys and, optionally, a new last-resort one.

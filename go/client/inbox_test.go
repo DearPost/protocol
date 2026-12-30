@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,9 @@ type inboxOffice struct {
 	page  int
 	items []map[string]any // as a later version may write them
 	pages int
+
+	bodies  map[string][]byte // of envelopes listed without them, by id
+	fetched []string
 }
 
 func (o *inboxOffice) id(it map[string]any) []byte {
@@ -62,7 +66,57 @@ func (o *inboxOffice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		http.NotFound(w, r)
+		id := strings.TrimPrefix(r.URL.Path, "/v0/items/envelope/")
+		o.fetched = append(o.fetched, id)
+		if b, ok := o.bodies[id]; ok {
+			w.Write(b)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		w.Write(dearpost.MustMarshal(dearpost.ErrorResponse{Error: dearpost.ErrCodeNotFound}))
+	}
+}
+
+// An envelope that cannot be downloaded, such as one whose 7 days ended
+// meanwhile, keeps nothing behind it from being read: the letters there
+// arrive and the returns are acted on (section 9.6). It is not
+// acknowledged. Envelopes listed without their body are fetched one by
+// one, each once the one before was taken, so that a page of large letters
+// is never in memory as a whole.
+func TestReadInboxPastAnEnvelopeThatDoesNotCome(t *testing.T) {
+	listed := func(id, body []byte) map[string]any {
+		return map[string]any{"kind": "envelope", "id": id, "size": uint64(len(body))}
+	}
+	var ids [][]byte
+	bodies := map[string][]byte{}
+	for range 3 {
+		id := dearpost.RandomBytes(16)
+		ids = append(ids, id)
+		bodies[dearpost.B64(id)] = dearpost.MustMarshal(dearpost.Envelope{V: dearpost.Version, EnvelopeID: id, To: "anna@a.test", Keys: []dearpost.SealedKey{{DeviceID: dearpost.RandomBytes(16)}},
+			Nonce: dearpost.RandomBytes(12), Ciphertext: dearpost.RandomBytes(100)})
+	}
+	delete(bodies, dearpost.B64(ids[0]))
+	back := dearpost.RandomBytes(16)
+	o := &inboxOffice{t: t, page: 100, bodies: bodies, items: []map[string]any{listed(ids[0], make([]byte, 500)), listed(ids[1], bodies[dearpost.B64(ids[1])]),
+		{"kind": "return", "return": map[string]any{"envelope_id": back, "reason": "expired"}}, listed(ids[2], bodies[dearpost.B64(ids[2])])}}
+	srv := httptest.NewServer(o)
+	defer srv.Close()
+	var got [][]byte
+	err := newTestClient(t, srv.URL).ReadInbox(context.Background(), func(it dearpost.InboxItem) (bool, error) {
+		if it.Kind == dearpost.ItemEnvelope && it.Envelope == nil {
+			t.Error("asked about an envelope that did not come")
+		}
+		got = append(got, it.ID())
+		if n := len(o.fetched); n > len(got)+1 {
+			t.Errorf("%d fetched before letter %d was taken", n, len(got))
+		}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.EqualFunc(got, [][]byte{ids[1], back, ids[2]}, bytes.Equal) || len(o.items) != 1 {
+		t.Fatalf("took %x, %d wait", got, len(o.items))
 	}
 }
 
