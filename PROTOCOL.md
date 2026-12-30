@@ -1390,7 +1390,7 @@ Registration and record updates may also be refused by the key transparency log 
 lookup-response = { "record": address-record, "kt_proof": kt-proof }
 ```
 
-or 404 with `no-such-address` if the address does not exist at that post office, or `410 address-moved` with `record` and `move` if the person has another address ([section 6.8](#68-changing-the-address)), or `410 address-closed` if it is closed ([section 9.2](#92-authentication)). The record, `no-such-address` and `address-moved` all carry the proof of [section 16.7](#167-proofs-for-senders), and the post office accepts the query parameter `kt_since`. A client accepts none of them without a valid proof, from its first contact with the domain on. For addresses on other domains, the post office performs discovery and the lookup itself, naming the person who asks ([section 10.3](#103-look-up-and-claim-prekeys)), and passes the proof through unchanged.
+or 404 with `no-such-address` if the address does not exist at that post office, or `410 address-moved` with `record` and `move` if the person has another address ([section 6.8](#68-changing-the-address)), or `410 address-closed` if it is closed ([section 9.2](#92-authentication)). The record, `no-such-address` and `address-moved` all carry the proof of [section 16.7](#167-proofs-for-senders), and the post office accepts the query parameter `kt_since`. A client accepts none of them without a valid proof, from its first contact with the domain on. For addresses on other domains, the post office performs discovery and the lookup itself, naming the person who asks ([section 10.3](#103-look-up-and-claim-prekeys)), and passes the proof through unchanged. The other post office thus learns who asks before any letter is sent ([section 14](#14-what-a-post-office-sees-and-stores)).
 
 A client that holds acceptances from the address ([section 13.2](#132-first-letters)) sends them along: `POST /v0/address/{address}` with the body `lookup-request = { "acceptances": [* acceptance] }` (at most 2) answers the same way, and takes `kt_since` too. A lookup with a valid acceptance from the address is answered even while the budget for addresses that do not exist is spent ([section 13.5](#135-prekey-claims)).
 
@@ -1735,7 +1735,7 @@ claim-request = {
 }
 ```
 
-In v0.1 the body is required for both: a request without it gets 400 with `bad-request` and a message that the writer is missing. The sender's post office passes on the acceptances its client sent ([sections 9.3](#93-look-up-an-address) and [9.4](#94-claim-prekeys)), except those it issued itself: they mean nothing to the other post office. A client request never names `from`.
+In v0.1 the body is required for both: a request without it gets 400 with `bad-request` and a message that the writer is missing. The sender's post office passes on the acceptances its client sent ([sections 9.3](#93-look-up-an-address) and [9.4](#94-claim-prekeys)), except those it issued itself: they mean nothing to the other post office. A client request never names `from`. So the other post office learns the writer's address with the first lookup, before a letter is sent and also if none follows ([section 14](#14-what-a-post-office-sees-and-stores)).
 
 Both are limited per writer and recipient, per recipient device and requesting domain, and, for addresses that do not exist, per writer and per requesting domain ([section 13.5](#135-prekey-claims)). A request with a valid acceptance from the address passes the limits for addresses that do not exist and may take one-time prekeys from the reserve.
 
@@ -2493,6 +2493,7 @@ This table is complete for the reference post office: everything its database an
 | Finished uploads: a keyed hash of the sender and the `upload_id`, and when it is forgotten | Yes | 24 hours after the upload was opened, so a device that lost the answer learns its upload is done ([section 9.5](#95-send-an-envelope)) |
 | The key of these keyed hashes | No | In a file of its own next to the database, never in it, left out of backups. Losing it only empties the shares and forgets repeats and finished uploads |
 | Recipient address, envelope size, time | Yes | Until the envelope is delivered or expires |
+| Who looks up an address or claims its prekeys, and which address: for its own people, and for people of other post offices, whom their post office names ([section 10.3](#103-look-up-and-claim-prekeys)) | Yes, before a letter is sent and also if none follows | Never; only the counts under keyed hashes below, in memory, up to 1 day |
 | Envelopes (already end-to-end encrypted) | Yes | In the cache until delivered or expired ([section 8.3](#83-bounded-cache-and-backpressure)) |
 | Unfinished uploads: the sender, the size and the parts received ([section 9.5](#95-send-an-envelope)) | Yes | Until finished, at most 24 hours |
 | Return notices (envelope id, reason, sender address) | Yes | At the recipient's post office until the sender's post office took them, at most until 7 days after the envelope expired (2 days after the notice was made, if that is later), with the time and the failures of the last attempts per sender domain; at the sender's post office until the sender's devices took them, at most 30 days ([section 8.4](#84-returns)) |
@@ -2562,6 +2563,10 @@ A post office's answers to senders show nothing about recipients' devices, with 
 Post offices MUST NOT include in backups what this table keeps only until delivery, or anything else that says who wrote to whom: not the cache, waiting items, returns, reports, uploads, push signals or the charges of the shares. A backup still holds what was deleted after it was taken, addresses that their people deleted included ([section 6.9](#69-deleting-the-address)), and a restore brings them back, so post offices SHOULD keep backups for days, not for years.
 
 The reference post office writes such a backup itself (`postoffice backup`). It seals each cached envelope once more with a random key of its own, kept in its database and deleted with the envelope. The database overwrites deleted rows, and its write-ahead log, which holds recent changes, is emptied about once a minute. So once an envelope has left, the post office's files no longer hold its key, and the storage it took cannot be read back; a copy of the cache file without the database cannot be read either.
+
+**What another post office learns.** The recipient's post office learns the writer's address before a letter is sent. The app checks an address as soon as the person has entered it ([section 5.2](#52-is-this-address-secure)), and claims prekeys before it seals; for an address at another post office, the person's own post office asks there and names both addresses, the person's and the one asked about ([section 10.3](#103-look-up-and-claim-prekeys)). The other post office needs the writer's address for its limits per writer ([section 13.5](#135-prekey-claims)). So its operator can tell that the two may know each other, also when the person changes their mind and sends nothing.
+
+It does not see the IP address of the person's device, only that of the person's post office, and the person asked about is told nothing. The table says what the reference post office keeps of such a request. What the operator of another post office keeps, nobody can check from outside.
 
 ## 15. Post office directory
 
