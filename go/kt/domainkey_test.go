@@ -105,6 +105,23 @@ func TestDomainKeySignedByTheOldOne(t *testing.T) {
 	if _, err := look(w, fork, anna.address); err == nil || errors.As(err, &alarm) {
 		t.Fatalf("a log that went back with its new key: %v", err)
 	}
+	// Nor to another version of the same number.
+	if err := w.Import(before); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+	other := newTestLog(t, f.log.name, f.key, &f.now)
+	other.put(f.log.recs[anna.address][0].rec)
+	other.close()
+	for other.open() < f.log.open() {
+		other.close()
+	}
+	other.put(f.log.recs[anna.address][1].rec) // the same record, in another epoch: another history
+	other.close()
+	other.changeKey()
+	if _, err := look(w, other, anna.address); err == nil || errors.As(err, &alarm) {
+		t.Fatalf("a log that shows another history with its new key: %v", err)
+	}
 }
 
 // A domain key that nothing vouches for is taken once the domain has shown
@@ -174,6 +191,51 @@ func TestDomainKeyThatNothingVouchesFor(t *testing.T) {
 	}
 	if _, err := look(v, old, boris.address); !errors.Is(err, ErrKeyWaits) {
 		t.Fatalf("the old key again: %v", err)
+	}
+}
+
+// A device that checks nothing but its own history sees the new key only
+// there. The check in which the key begins to count ends the run of checks
+// that failed while it waited, whatever becomes of the history in it
+// (section 5.1): neither it nor a failed request after it accuses the post
+// office.
+func TestNewDomainKeyCountsInHistoryCheck(t *testing.T) {
+	f, anna, v, owner := monitored(t)
+	key, err := dearpost.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a1 := f.log.recs[anna.address][0].rec
+	f.log = newTestLogGen(t, f.log.name, key, &f.now, 0, []dearpost.AddressRecord{a1})
+	f.now = f.now.Add(10 * time.Minute)
+	check := func() error {
+		since := v.MonitorSince(anna.address)
+		_, err := v.VerifyHistory(owner, since, f.log.history(anna.address, since))
+		return err
+	}
+	for h := 0; h < 72; h += 6 {
+		if err := check(); !errors.Is(err, ErrKeyWaits) {
+			t.Fatalf("after %d hours: %v", h, err)
+		}
+		for range 6 {
+			f.tick()
+		}
+	}
+	// The device asked since a version of the old log, so the history must
+	// be asked for again, but the lookup in the answer verified.
+	if err := check(); !errors.Is(err, ErrHistoryRestart) {
+		t.Fatalf("after 72 hours: %v", err)
+	}
+	if err := v.OwnOverdue(anna.address); err != nil {
+		t.Fatalf("the checks that failed while the key waited accuse the post office: %v", err)
+	}
+	f.now = f.now.Add(time.Minute)
+	v.CheckFailed(anna.address)
+	if err := v.OwnOverdue(anna.address); err != nil {
+		t.Fatalf("one failed request later: %v", err)
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
 	}
 }
 

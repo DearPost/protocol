@@ -204,7 +204,7 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		return nil, invalid("history asked since %d, the last check calls for %d", since, want)
 	}
 	rec := resp.Lookup.Record
-	res, commit, err := v.checkLookup(o.Address, &rec, p, since)
+	res, commit, err := v.checkLookup(o.Address, &rec, p, since, &resp)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +343,11 @@ func (v *Verifier) VerifyHistoryHeads(o Owner, since uint64, resp dearpost.KTHis
 		newUnknown = nil
 		events := settle(current())
 		commit()
-		v.st.Own[o.Address] = own
+		// commit ends the run of failed checks if a new domain key begins
+		// to count with this answer (section 5.1).
+		kept := v.st.Own[o.Address]
+		kept.Unknown = own.Unknown
+		v.st.Own[o.Address] = kept
 		return events, err
 	}
 
