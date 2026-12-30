@@ -1480,7 +1480,7 @@ Each WebSocket message is binary and holds one CBOR map:
 
 ```
 stream-message = {
-  "t": "item" / "prekeys-low" / "record" / "ack",
+  "t": "item" / "prekeys-low" / "inbox-sent" / "record" / "ack",
   "item": inbox-item,                ; "item", office to device
   "count": uint,                     ; "prekeys-low": one-time prekeys left
   "version": uint,                   ; "record": the new version of the address record
@@ -1513,6 +1513,8 @@ ack = { "kind": "envelope" / "return" / "rebind" / "device" / "domain" / "addres
 Clients MUST skip items of a kind they do not know, and read on: the items behind one, and the end of the inbox, count as if it were not there. An item nobody acknowledges leaves when it expires.
 
 A client can tell how long an item has waited by the post office's clock alone: `accepted` against the `DearPost-Time` of the answer ([section 9.2](#92-authentication)). A letter that waited 24 hours shows at once ([SYNC.md, section 6.7](SYNC.md#67-devices-and-settings)).
+
+After the items that waited when the stream opened, the post office sends `inbox-sent`, once on each stream: everything it had stored for the device up to then has gone out on this stream, an envelope over 64 KiB by its `id` and `size`. A `prekeys-low` due at that moment comes before it. What is stored later follows as it arrives. The message is a hint: a device that got it need not ask `GET /v0/inbox` as well while that stream is open, and a device that connected only to fetch its letters may close the stream. It says what was sent, not what the device keeps: an envelope the device has not fetched and an item it has not acknowledged come again on the next stream and in the inbox. A post office may not send it (older ones do not), so a device does not wait for it without a limit but asks the inbox instead.
 
 When the record of the address changes ([section 6.4](#64-address-record)), for example when a device is added, confirmed or revoked, the post office sends a `record` message with the new `version` on every open stream of the address. The message is a hint and is not kept. A device whose record is older looks the address up ([section 9.3](#93-look-up-an-address)) and checks the answer as it checks any lookup; a device that was not connected looks it up when its stream opens. So a new device learns at once that another device confirmed it, and the other devices learn at once of a new device. Clients MUST skip messages of a type they do not know.
 

@@ -230,6 +230,7 @@ type AckRequest struct {
 const (
 	StreamItem       = "item"        // office -> device
 	StreamPrekeysLow = "prekeys-low" // office -> device: upload more prekeys
+	StreamInboxSent  = "inbox-sent"  // office -> device: all items stored until now were sent
 	StreamRecord     = "record"      // office -> device: the address record changed
 	StreamAck        = "ack"         // device -> office
 )
