@@ -1,8 +1,10 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,5 +189,102 @@ func TestContactMoves(t *testing.T) {
 	k.move("aaa@a.test")
 	if k.Address != "aaa@a.test" || strings.Join(k.Former, ",") != "ccc@a.test,bbb@a.test" {
 		t.Fatalf("%s, former %v", k.Address, k.Former)
+	}
+}
+
+// A change of address whose answer was lost, or could not be checked, is
+// asked for again with the same bytes until the device has the new address
+// (section 6.8): the post office may have changed it already, and nothing
+// else tells the device.
+func TestChangeAddressUntilTheDeviceHasIt(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	const from, to = "anna@a.test", "anna2@a.test"
+	refuse := func(status int, code string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.WriteHeader(status)
+			if code == "" {
+				w.Write([]byte("<html>Request Timeout</html>"))
+				return
+			}
+			w.Write(dearpost.MustMarshal(dearpost.ErrorResponse{Error: code}))
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		first func(http.ResponseWriter) // the answer to the first request; nil: one whose proof does not hold
+		keeps bool
+	}{
+		{"an answer that does not verify", nil, true},
+		{"an empty answer", func(w http.ResponseWriter) { w.WriteHeader(http.StatusCreated) }, true},
+		{"408", refuse(408, dearpost.ErrCodeSlowUpload), true},
+		{"429", refuse(429, dearpost.ErrCodeRateLimited), true},
+		{"unauthorized, as for a wrong clock", refuse(401, dearpost.ErrCodeUnauthorized), true},
+		{"a web server's 404", refuse(404, ""), true},
+		{"the office fails", refuse(500, "internal"), true},
+		{"the name is taken", refuse(409, dearpost.ErrCodeConflict), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			anna, err := dearpost.NewDevice(from, nil, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := dearpost.NewRecord(anna.Identity, from, 1, []dearpost.DeviceCertificate{anna.Cert}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := newTestLog(t, "a.test", now)
+			var bodies [][]byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", dearpost.ContentType)
+				switch r.URL.Path {
+				case "/v0/address/" + from:
+					w.Write(dearpost.MustMarshal(dearpost.LookupResponse{Record: rec, KTProof: log.proof(t, from, []dearpost.AddressRecord{rec})}))
+				case "/v0/settings":
+					w.Write(dearpost.MustMarshal(dearpost.SettingsResponse{}))
+				case dearpost.PathAddressChange:
+					body, _ := io.ReadAll(r.Body)
+					bodies = append(bodies, body)
+					if len(bodies) == 1 && c.first != nil {
+						c.first(w)
+						return
+					}
+					var ch dearpost.AddressChange
+					if err := dearpost.Unmarshal(body, &ch); err != nil {
+						t.Error(err)
+					}
+					p := log.proof(t, to, []dearpost.AddressRecord{*ch.Record})
+					if len(bodies) == 1 {
+						p.VRFProof[0] ^= 1
+					}
+					w.WriteHeader(http.StatusCreated)
+					w.Write(dearpost.MustMarshal(dearpost.LookupResponse{Record: *ch.Record, KTProof: p}))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			cl := New(srv.URL, anna)
+			if _, err := cl.ChangeAddress(ctx, to, ChangeOptions{}); err == nil {
+				t.Fatal("changed at once")
+			}
+			if anna.Address != from {
+				t.Fatalf("the device has %s", anna.Address)
+			}
+			if !c.keeps {
+				if cl.PendingChange != nil {
+					t.Fatal("a refused change stays")
+				}
+				return
+			}
+			if _, err := cl.ChangeAddress(ctx, to, ChangeOptions{}); err != nil {
+				t.Fatalf("again: %v", err)
+			}
+			if len(bodies) != 2 || !bytes.Equal(bodies[0], bodies[1]) {
+				t.Fatal("another change was asked for")
+			}
+			if anna.Address != to || cl.PendingChange != nil {
+				t.Fatalf("the device has %s, pending %v", anna.Address, cl.PendingChange != nil)
+			}
+		})
 	}
 }

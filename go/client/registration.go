@@ -245,8 +245,15 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
 	err := c.send(ctx, http.MethodPost, "/v0/register", body, raw, false)
+	// The request is read back from the bytes sent, which may be kept from
+	// before a restart.
+	var req dearpost.RegisterRequest
+	if err := dearpost.Unmarshal(body, &req); err != nil {
+		return dearpost.AddressRecord{}, err
+	}
 	if registrationRefused(err) {
 		c.PendingRegistration = nil
+		c.Device.PrekeysRefused(req.Prekeys, false, c.Now())
 	}
 	if err != nil {
 		return dearpost.AddressRecord{}, err
@@ -265,22 +272,16 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 	if out.Record.Address != c.Device.Address || !out.Record.IdentityKey.Equal(c.Device.Identity.Public()) {
 		return out.Record, errors.New("dearpost: the post office answered with another record")
 	}
-	// The request is read back from the bytes sent, which may be kept from
-	// before a restart.
-	var req dearpost.RegisterRequest
-	if err := dearpost.Unmarshal(body, &req); err != nil {
-		return out.Record, err
-	}
 	// The device checks its own pending binding like any sender would
 	// (section 16.7). A copy of the request built before, with other
 	// signatures of the same record by the same identity key, may be the
 	// one stored ("already yours").
-	rec := req.Record
+	rec, same := req.Record, true
 	if err := sameRecord(raw.data, rec); err != nil {
 		if !out.Record.SameUnsigned(rec) {
 			return out.Record, err
 		}
-		rec = out.Record
+		rec, same = out.Record, false
 	}
 	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		// The bytes stay pending: sent again, they are answered with the
@@ -294,20 +295,27 @@ func (c *Client) sendRegistration(ctx context.Context, body []byte) (dearpost.Ad
 	}
 	c.verifier().WatchOwn(rec.Address)
 	c.verifier().RecordUpload(rec.Address, rec)
-	// The prekeys of the accepted request are the device's first stock.
-	c.Device.RegisteredPrekeys(req.Prekeys, c.Now())
+	if same {
+		// The prekeys of the accepted request are the device's first stock.
+		c.Device.RegisteredPrekeys(req.Prekeys, c.Now())
+	} else {
+		// "Already yours" stores none: which ones are there, only the
+		// request that created the address knows.
+		c.Device.PrekeysUnanswered(req.Prekeys)
+	}
 	return out.Record, c.saveKT()
 }
 
 // registrationRefused reports whether err is the post office's final answer
 // to a registration request: not a lost connection, nor an answer to try
-// again later.
+// again later, nor one without a code of the protocol, which comes from
+// something in front of the post office.
 func registrationRefused(err error) bool {
 	var e *APIError
 	if !errors.As(err, &e) {
 		return false
 	}
-	return e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests && e.Status < 500
+	return e.Code != "" && e.Status/100 == 4 && e.Status != http.StatusRequestTimeout && e.Status != http.StatusTooManyRequests
 }
 
 // Rebind moves the client's address to the client's identity key after the

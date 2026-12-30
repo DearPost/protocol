@@ -303,8 +303,8 @@ var ErrChangePending = errors.New("dearpost: another change of the address waits
 // were accepted, and afterwards the post office takes letters only from
 // the new address.
 //
-// After a lost answer, a call with the same address sends the same bytes
-// again (PendingChange). An address closed because its domain passed to
+// After a lost answer, or one that does not verify, a call with the same
+// address sends the same bytes again (PendingChange). An address closed because its domain passed to
 // another owner is changed the same way; the settings then start anew, as
 // the post office gives none for it (section 5.3). Once the change is made, the pointers of earlier
 // addresses that are shown are renewed (RenewMoves). An error together
@@ -334,12 +334,10 @@ func (c *Client) ChangeAddress(ctx context.Context, to string, opt ChangeOptions
 	c.PendingChange = body
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
-	err = c.send(ctx, http.MethodPost, dearpost.PathAddressChange, body, raw, true)
-	var refused *APIError
-	if err == nil || errors.As(err, &refused) && refused.Status < 500 && refused.Status != http.StatusTooManyRequests {
-		c.PendingChange = nil // an answer
-	}
-	if err != nil {
+	if err := c.send(ctx, http.MethodPost, dearpost.PathAddressChange, body, raw, true); err != nil {
+		if refused(err) {
+			c.PendingChange = nil
+		}
 		return dearpost.AddressRecord{}, err
 	}
 	if err := sameRecord(raw.data, *sent.Record); err != nil {
@@ -351,6 +349,7 @@ func (c *Client) ChangeAddress(ctx context.Context, to string, opt ChangeOptions
 	if err := c.Device.ChangeAddress(out.Record); err != nil {
 		return dearpost.AddressRecord{}, err
 	}
+	c.PendingChange = nil // not before: an answer that does not verify is asked for again
 	c.verifier().RecordUpload(to, out.Record)
 	return out.Record, errors.Join(c.saveKT(), c.RenewMoves(ctx))
 }
