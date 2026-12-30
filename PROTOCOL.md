@@ -97,7 +97,7 @@ X-Wing private keys are stored as their 32-byte seed. The HPKE KEM identifier fo
 
 All protocol objects are encoded as deterministic CBOR ([RFC 8949, section 4.2.1](https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1)): every head in its shortest form, every length definite, text strings in UTF-8, and the keys of a map in the bytewise order of their encodings, each once. Objects use only unsigned and negative integers, byte strings, text strings, arrays, maps, `false`, `true` and `null`: no tags, no floating-point numbers and no other simple values, in fields of later versions too.
 
-**Limits.** Decoding costs a reader little, whatever comes in, because an object keeps within these limits, in fields the reader does not know too. A reader refuses one over a limit as malformed, before it builds anything from it. A writer never makes one: nothing this version can say comes near a limit.
+**Limits.** Decoding costs a reader little, whatever comes in, because an object keeps within these limits, in fields the reader does not know too. A reader refuses one over a limit as malformed, before it builds anything from it. A writer never makes one: except for rebinds, nothing this version can say comes near a limit.
 
 | | At most | Largest in this version |
 |---|---|---|
