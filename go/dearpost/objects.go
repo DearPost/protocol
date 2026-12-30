@@ -356,13 +356,20 @@ func (p *Prekey) Sign(device *SigningKey) error {
 	return err
 }
 
-// Verify checks the prekey signature against the device key.
+// Verify checks the fields of section 6.3 and the signature by the device
+// key.
 func (p Prekey) Verify(deviceKey HybridPublicKey) error {
 	if p.Kind != PrekeyOneTime && p.Kind != PrekeyLastResort {
 		return errors.New("dearpost: unknown prekey kind")
 	}
 	if len(p.Public) != KEMPublicKeySize {
 		return errors.New("dearpost: bad prekey size")
+	}
+	if len(p.DeviceID) != DeviceIDSize || p.PrekeyID > MaxPrekeyID {
+		return errors.New("dearpost: bad prekey id")
+	}
+	if (p.Kind == PrekeyLastResort) != (p.Expires != 0) {
+		return errors.New("dearpost: only a last-resort prekey expires")
 	}
 	return verifySigned(deviceKey, TypePrekey, p.asReceived(), "sig", p.unsigned, p.Sig)
 }

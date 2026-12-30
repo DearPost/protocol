@@ -107,6 +107,8 @@ signed_bytes = "DearPost-v0.1:" || object_type || 0x00 || cbor(object without "s
 
 A map key names a field exactly as written in this document, case included: a key that differs from a field name only in case is a field the reader does not know.
 
+A writer leaves out an optional field that has no value. A reader takes an optional field that is present with an empty string, an empty array, 0 or `false` as absent, except where this document says otherwise, as for `format` and `earlier` in a letter ([section 7.1](#71-letter-plaintext)) and for the meta of an envelope.
+
 **Fields a reader does not know.** A later version may add optional fields to any object, at any depth; what a reader must understand to act safely comes with a new `"v"` or, in a letter, a new `type` instead ([section 17](#17-versioning-and-conformance)). So a reader of a signed object, or of one whose hash something signs (the record hash of [section 16.3](#163-leaves-and-history), the chain of [section 16.5](#165-epochs-and-heads)):
 
 - refuses it if its bytes break the rules of encoding above anywhere, fields it does not know included, before it reads anything from it;
@@ -128,9 +130,9 @@ local   = 3 to 32 characters of [a-z0-9._-]
 ```
 
 - The local part starts and ends with a letter or digit and has no two dots in a row.
-- Addresses are case-insensitive. Clients and post offices MUST lowercase them before comparing, signing or hashing.
+- Addresses are case-insensitive. Clients and post offices MUST lowercase them before comparing, signing or hashing. This **normal form** changes only the ASCII letters A to Z: a character of another script whose lower case is an ASCII letter, such as the Kelvin sign U+212A, makes the address invalid. An address inside a signed object or an envelope is in its normal form already, and a reader refuses any other.
 - Only ASCII is allowed in the local part, so visually identical addresses cannot exist.
-- The domain is an ordinary DNS name. Internationalised domains are used in their A-label (`xn--`) form.
+- The domain is an ordinary DNS name. Internationalised domains are used in their A-label (`xn--`) form. Its last label is not a number, so an IP address is no domain.
 
 ### 4.2. Reserved names
 
@@ -494,6 +496,7 @@ prekey = {
 ```
 
 - A device SHOULD keep about 20 one-time prekeys at its post office and refill them whenever it connects. A person gets few letters between two connections of a device, and each one-time prekey, with its post-quantum key and signature, takes about 4.7 KB at the post office.
+- A reader refuses a prekey, whoever signed it, whose `device_id` or `public` has another size, whose `prekey_id` is above 2^53 - 1, or whose `kind` it does not know, a one-time prekey with `expires` and a last-resort prekey without it.
 - A device MUST keep exactly one valid last-resort prekey and replace it at least every 7 days.
 - A post office MUST hand out each one-time prekey at most once and delete it immediately.
 - When a device has no one-time prekeys left, the post office hands out the last-resort prekey.

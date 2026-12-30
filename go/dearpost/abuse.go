@@ -219,9 +219,14 @@ type ClaimRequest struct {
 	OldEmail    bool         `cbor:"old_email,omitempty"`
 }
 
-// CheckShape validates the acceptances of a claim; From is checked by the
-// post office that receives it.
-func (r ClaimRequest) CheckShape() error { return checkAcceptances(r.Acceptances) }
+// CheckShape validates the acceptances of a claim, which one for old email
+// has none of; From is checked by the post office that receives it.
+func (r ClaimRequest) CheckShape() error {
+	if r.OldEmail && len(r.Acceptances) != 0 {
+		return errors.New("dearpost: a claim for old email with acceptances")
+	}
+	return checkAcceptances(r.Acceptances)
+}
 
 // LookupRequest is the body of POST /v0/federation/address/{address} (section
 // 10.3) and, without From, of a client's POST /v0/address/{address} (section

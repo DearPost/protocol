@@ -1,7 +1,6 @@
 package dearpost
 
 import (
-	"bytes"
 	"encoding/base64"
 	"errors"
 )
@@ -130,14 +129,11 @@ var (
 // fields exactly, case included. A known field must have a value: its
 // encoder leaves out fields without one.
 func decodeMeta(b []byte, v any, known []string) error {
-	if len(b) == 0 || len(b) > MaxMeta || b[0]>>5 != 5 { // major type 5: map
+	if len(b) == 0 || len(b) > MaxMeta || b[0]>>5 != 5 || CheckDeterministic(b) != nil { // major type 5: map
 		return errMeta
 	}
 	var fields map[any]any
 	if Unmarshal(b, &fields) != nil || len(fields) == 0 {
-		return errMeta
-	}
-	if again, err := Marshal(fields); err != nil || !bytes.Equal(again, b) {
 		return errMeta
 	}
 	if Unmarshal(b, v) != nil {

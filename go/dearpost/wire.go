@@ -183,8 +183,8 @@ func (i EnvelopeInfo) CheckShape() error {
 		i.Kind != EnvelopeKindLetter && i.Kind != EnvelopeKindOldEmail {
 		return errors.New("dearpost: malformed envelope")
 	}
-	if _, err := NormalizeAddress(i.To); err != nil {
-		return err
+	if to, err := NormalizeAddress(i.To); err != nil || to != i.To {
+		return ErrAddressSyntax
 	}
 	if i.Size > MaxEnvelopeSize {
 		return ErrEnvelopeTooLarge
