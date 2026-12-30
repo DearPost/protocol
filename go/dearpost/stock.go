@@ -74,7 +74,8 @@ func (s *stock) gone(id uint64, now time.Time) {
 
 // accept marks prekeys as stored at the post office. A new last-resort
 // prekey ends the hand-out of older ones that expire no later: the post
-// office hands out the newest unexpired one.
+// office hands out the newest unexpired one. One that expired before was
+// handed out no longer from then on.
 func (s *stock) accept(keys []Prekey, now time.Time) {
 	for _, p := range keys {
 		e := s.entry(p.PrekeyID)
@@ -89,7 +90,11 @@ func (s *stock) accept(keys []Prekey, now time.Time) {
 			e.expires = time.Unix(int64(p.Expires), 0)
 			for id, o := range s.entries {
 				if id != p.PrekeyID && o.kind == PrekeyLastResort && o.state != stockGone && id < p.PrekeyID && !e.expires.Before(o.expires) {
-					s.gone(id, now)
+					since := now
+					if o.expires.Before(now) && !o.expires.IsZero() {
+						since = o.expires
+					}
+					s.gone(id, since)
 				}
 			}
 		}

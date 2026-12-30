@@ -99,16 +99,23 @@ func (c *Client) ReplacePrekeys(ctx context.Context, n int) (dearpost.PrekeysSta
 }
 
 // MaintainPrekeys is the reference upkeep of the stock, run at least every
-// UpkeepEvery while the post office can be reached. It asks for the status
-// first: from then on the post office's time is known, and the stock goes by
-// it, so a device clock far off deletes no private part early.
+// UpkeepEvery while the post office can be reached. A replace without an
+// answer goes again first, with no other prekey request in between (section
+// 9.10); otherwise it asks for the status. From the answer on the post
+// office's time is known, and the stock goes by it, so a device clock far
+// off deletes no private part early.
 // Then it deletes private parts whose time is up, replaces the whole stock
 // with target prekeys when the device lost track or the stock is due for
 // rotation, and otherwise tops it up to target when fewer than low are left.
 // The device of a person uses dearpost.OneTimeStock and LowOneTimeStock.
 func (c *Client) MaintainPrekeys(ctx context.Context, target, low int) error {
-	st, err := c.PrekeyStatus(ctx)
-	if err != nil && !errors.Is(err, ErrStockMismatch) {
+	var st dearpost.PrekeysStatus
+	var err error
+	if c.Device.PendingReplace() != nil {
+		if st, err = c.ReplacePrekeys(ctx, target); err != nil {
+			return err
+		}
+	} else if st, err = c.PrekeyStatus(ctx); err != nil && !errors.Is(err, ErrStockMismatch) {
 		return err
 	}
 	c.Device.PrunePrekeys(c.officeNow())

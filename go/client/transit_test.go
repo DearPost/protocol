@@ -217,10 +217,20 @@ func TestTransitLeavesAfterAMonth(t *testing.T) {
 // The post office took the envelope and its answer was lost. Within 6 days
 // the same envelope goes again; after that the letter is sealed anew, only
 // once the inbox was read, and the recipient sees it once in either order.
+// An answer 408 is a lost one too (section 9.2).
 func TestTransitAnswerLost(t *testing.T) {
+	for name, answer := range map[string]refusal{
+		"no answer": {hangUp: true, taken: true},
+		"408":       {status: 408, code: dearpost.ErrCodeSlowUpload, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) { transitAnswerLost(t, answer) })
+	}
+}
+
+func transitAnswerLost(t *testing.T, answer refusal) {
 	w := newTransitWorld(t)
 	w.write()
-	w.post = refusal{hangUp: true, taken: true}
+	w.post = answer
 	if f, err := w.open(false); f != Waits || err == nil {
 		t.Fatalf("%v, %v", f, err)
 	}
@@ -285,7 +295,7 @@ func TestTransitNamesWhatMayHaveArrived(t *testing.T) {
 	w.write()
 	may := []refusal{
 		{hangUp: true}, {status: 502, code: dearpost.ErrCodeOfficeDown}, {status: 503, code: dearpost.ErrCodeOfficeDown},
-		{status: 502}, {status: 500, code: "internal"}, {status: 404},
+		{status: 502}, {status: 500, code: "internal"}, {status: 404}, {status: 408, code: dearpost.ErrCodeSlowUpload},
 	}
 	var ids []string
 	step := func(r refusal, named bool) {

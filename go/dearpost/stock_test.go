@@ -207,10 +207,14 @@ func TestStockOpenAndLastResort(t *testing.T) {
 	}
 
 	// The last-resort prekey (11) is kept after use, stops being handed out
-	// when a newer one is accepted, and goes PrekeyGrace later.
+	// when a newer one is accepted, and goes PrekeyGrace later. Until then
+	// every letter sealed to it opens.
 	lr := d.publicPrekey(t, 11)
-	if _, err := d.Open(seal(lr)); err != nil {
-		t.Fatal(err)
+	late := seal(lr)
+	for range 2 {
+		if _, err := d.Open(seal(lr)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !d.HasPrekey(11) {
 		t.Fatal("last-resort prekey deleted on use")
@@ -220,6 +224,10 @@ func TestStockOpenAndLastResort(t *testing.T) {
 	d.PrekeysAccepted(newer, PrekeysStatus{OneTimeLeft: 8, NextPrekeyID: 13}, t1)
 	if v := d.Stock(); !slices.Contains(v.Gone, 11) || slices.Contains(v.Gone, 12) {
 		t.Fatalf("last-resort after a newer one: %+v", v)
+	}
+	d.PrunePrekeys(t1.Add(PrekeyGrace - time.Second))
+	if _, err := d.Open(late); err != nil {
+		t.Fatalf("a letter sealed before the newer one: %v", err)
 	}
 	d.PrunePrekeys(t1.Add(PrekeyGrace))
 	if d.HasPrekey(11) || !d.HasPrekey(12) {
