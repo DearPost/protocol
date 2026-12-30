@@ -89,7 +89,7 @@ const (
 
 // PrekeysUpload is the body of POST /v0/prekeys.
 type PrekeysUpload struct {
-	Prekeys []Prekey `cbor:"prekeys"`
+	Prekeys KeyList[Prekey] `cbor:"prekeys"`
 }
 
 // PrekeysStatus answers POST /v0/prekeys and POST /v0/prekeys/replace

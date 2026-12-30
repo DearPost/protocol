@@ -62,11 +62,11 @@ const MaxRegisterAge = ChallengeLifetime + MaxClockSkew
 
 // RegisterRequest creates an address (POST /v0/register).
 type RegisterRequest struct {
-	Record      AddressRecord `cbor:"record"`
-	Prekeys     []Prekey      `cbor:"prekeys"`
-	Challenge   []byte        `cbor:"challenge,omitempty"`
-	Grant       []byte        `cbor:"grant,omitempty"` // for a domain hosted for its owner (section 5.3)
-	Attestation Attestation   `cbor:"attestation"`
+	Record      AddressRecord   `cbor:"record"`
+	Prekeys     KeyList[Prekey] `cbor:"prekeys"`
+	Challenge   []byte          `cbor:"challenge,omitempty"`
+	Grant       []byte          `cbor:"grant,omitempty"` // for a domain hosted for its owner (section 5.3)
+	Attestation Attestation     `cbor:"attestation"`
 
 	rcv received // as received, while unchanged (received.go)
 }
