@@ -245,10 +245,13 @@ func EncodedSize(v any) int {
 // PrekeyLookup returns the private seed of a prekey, or false if it is gone.
 type PrekeyLookup func(prekeyID uint64) (seed []byte, ok bool)
 
-// Opened is a decrypted and verified envelope.
+// Opened is a decrypted and verified envelope. If PrekeyID is a one-time
+// prekey, the caller MUST delete its private part now. That of a
+// last-resort prekey stays, as other letters may be sealed to it: it goes
+// 16 days after the prekey was replaced or expired (section 6.3).
 type Opened struct {
 	Signed   SignedLetter
-	PrekeyID uint64 // the caller MUST delete this one-time prekey now
+	PrekeyID uint64
 }
 
 // ContentError says that an envelope's key was opened with a prekey, but
