@@ -269,7 +269,7 @@ func TestSignRequestSum(t *testing.T) {
 	if err != nil || !p.BodyHashed() {
 		t.Fatal(err)
 	}
-	if err := p.Verify(k.Public()); err != nil {
+	if err := p.VerifyFor("a.test", k.Public()); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.BodySum(sum[:]); err != nil {

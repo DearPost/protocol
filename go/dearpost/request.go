@@ -5,8 +5,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,6 +34,11 @@ const (
 
 // RequestToSign is the object covered by a request signature.
 type RequestToSign struct {
+	// Host is the post office a request of a device or an identity key is
+	// made for (RequestHost), so that no other one can use it. Requests
+	// between post offices have none (section 10.1), nor have those of apps
+	// from before the field.
+	Host       string `cbor:"host,omitempty"`
 	Method     string `cbor:"method"`
 	Path       string `cbor:"path"`
 	Time       uint64 `cbor:"time"`
@@ -47,9 +55,44 @@ func B64(b []byte) string { return b64.EncodeToString(b) }
 // FromB64 decodes unpadded base64url.
 func FromB64(s string) ([]byte, error) { return b64.DecodeString(s) }
 
+// RequestHost returns the host that a request to u is signed for: the host
+// of the URL in lower case, without a trailing dot, and its port unless
+// that is 443. A post office gets the same from the base URL of its API.
+func RequestHost(u *url.URL) (string, error) {
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "" {
+		return "", errors.New("dearpost: the URL names no host")
+	}
+	for i := 0; i < len(host); i++ {
+		if host[i] <= ' ' || host[i] > '~' {
+			return "", fmt.Errorf("dearpost: the host %q is not ASCII: write it as in the DNS (xn--...)", host)
+		}
+	}
+	host = strings.ToLower(host)
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // IPv6
+	}
+	port := 443
+	if u.Scheme == "http" {
+		port = 80
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil {
+			return "", fmt.Errorf("dearpost: bad port %q", p)
+		}
+		port = int(n)
+	}
+	if port != 443 {
+		host += ":" + strconv.Itoa(port)
+	}
+	return host, nil
+}
+
 // SignRequest adds authentication headers to an HTTP request.
 // signerHeader is HeaderDevice, HeaderOffice or HeaderIdentity; signer is
-// its value.
+// its value. A request of a device or an identity key is signed for the
+// host of its URL.
 func SignRequest(req *http.Request, body []byte, signerHeader, signer string, key *SigningKey, now time.Time) error {
 	sum := sha256.Sum256(body)
 	return SignRequestSum(req, sum[:], signerHeader, signer, key, now)
@@ -61,8 +104,16 @@ func SignRequestSum(req *http.Request, sum []byte, signerHeader, signer string, 
 	if len(sum) != sha256.Size {
 		return errors.New("dearpost: body hash must be a SHA-256")
 	}
+	var host string
+	if signerHeader != HeaderOffice {
+		var err error
+		if host, err = RequestHost(req.URL); err != nil {
+			return err
+		}
+	}
 	nonce := RandomBytes(16)
 	obj := RequestToSign{
+		Host:       host,
 		Method:     req.Method,
 		Path:       req.URL.EscapedPath(),
 		Time:       uint64(now.Unix()),
@@ -208,10 +259,29 @@ func parseRequestAuth(req *http.Request, bodySum []byte, signerHeader string, no
 	}, nil
 }
 
-// Verify checks the request signature against the signer's public key.
+// Verify checks the signature of a request that names no host against the
+// signer's public key: one of a post office, or of an app from before
+// requests named it. VerifyFor checks the others.
 func (p *ParsedRequestAuth) Verify(key HybridPublicKey) error {
+	return p.verify(key, "")
+}
+
+// VerifyFor checks that a request was signed for host, in the form
+// RequestHost gives it. The caller takes host from its own configuration,
+// never from the request: whoever repeats a request made for another post
+// office also writes its Host header.
+func (p *ParsedRequestAuth) VerifyFor(host string, key HybridPublicKey) error {
+	if host == "" {
+		return errors.New("dearpost: no host to verify the request for")
+	}
+	return p.verify(key, host)
+}
+
+func (p *ParsedRequestAuth) verify(key HybridPublicKey, host string) error {
 	if p.obj.BodySHA256 == nil {
 		return errors.New("dearpost: the body is needed to verify this request")
 	}
-	return verifyObject(key, TypeRequest, p.obj, p.sig)
+	obj := p.obj
+	obj.Host = host
+	return verifyObject(key, TypeRequest, obj, p.sig)
 }
