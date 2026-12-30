@@ -74,3 +74,26 @@ func TestOpenLetterFromWaitingDevice(t *testing.T) {
 		}
 	}
 }
+
+// RunWaiting takes a new certificate while other letters are sealed: they
+// carry the one from before or the one after it, never a mix of both, which
+// no recipient would accept. For the race detector.
+func TestCertificateChangesWhileLettersAreSealed(t *testing.T) {
+	c := newTestClient(t, "https://a.test")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range uint64(20) {
+			if err := c.Device.SetActiveFrom(i); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	for range 20 {
+		c.certActive()
+		if err := c.Device.Certificate().Verify(); err != nil {
+			t.Error(err)
+		}
+	}
+	<-done
+}

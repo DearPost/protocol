@@ -32,7 +32,7 @@ func IsServiceName(normalized string) bool {
 // local part of 3 to 32 characters from [a-z0-9._-], starting and ending
 // with a letter or digit, without two dots in a row; ASCII domain.
 func NormalizeAddress(addr string) (string, error) {
-	addr = strings.ToLower(strings.TrimSpace(addr))
+	addr = lowerASCII(addr)
 	at := strings.LastIndexByte(addr, '@')
 	if at < 0 {
 		return "", ErrAddressSyntax
@@ -45,6 +45,19 @@ func NormalizeAddress(addr string) (string, error) {
 		return "", err
 	}
 	return local + "@" + domain, nil
+}
+
+// lowerASCII trims and lowercases s by the rules of ASCII alone. Those of
+// Unicode would read other characters as plain ones, such as the Kelvin
+// sign as "k", and so make one address out of two (section 4.1).
+func lowerASCII(s string) string {
+	b := []byte(strings.Trim(s, " \t\n\v\f\r"))
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // SplitAddress returns the local part and domain of a normalized address.
@@ -125,6 +138,10 @@ func checkLocal(local string) error {
 
 func checkDomain(domain string) error {
 	if len(domain) < 3 || len(domain) > 253 || !strings.Contains(domain, ".") {
+		return ErrAddressSyntax
+	}
+	// No top level domain is a number: this is an IP address.
+	if strings.Trim(domain[strings.LastIndexByte(domain, '.')+1:], "0123456789") == "" {
 		return ErrAddressSyntax
 	}
 	for _, label := range strings.Split(domain, ".") {

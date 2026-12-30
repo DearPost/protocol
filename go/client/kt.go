@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,8 +100,16 @@ func (c *Client) LoadKT(path string) error {
 	return nil
 }
 
-// saveKT writes the state to the file given to LoadKT, if any.
+// saveKT writes the state to the file given to LoadKT, if any. A failure is
+// a *saveError: the device's own trouble, never the recipient's.
 func (c *Client) saveKT() error {
+	if err := c.writeKT(); err != nil {
+		return &saveError{err}
+	}
+	return nil
+}
+
+func (c *Client) writeKT() error {
 	c.ktMu.Lock()
 	defer c.ktMu.Unlock()
 	if c.ktPath == "" {
@@ -129,8 +138,6 @@ func (c *Client) saveKT() error {
 	return os.Rename(tmp, c.ktPath)
 }
 
-// ktSince returns the kt_since query for an address the client has
-// verified before.
 // askAgainIfOutdated makes a request about an address once more if its
 // answer was refused only as older than a version that another request of
 // the client verified while this one was on its way: the answer then
@@ -147,6 +154,8 @@ func askAgainIfOutdated[T any](c *Client, address string, ask func() (T, error))
 	return out, err
 }
 
+// ktSince returns the kt_since query for an address the client has
+// verified before.
 func (c *Client) ktSince(address string) string {
 	if v := c.verifier().Since(address); v > 0 {
 		return "?kt_since=" + strconv.FormatUint(v, 10)
@@ -166,7 +175,9 @@ var ErrKTDown = errors.New("dearpost: answer without a valid key transparency pr
 // before, or the generation started less than kt.NewContactGap after the
 // client first looked the address up (section 16.12). The client has
 // accepted the new record; the app treats this like a key change and asks
-// before it uses the record.
+// before it uses the record. Until ConfirmAddress every answer about the
+// address gives this error again; about the device's own address, which
+// its person cannot be asked to confirm, it comes once.
 var ErrRelinked = errors.New("dearpost: the post office restarted its key transparency log: confirm this address before writing")
 
 // ErrDevicesChanged means a device id of the address stands for another
@@ -175,8 +186,15 @@ var ErrRelinked = errors.New("dearpost: the post office restarted its key transp
 // 6.4): whoever made the record holds the identity key and hides a device
 // of theirs behind one the owner knows. The client has accepted the new
 // record; the app treats this like a key change and asks before it uses
-// the record.
+// the record. It comes again as ErrRelinked does.
 var ErrDevicesChanged = errors.New("dearpost: a device of this address was replaced by another: confirm this address before writing")
+
+// ConfirmAddress keeps that the person confirmed an address after
+// ErrRelinked or ErrDevicesChanged: its record may be used again.
+func (c *Client) ConfirmAddress(address string) error {
+	c.verifier().Confirm(address)
+	return c.saveKT()
+}
 
 // checkRecord checks a record and its proof before the record is used.
 // answer is the exact answer the record came in.
@@ -201,10 +219,14 @@ func (c *Client) checkRecord(address string, answer []byte, rec *dearpost.Addres
 	if err := c.saveKT(); err != nil {
 		return err
 	}
+	relinked, replaced := res.Relinked, len(res.ChangedDevices) > 0
+	if !slices.Contains(c.Device.Addresses(), address) {
+		relinked, replaced = c.verifier().Unconfirmed(address)
+	}
 	switch {
-	case res != nil && len(res.ChangedDevices) > 0:
+	case replaced:
 		return ErrDevicesChanged
-	case res != nil && res.Relinked:
+	case relinked:
 		return ErrRelinked
 	}
 	return nil
@@ -626,6 +648,9 @@ func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, &APIError{Status: resp.StatusCode}
+	}
+	if t := resp.Header.Get("Content-Type"); !strings.HasPrefix(t, dearpost.ContentType) {
+		return nil, &answerError{fmt.Errorf("dearpost: a page of type %q, not %s", t, dearpost.ContentType)}
 	}
 	return data, nil
 }

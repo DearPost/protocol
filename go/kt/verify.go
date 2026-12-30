@@ -93,6 +93,11 @@ type Anchor struct {
 	// later record that gives a device id to another device (section 6.4).
 	Identity []byte               `cbor:"identity,omitempty"`
 	Devices  []dearpost.DeviceRef `cbor:"devices,omitempty"`
+	// Relinked and Replaced say that an answer had Verified.Relinked or
+	// ChangedDevices and the person has not confirmed the address since
+	// (Confirm).
+	Relinked bool `cbor:"relinked,omitempty"`
+	Replaced bool `cbor:"replaced,omitempty"`
 }
 
 // OwnState is what a device keeps about checks of its own address
@@ -591,6 +596,27 @@ func (v *Verifier) VerifyLookup(address string, rec *dearpost.AddressRecord, p *
 	return res, err
 }
 
+// Unconfirmed reports why the record of an address may not be used before
+// the person confirms it (sections 6.4 and 16.12): relinked as
+// Verified.Relinked, replaced as Verified.ChangedDevices, of any answer
+// since Confirm. An answer says so only once.
+func (v *Verifier) Unconfirmed(address string) (relinked, replaced bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	a := v.st.Anchors[address]
+	return a.Relinked, a.Replaced
+}
+
+// Confirm keeps that the person confirmed the address.
+func (v *Verifier) Confirm(address string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if a, ok := v.st.Anchors[address]; ok {
+		a.Relinked, a.Replaced = false, false
+		v.st.Anchors[address] = a
+	}
+}
+
 // checkLookup verifies an answer to a request that sent since as the
 // version the client knows, and returns a function that remembers it. The
 // caller holds v.mu.
@@ -792,6 +818,7 @@ func (v *Verifier) accept(address, domain string, rec *dearpost.AddressRecord, p
 		}
 		sealed := sealedBy(rec, now)
 		next.Identity, next.Devices = sealed.IdentityKey.Fingerprint(), sealed.DeviceRefs()
+		next.Relinked, next.Replaced = a.Relinked || res.Relinked, a.Replaced || len(res.ChangedDevices) > 0
 		v.st.Signed[next.signedHead()] = *bare(head)
 		v.st.Anchors[address] = next
 		v.collectSigned()

@@ -228,6 +228,14 @@ func CancelRebindRecord(current AddressRecord, oldIdentity *SigningKey) (Address
 	return NewRecord(oldIdentity, current.Address, current.Version+1, prev.Devices, prev.Revoked)
 }
 
+// Certificate returns the device's certificate as a whole, also while
+// AdoptCert, SetActiveFrom or ChangeAddress changes it.
+func (d *Device) Certificate() DeviceCertificate {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Cert
+}
+
 // AdoptCert makes cert the device's certificate: one the post office holds
 // for this device, signed by its identity key, with another active_from
 // than the device has now, as after a registration request built again

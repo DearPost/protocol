@@ -279,10 +279,11 @@ func TestSealOpenWithFormat(t *testing.T) {
 				t.Errorf("opened a %s with format %#v", typ, format)
 			}
 		}
-		without := rawLetter(typ, body, nil)
-		delete(without, "format")
-		if env, _ := sealRaw(t, without, p, now); func() error { _, err := p.bob.Open(env); return err }() != nil {
-			t.Errorf("a %s without format is discarded", typ)
-		}
+	}
+	without = rawLetter(LetterTypeMove, "", nil)
+	delete(without, "format")
+	env, _ = sealRaw(t, without, p, now)
+	if _, err := p.bob.Open(env); err != nil {
+		t.Errorf("a move notice without format is discarded: %v", err)
 	}
 }

@@ -289,7 +289,7 @@ func ParseDomainOwnerTXT(s string) (officeFingerprint, token []byte, err error) 
 
 // NormalizeDomain lowercases a domain and checks its syntax.
 func NormalizeDomain(domain string) (string, error) {
-	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	d := strings.TrimSuffix(lowerASCII(domain), ".")
 	if err := checkDomain(d); err != nil {
 		return "", err
 	}

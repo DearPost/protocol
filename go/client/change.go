@@ -303,8 +303,8 @@ var ErrChangePending = errors.New("dearpost: another change of the address waits
 // were accepted, and afterwards the post office takes letters only from
 // the new address.
 //
-// After a lost answer, a call with the same address sends the same bytes
-// again (PendingChange). An address closed because its domain passed to
+// After a lost answer, or one that does not verify, a call with the same
+// address sends the same bytes again (PendingChange). An address closed because its domain passed to
 // another owner is changed the same way; the settings then start anew, as
 // the post office gives none for it (section 5.3). Once the change is made, the pointers of earlier
 // addresses that are shown are renewed (RenewMoves). An error together
@@ -334,12 +334,10 @@ func (c *Client) ChangeAddress(ctx context.Context, to string, opt ChangeOptions
 	c.PendingChange = body
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
-	err = c.send(ctx, http.MethodPost, dearpost.PathAddressChange, body, raw, true)
-	var refused *APIError
-	if err == nil || errors.As(err, &refused) && refused.Status < 500 && refused.Status != http.StatusTooManyRequests {
-		c.PendingChange = nil // an answer
-	}
-	if err != nil {
+	if err := c.send(ctx, http.MethodPost, dearpost.PathAddressChange, body, raw, true); err != nil {
+		if refused(err) {
+			c.PendingChange = nil
+		}
 		return dearpost.AddressRecord{}, err
 	}
 	if err := sameRecord(raw.data, *sent.Record); err != nil {
@@ -351,6 +349,7 @@ func (c *Client) ChangeAddress(ctx context.Context, to string, opt ChangeOptions
 	if err := c.Device.ChangeAddress(out.Record); err != nil {
 		return dearpost.AddressRecord{}, err
 	}
+	c.PendingChange = nil // not before: an answer that does not verify is asked for again
 	c.verifier().RecordUpload(to, out.Record)
 	return out.Record, errors.Join(c.saveKT(), c.RenewMoves(ctx))
 }
@@ -382,7 +381,7 @@ func (c *Client) buildChange(ctx context.Context, to string, opt ChangeOptions) 
 	if err != nil {
 		return none, err
 	}
-	m, err := dearpost.NewMovePointer(c.Device.Identity, cur.Address, to, c.Now())
+	m, err := dearpost.NewMovePointer(c.Device.Identity, cur.Address, to, c.officeNow())
 	if err != nil {
 		return none, err
 	}
@@ -422,7 +421,7 @@ func (c *Client) RegisterElsewhere(ctx context.Context, to string, opt RegisterO
 	} else if err != nil {
 		return nil, err
 	}
-	dev, err := c.Device.At(to, c.Now())
+	dev, err := c.Device.At(to, c.officeNow())
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +512,7 @@ func (c *Client) pointer(from, to string) (dearpost.MovePointer, error) {
 	if c.Device.Identity == nil {
 		return dearpost.MovePointer{}, errors.New("dearpost: the device does not hold the identity key")
 	}
-	return dearpost.NewMovePointer(c.Device.Identity, from, to, c.Now())
+	return dearpost.NewMovePointer(c.Device.Identity, from, to, c.officeNow())
 }
 
 // SetMove turns on or off whether an address the person left says that
@@ -542,7 +541,7 @@ func (c *Client) RenewMoves(ctx context.Context) error {
 		_, err := c.Lookup(ctx, l.Address)
 		var e *APIError
 		if IsCode(err, dearpost.ErrCodeAddressMoved) && errors.As(err, &e) &&
-			(e.Move.To == c.Device.Address || !e.Record.IdentityKey.Equal(c.Device.Cert.IdentityKey)) {
+			(e.Move.To == c.Device.Address || !e.Record.IdentityKey.Equal(c.Device.Certificate().IdentityKey)) {
 			// It leads here already, or it was left before a rebind: only
 			// the identity key of then could sign a pointer from it.
 			continue
@@ -569,7 +568,7 @@ func (c *Client) DeleteAddress(ctx context.Context) (Deletion, error) {
 	if c.Device.Identity == nil {
 		return Deletion{}, errors.New("dearpost: the device does not hold the identity key")
 	}
-	d, err := dearpost.NewAddressDeletion(c.Device.Identity, c.Device.Address, c.Now())
+	d, err := dearpost.NewAddressDeletion(c.Device.Identity, c.Device.Address, c.officeNow())
 	if err != nil {
 		return Deletion{}, err
 	}
@@ -628,7 +627,7 @@ func (c *Client) TakeNotice(ctx context.Context, n dearpost.AddressNotice) (*Cli
 
 // followAway goes with the person to another post office.
 func (c *Client) followAway(ctx context.Context, m dearpost.MovePointer) (*Client, error) {
-	if err := m.Verify(c.Device.Cert.IdentityKey); err != nil {
+	if err := m.Verify(c.Device.Certificate().IdentityKey); err != nil {
 		return nil, err
 	}
 	if m.Address != c.Device.Address || m.To == m.Address {
@@ -642,7 +641,7 @@ func (c *Client) followAway(ctx context.Context, m dearpost.MovePointer) (*Clien
 	if err != nil {
 		return nil, err
 	}
-	if err := dearpost.SamePerson(m.To, c.Device.Cert.IdentityKey, rec); err != nil {
+	if err := dearpost.SamePerson(m.To, c.Device.Certificate().IdentityKey, rec); err != nil {
 		return nil, err
 	}
 	if !slices.ContainsFunc(rec.Devices, func(d dearpost.DeviceCertificate) bool { return bytes.Equal(d.DeviceID, c.Device.ID) }) {

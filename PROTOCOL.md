@@ -124,6 +124,8 @@ signed_bytes = "DearPost-v0.1:" || object_type || 0x00 || cbor(object without "s
 
 A map key names a field exactly as written in this document, case included: a key that differs from a field name only in case is a field the reader does not know.
 
+A writer leaves out an optional field that has no value. A reader takes an optional field that is present with an empty string, an empty array, 0 or `false` as absent, except where this document says otherwise, as for `format` and `earlier` in a letter ([section 7.1](#71-letter-plaintext)) and for the meta of an envelope.
+
 **Fields a reader does not know.** A later version may add optional fields to any object, at any depth; what a reader must understand to act safely comes with a new `"v"` or, in a letter, a new `type` instead ([section 17](#17-versioning-and-conformance)). So a reader of a signed object, or of one whose hash something signs (the record hash of [section 16.3](#163-leaves-and-history), the chain of [section 16.5](#165-epochs-and-heads)):
 
 - refuses it if its bytes break the rules of encoding above anywhere, fields it does not know included, before it reads anything from it;
@@ -133,7 +135,7 @@ A map key names a field exactly as written in this document, case included: a ke
 
 A signer signs the encoding of what it knows. Whoever changes an object signs it again and with it drops the fields it does not know; nobody but the signer can change a signed object anyway. Section 17 lists, object by object, who keeps what as received.
 
-Objects in this document are shown in CDDL-like notation. Field names are encoded as text strings in v0.1. Integer keys MAY replace them in a later version to save space.
+Objects in this document are shown in CDDL-like notation. A field marked `?`, or whose comment says that it is optional or when it is present, is optional. Field names are encoded as text strings in v0.1. Integer keys MAY replace them in a later version to save space.
 
 ## 4. Addresses
 
@@ -145,9 +147,9 @@ local   = 3 to 32 characters of [a-z0-9._-]
 ```
 
 - The local part starts and ends with a letter or digit and has no two dots in a row.
-- Addresses are case-insensitive. Clients and post offices MUST lowercase them before comparing, signing or hashing.
+- Addresses are case-insensitive. Clients and post offices MUST lowercase them before comparing, signing or hashing. This **normal form** changes only the ASCII letters A to Z: a character of another script whose lower case is an ASCII letter, such as the Kelvin sign U+212A, makes the address invalid. An address inside a signed object or an envelope is in its normal form already, and a reader refuses any other.
 - Only ASCII is allowed in the local part, so visually identical addresses cannot exist.
-- The domain is an ordinary DNS name. Internationalised domains are used in their A-label (`xn--`) form.
+- The domain is an ordinary DNS name. Internationalised domains are used in their A-label (`xn--`) form. Its last label is not a number, so an IP address is no domain.
 
 ### 4.2. Reserved names
 
@@ -255,6 +257,8 @@ After finding a post office, the client asks it about the specific address ([sec
 | Post office found, address does not exist, but it is a service address of that post office ([section 5.4](#54-service-addresses)) | Send a sealed envelope to the address that answers for it. | Green closed lock, "Send", with a note that the letter goes to the operator of the post office |
 | Post office found, address does not exist | The address is ordinary email. | Red open lock, "Open in Mail" |
 | No post office, MX record exists | Ordinary email. | Red open lock, "Open in Mail" |
+| No post office, and the DNS says that the domain has no MX record or takes no mail ([RFC 7505](https://www.rfc-editor.org/rfc/rfc7505)) | Most likely a typo: nothing arrives there. | Says so; nothing can be sent |
+| No post office, and the lookup of the MX record failed | Unknown. | Wait and retry |
 | Post office found but not responding, or the SRV lookup failed ([section 5.1](#51-finding-a-post-office)) | Network error. MUST NOT be treated as ordinary email. | Wait and retry |
 | Post office found, but its answer lacks a valid key transparency proof ([section 16.7](#167-proofs-for-senders)) | Not trusted, neither as a record nor as an address that does not exist. MUST NOT be treated as ordinary email. | Wait and retry |
 | Post office found, the person moved (`410 address-moved`, [section 6.8](#68-changing-the-address)) | Follow the pointer and check the new address. | The new address, with its own lock; a contact is updated |
@@ -428,6 +432,7 @@ When a domain passes to another owner, the addresses the previous owner gave out
 - Their devices are answered `410 address-closed` once their request verifies, with the last record of the address in `record` and its proof in `kt_proof`, and so is a rebind ([section 6.7](#67-losing-everything-and-rebinding-an-address)), without either. The exceptions:
   - For 30 days they may leave a move pointer ([section 6.8](#68-changing-the-address)), which the closed address then answers with until 90 days after the closure.
   - They may change to a new address at this post office, or leave for another one, at any time, like the devices of an address in use ([section 6.8](#68-changing-the-address)). The change starts from the last record. So a lookup of the closed address signed by its identity key ([section 9.3](#93-look-up-an-address)) is answered like one by its devices, `410 address-closed` with that record and its proof. Nobody else gets either.
+  - They may cancel a rebind that was on hold ([section 6.7](#67-losing-everything-and-rebinding-an-address)).
   - They may delete the address and cancel the deletion ([section 6.9](#69-deleting-the-address)), and the other devices get the item that says so. For that `GET /v0/inbox` answers as usual while an item waits for the device, and `POST /v0/inbox/ack` takes its acknowledgement. With nothing waiting the inbox answers `address-closed` like everything else, and `GET /v0/stream` always does. The post office signals these devices as before for as long as their push handles last; they register no new ones. A client of a closed address reads the inbox whenever it looks that address up.
   - They, and the identity key, may cancel a rebind on hold, which gives the usual `lookup-response` ([section 6.7](#67-losing-everything-and-rebinding-an-address)). A closure does not end the hold, and whoever has the address after it can change it for another one here. The alert of the rebind may have gone with what waited for the address, so a client that gets `address-closed` for its own address checks the record for a rebind on hold and warns of it as loudly as of the alert. A rebind that was asked for before the closure cannot be committed after it.
 - Their names are never issued again ([section 4.3](#43-no-reuse)), and grants of the previous owner become void.
@@ -511,7 +516,8 @@ prekey = {
 ```
 
 - A device SHOULD keep about 20 one-time prekeys at its post office and refill them whenever it connects. A person gets few letters between two connections of a device, and each one-time prekey, with its post-quantum key and signature, takes about 4.7 KB at the post office.
-- A device MUST keep exactly one valid last-resort prekey and replace it at least every 7 days.
+- A reader refuses a prekey, whoever signed it, whose `device_id` or `public` has another size, whose `prekey_id` is above 2^53 - 1, or whose `kind` it does not know, a one-time prekey with `expires` and a last-resort prekey without it.
+- A device MUST keep one valid last-resort prekey at its post office and replace it at least every 7 days. The one before it stays valid until it expires, and a post office holds no more than these two; it hands out the newest. The device keeps the private part of each for as long as a letter sealed for it may still arrive (below).
 - A post office MUST hand out each one-time prekey at most once and delete it immediately.
 - When a device has no one-time prekeys left, the post office hands out the last-resort prekey.
 - After opening an envelope, the device MUST delete the private part of the one-time prekey it used. After that, nothing can open that envelope again.
@@ -742,7 +748,7 @@ address-change = {
 - The name rules, the grants of kept names and of hosted domains, and the limit on refused names are those of a registration ([section 9.1](#91-registration)). No sign-in and no attestation are needed: the address already had them. A `closed` post office refuses changes too.
 - In one transaction the post office stores the new record, gives the devices, their prekeys, the waiting items, the block list, the account and everything it counts for or against the address to the new address, and retires the old one. Changing the address therefore sheds no block, report or limit. Everyone else's blocks of any address of the person at this post office hold for all of them.
 - The answer is `201` with a `lookup-response`, or `204` for a change to another post office (below). The same bytes sent again get the same answer, also after the post office restarted.
-- Letters keep the address they were written from. One the post office has not accepted by then is sealed again under the new certificate, because the post office now vouches for the new address, and so is an unfinished upload, which it drops. The outcome of a letter whose answer was lost is asked for before the change, by sending the same bytes again. A device that has not heard of the change yet may still send a letter sealed under the old certificate: the recipient's client finds out that both addresses are one person's ([section 13.2](#132-first-letters), forged senders).
+- Letters that were accepted keep the address they were sent from. One the post office has not accepted by then is sealed again under the new certificate, because the post office now vouches for the new address, and so is an unfinished upload, which it drops. Its `from` is then the new address, whatever address it was written at; the rest of the letter, `written` included, stays. Recipients refuse a letter whose `from` is not the address in the sender's certificate ([section 7.3](#73-opening)), so a client MUST NOT seal one. The outcome of a letter whose answer was lost is asked for before the change, by sending the same bytes again. A device that has not heard of the change yet may still send a letter sealed under the old certificate: the recipient's client finds out that both addresses are one person's ([section 13.2](#132-first-letters), forged senders).
 - A push handle works only for the domain it was issued to ([section 11.4](#114-sealed-token-and-handle)), so after a change to another domain each device registers for push again. Until it does, the post office wakes it under the domain its handle was issued for.
 - The owner's other devices get an inbox item of kind `address` with the new record at once, not at the delivery hour ([section 9.6](#96-receive-envelopes)). Each verifies it under its identity key, takes the new address and says so prominently.
 
@@ -866,6 +872,9 @@ photo = {
 - A letter says nothing about whether it is a reply: the post offices decide that from acceptances they issue themselves ([section 13.2](#132-first-letters)), which travel next to the envelope, not in it.
 - `written` may lie far before `accepted` ([section 9.6](#96-receive-envelopes)): a letter leaves when it can ([section 8.4](#84-returns)). A reader never refuses or hides a letter for it.
 - A letter of type `move` has an empty `body`, no `photos` and none of the other optional fields. Clients discard one that breaks this rule, and any other letter that has `moved_from`.
+- A letter of type `device-setup` that breaks a rule of [section 6.5](#65-adding-a-device), such as one from another address, is discarded.
+- A writer uses no `type` it does not know. A reader discards a letter of such a type: it shows nothing and acknowledges it. Neither person learns of it, which a later version that adds a `type` has to take into account.
+- A writer puts `recovery_root` in no other type than `device-setup`, and a reader ignores it there. A reader leaves out a photo of another `media_type`, or whose `data` is something else than its `media_type` says, and shows the rest of the letter.
 - Old email is not a letter. A post office seals it as a separate object ([section 12.5](#125-sealing)).
 - A client keeps a letter as the sender signed it, the bytes of `signed-letter`, fields it does not know included ([section 3.2](#32-encoding)), and shows what it knows of it. A later version adds to letters only what a reader may leave out without missing what the writer wrote, such as a hint for display; anything else comes with a new `type`.
 
@@ -882,7 +891,7 @@ As in ordinary email, a person may show a name with their address: one name, in 
 
 Other format characters (general category Cf) are allowed: names in Persian, in the Indic scripts and in emoji need the zero width non-joiner and joiner (U+200C, U+200D). A writer MUST NOT send a name that is not valid.
 
-**Reading.** A reader treats a text `name` that is not valid as absent and shows the letter as usual, so a name the writer's client got wrong never costs the letter. A letter of type `move` or `device-setup` that carries `name` is discarded, like a move notice with any other optional field.
+**Reading.** A reader treats a text `name` that is not valid as absent and shows the letter as usual, so a name the writer's client got wrong never costs the letter. A `name` that is not a text string at all makes the letter malformed, like any other field of a wrong type, and it is discarded. A letter of type `move` or `device-setup` that carries `name` is discarded, like a move notice with any other optional field.
 
 **Showing.** The name is the writer's claim, so clients SHOULD show it this way:
 
@@ -924,7 +933,7 @@ A letter that waits for long is sealed anew ([section 8.4](#84-returns)). The en
 
 - A letter that names in `earlier` an envelope seen from the same identity key is a duplicate. The reader discards it silently and acknowledges it, like any duplicate.
 - A reader that keeps the letter remembers the envelopes in `earlier` as seen from that identity key. So if the first envelope comes after the second, the first is the duplicate.
-- An id counts only together with the identity key that signed the letter naming it. Otherwise anyone who learned the id of an envelope could name it and make the reader drop somebody else's letter.
+- An id named in `earlier` counts only together with the identity key that signed the letter naming it. Otherwise anyone who learned the id of an envelope could name it and make the reader drop somebody else's letter.
 
 Any other `earlier` than an array of 1 to 8 byte strings of 16 bytes is read as absent. A letter of type `move` or `device-setup` that carries `earlier`, whatever its value, is discarded, like one that carries `name`. A reader that does not know the field shows the letter twice and misses nothing.
 
@@ -975,12 +984,13 @@ The sender's address, certificate and signature are inside the ciphertext. The o
 
 The recipient's device opens an envelope of kind `old-email` as described in [section 12.5](#125-sealing). For a letter it:
 
-1. Finds its entry in `keys`, opens `K` with the private part of the named prekey, and deletes that private part.
+1. Finds its entry in `keys` and opens `K`, which is 32 bytes, with the private part of the named prekey. Once `K` opened, it deletes the private part of a one-time prekey, also when a later step fails; that of a last-resort prekey stays for as long as [section 6.3](#63-prekeys) says.
 2. Decrypts the ciphertext and verifies the sender certificate against the sender's identity key and the letter signature against the sender device key.
 3. Checks that:
    - `letter.to` is its own address, or one it left ([section 6.8](#68-changing-the-address)) for a letter sealed before the change;
    - `letter.from` is exactly the `address` of the sender certificate (both normalised, [section 4.1](#41-syntax));
-   - `envelope_id` has not been seen before, nor an envelope that the letter names in `earlier` ([section 7.1.3](#713-earlier-envelopes));
+   - it has not seen the `envelope_id` before, whoever signed that envelope: ids are random, so a device knows a repeat by its id alone and need not open it;
+   - it is no duplicate by `earlier` ([section 7.1.3](#713-earlier-envelopes)), where an id counts only together with the identity key;
    - the sender's device was active when the letter arrived: the `active_from` of the sender certificate is at most 10 minutes after the `accepted` of the item ([section 9.6](#96-receive-envelopes)), or, in an item without `accepted`, after the time the device received it.
 
    A letter that fails any of these, a duplicate included, is discarded silently. Only a letter that passes all of them counts as seen.
@@ -1113,12 +1123,12 @@ The sender's app shows a returned letter at its next delivery hour. A return car
 **A letter not accepted yet.** The 7 days run from the moment the post office accepts the envelope, never from when the letter was written. A letter that no post office has accepted, because the app was closed or there was no connection, waits on the device without a time limit and leaves when it can, also a month later.
 
 - **An envelope that grew too old.** The device keeps the time at which it claimed the prekeys. It sends an envelope for at most 6 days from then, which leaves a day to the bound of [section 6.3](#63-prekeys). After that it leaves the envelope behind and seals the letter anew, with new prekeys and a new `envelope_id`. `written` stays.
-- **It may have arrived.** An envelope was not accepted if every try of it was answered with a 4xx or 503 and a code of the protocol other than `office-down`. After any other outcome (no answer, `office-down`, another 5xx, an answer without the protocol's error body) it may have been.
+- **It may have arrived.** An envelope was not accepted if every try of it was answered with a 4xx other than 408 or with a 503, and a code of the protocol other than `office-down`. After any other outcome (no answer, 408, `office-down`, another 5xx, an answer without the protocol's error body, a 2xx other than 202) it may have been.
   - Before the device seals such a letter anew, it reads its inbox to the end, in the same run of the app. A return for the envelope left behind shows that the letter was accepted and settles it by the table above.
   - The new letter names the envelope in `earlier` ([section 7.1.3](#713-earlier-envelopes)).
   - Once the new envelope is sealed, a return for one left behind says nothing about the letter any more.
 - **It comes back** without having been accepted in two cases only:
-  - on an answer that settles it: `no-such-address`, `no-post-office` for a domain the client knows nothing of ([section 5.2](#52-is-this-address-secure)), `address-closed`, `too-large`, or the person's refusal of a changed key;
+  - on an answer that settles it: `no-such-address` with its proof, `no-post-office` for a domain the client knows nothing of ([section 5.2](#52-is-this-address-secure)), `address-closed`, `too-large`, or the person's refusal of a changed key;
   - after 7 counted days on which the reason lay with the recipient (below). Otherwise the person would never learn that the letter cannot arrive.
 - If an envelope that may have arrived can no longer be sent and the device's own post office does not come back, the client SHOULD let the person take the letter back to Drafts, and say that it may have arrived.
 
@@ -1345,13 +1355,13 @@ error-response = {
 }
 ```
 
-`kt_proof` is present with `no-such-address`, where it proves that there is no such address, with `address-moved`, where it proves `record`, and with `address-closed` where that carries `record`, and only there ([section 16.7](#167-proofs-for-senders)).
+`kt_proof` is present with `no-such-address` in answer to a lookup or a prekey claim, where it proves that there is no such address, with `address-moved`, where it proves `record`, and with `address-closed` where that carries `record`, and only there ([section 16.7](#167-proofs-for-senders)). The answer `no-such-address` to an envelope or an upload carries no proof and so proves nothing: the client looks the address up once and goes by that answer. Until one with a proof says the same, the letter waits, and the day counts ([section 8.4](#84-returns)).
 
 `until` is a Unix time. A limit is never a dead end: the client shows the day, and without `until` the way on that is open now ([section 9.1](#91-registration)). A client that does not know the field ignores it ([section 3.2](#32-encoding)) and shows the refusal alone.
 
 | `error` | Meaning |
 |---|---|
-| `no-such-address` | The post office exists and has no such address: ordinary email. |
+| `no-such-address` | The post office exists and has no such address: with a valid proof, ordinary email. |
 | `no-post-office` | The domain has no post office: ordinary email, unless the client knows the domain to have one ([section 5.2](#52-is-this-address-secure)). |
 | `office-down` | The post office exists but does not answer. 502: the other post office. 503: the device's own (below). Never fall back to ordinary email. |
 | `cache-full` | 503 with `Retry-After`: the recipient's cache, or the sender's share of it, is full ([section 8.3](#83-bounded-cache-and-backpressure)). |
@@ -1372,6 +1382,7 @@ error-response = {
 | `not-found` | 404: the upload or item does not exist, or no longer ([sections 9.5](#95-send-an-envelope) and [9.6](#96-receive-envelopes)). |
 | `conflict` | 409: an upload part at another offset than the one the post office holds, or while another request writes the upload (then with `Retry-After`). Also a record version that does not follow the current one. An envelope is never answered 409 `conflict`: a reused envelope id is a retry or another recipient's envelope ([section 8.2](#82-storing-an-envelope)). |
 | `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is, except a letter, whose tries are counted ([section 8.4](#84-returns)). |
+| `internal` | 500: the post office failed at something of its own. The request may have been carried out: send the same bytes again with backoff. |
 | `unauthorized`, `forbidden`, `name-taken`, `name-reserved` | As named. |
 | `kt-unavailable`, `kt-behind`, `kt-fork`, `kt-rejected` | Key transparency, [section 16.12](#1612-generations-endpoints-and-errors). |
 
@@ -1552,7 +1563,7 @@ inbox-response = {
 }
 ```
 
-A page holds at least one item if any is waiting; the post office bounds its length and its total size (the reference post office: 100 items or 1 MiB, with envelopes over 64 KiB listed as on the stream). `"more": true` says further items wait: the device acknowledges this page and asks again. A device may have at most two inbox requests and two item downloads in flight; more are answered 429 `rate-limited`.
+A page holds at least one item if any is waiting; the post office bounds its length and its total size (the reference post office: 100 items or 1 MiB, with envelopes over 64 KiB listed as on the stream). `"more": true` says further items wait: the device acknowledges this page and asks again. There is no cursor: a page always starts at the oldest item that waits, so an item the device leaves (of a kind it does not know, or an envelope it could not download or store) comes first again. A device that acknowledged nothing of a page with `"more": true` stops there and has not read its inbox to the end ([section 8.4](#84-returns)): what is behind comes over the stream, or once those items expired. A device may have at most two inbox requests and two item downloads in flight; more are answered 429 `rate-limited`.
 
 An acknowledgement counts only from a device the item waits for. Acknowledging an item that another device holds, or an envelope id for which the device holds nothing, changes nothing.
 
@@ -1573,7 +1584,7 @@ The `acceptances` of a letter are the post offices' statements that its sender w
 - `POST /v0/rebind`, `POST /v0/rebind/commit` and `POST /v0/rebind/cancel` implement [section 6.7](#67-losing-everything-and-rebinding-an-address).
 - `/v0/domains` manages domains hosted for their owners ([section 5.3](#53-domains-hosted-for-their-owners)).
 - `POST /v0/address/delete` and `POST /v0/address/delete/cancel` ask for the deletion of the address and cancel it ([section 6.9](#69-deleting-the-address)).
-- `POST /v0/address/change` changes the address and `POST /v0/move` says what the addresses left answer ([section 6.8](#68-changing-the-address)). `POST /v0/move` is also the only request the devices of a closed address may still make. A device is limited to 30 of these requests and those of the line above an hour.
+- `POST /v0/address/change` changes the address and `POST /v0/move` says what the addresses left answer ([section 6.8](#68-changing-the-address)). What the devices of a closed address may still ask is in [section 5.3](#53-domains-hosted-for-their-owners). A device is limited to 30 of these requests and those of the line above an hour.
 
 ### 9.8. Block and report
 
@@ -1664,7 +1675,7 @@ Every request between post offices is signed by the sending post office's domain
 
 ```
 DearPost-Office: <sender domain>
-DearPost-Signature: <base64url(hybrid-signature)>
+DearPost-Signature: <base64url(cbor(hybrid-signature))>
 ```
 
 The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain, and applies its rate limit for the requesting registrable domain (its public suffix and one label more, as in [section 13.4](#134-cache-fairness)) before it reads the body. For a delivery, the domain MUST be the domain of the `from` address.
@@ -2214,7 +2225,7 @@ old-email = {
 }
 ```
 
-- `mail_from` and `from` are valid UTF-8 of at most 2048 bytes: invalid bytes become U+FFFD, and C0 and C1 control characters other than tab and the bidirectional controls U+202A to U+202E and U+2066 to U+2069 are removed, so a display name cannot reorder what the client shows next to it. `message` is at most 30 MiB, and empty exactly when `undelivered` is present. A notice has an empty `from`, and its `mail_from` is the domain of the reverse-path, what follows its last `@`, only if SPF authenticated it ([section 12.7](#127-behind-a-mail-server)); otherwise it is empty. A notice never names a sender address: a client MUST reject one whose `mail_from` holds an `@`.
+- `mail_from` and `from` are valid UTF-8 of at most 2048 bytes: invalid bytes become U+FFFD, and C0 and C1 control characters other than tab and the bidirectional controls U+202A to U+202E and U+2066 to U+2069 are removed, so a display name cannot reorder what the client shows next to it. The marks U+061C, U+200E and U+200F stay: mail programs put them into Arabic and Hebrew names, and they reorder nothing beyond their neighbours. A client does not check that the post office cleaned the text. It cleans whatever it shows of the message in the same way, and after decoding: encoded words ([RFC 2047](https://www.rfc-editor.org/rfc/rfc2047)) can hold any character. `message` is at most 30 MiB, and empty exactly when `undelivered` is present. A notice has an empty `from`, and its `mail_from` is the domain of the reverse-path, what follows its last `@`, only if SPF authenticated it ([section 12.7](#127-behind-a-mail-server)); otherwise it is empty. A notice never names a sender address: a client MUST reject one whose `mail_from` holds an `@`.
 - The header section of `message` ends at the first line that is neither a header field nor the continuation of one, as Postfix reads it, so that the post office, the filters of a front mail server and clients agree on the fields of a message. A field starts with a name of printable US-ASCII characters other than colon, then optional spaces or tabs and a colon; a continuation starts with a space or a tab and follows a field or a continuation. Any other line ends the header section, an empty line included; a line that is not empty is then the first line of the body. A line with any other byte before its colon, such as a bare CR, is not a field. A post office refuses a message whose header section has a line longer than 998 characters ([RFC 5322, section 2.1.1](https://www.rfc-editor.org/rfc/rfc5322#section-2.1.1)), or ends at a line of exactly 998 characters that is not empty, which is how a mail server that folds long lines leaves a longer one ([section 12.7](#127-behind-a-mail-server)): it and the filters before it would not agree on the fields of such a message.
 - The post office adds `Return-Path` and one `Received` field ([RFC 5321, section 4.4](https://www.rfc-editor.org/rfc/rfc5321#section-4.4)) with the client's greeting name, its own host name, the protocol (`SMTP`, `ESMTP`, `ESMTPS`, `LMTP`, with the `UTF8` prefix for SMTPUTF8; [RFC 3848](https://www.rfc-editor.org/rfc/rfc3848), [RFC 6531](https://www.rfc-editor.org/rfc/rfc6531)) and the time. It MUST NOT add the client's IP address.
 - The post office takes the last-resort prekey ([section 6.3](#63-prekeys)) of every active device of the address, encrypts `cbor(old-email)` and seals the content key exactly as in [section 7.2](#72-sealing), steps 4 to 6, and builds an envelope with `"kind": "old-email"`. It MUST NOT use one-time prekeys: anyone can send old email without an account, and the post office saw the plaintext anyway, so one-time prekeys would add no secrecy and could be drained. Devices keep the last-resort prekey after opening old email.
@@ -2884,7 +2895,7 @@ If the answer verifies, the client remembers the version, its history and the ep
   - one that was revoked and no longer is;
   - one that was revoked without a certificate and now has one.
 
-The client remembers the new version as above, since the log did publish it, but if any device id changed it MUST NOT use the record before the person confirms it, with the same warning as for a change of the identity key. After a new generation only the first case counts, as the record may be an older one; section 16.12 covers the rest.
+The client remembers the new version as above, since the log did publish it, but if any device id changed it MUST NOT use the record before the person confirms it, with the same warning as for a change of the identity key. Since the next answer no longer differs from what it remembers, the client keeps with the address that it waits for the person, across restarts and later versions, and does the same for the confirmations of [section 16.12](#1612-generations-endpoints-and-errors). After a new generation only the first case counts, as the record may be an older one; section 16.12 covers the rest.
 
 The record in a prekey bundle is checked exactly like a looked-up record, before any prekey is used. Step 8 forbids going back: a post office cannot answer a claim with an older record, for example one from before a device was revoked, once the client has verified a newer one. Each prekey MUST belong to a device that is active in that record.
 

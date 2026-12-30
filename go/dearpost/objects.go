@@ -141,6 +141,9 @@ func (c *DeviceCertificate) Sign(identity *SigningKey) error {
 
 // Verify checks the certificate signature against its identity key.
 func (c DeviceCertificate) Verify() error {
+	if c.V != Version {
+		return fmt.Errorf("dearpost: unsupported device certificate version %q", c.V)
+	}
 	if len(c.DeviceID) != DeviceIDSize {
 		return errors.New("dearpost: bad device_id")
 	}
@@ -356,13 +359,20 @@ func (p *Prekey) Sign(device *SigningKey) error {
 	return err
 }
 
-// Verify checks the prekey signature against the device key.
+// Verify checks the fields of section 6.3 and the signature by the device
+// key.
 func (p Prekey) Verify(deviceKey HybridPublicKey) error {
 	if p.Kind != PrekeyOneTime && p.Kind != PrekeyLastResort {
 		return errors.New("dearpost: unknown prekey kind")
 	}
 	if len(p.Public) != KEMPublicKeySize {
 		return errors.New("dearpost: bad prekey size")
+	}
+	if len(p.DeviceID) != DeviceIDSize || p.PrekeyID > MaxPrekeyID {
+		return errors.New("dearpost: bad prekey id")
+	}
+	if (p.Kind == PrekeyLastResort) != (p.Expires != 0) {
+		return errors.New("dearpost: only a last-resort prekey expires")
 	}
 	return verifySigned(deviceKey, TypePrekey, p.asReceived(), "sig", p.unsigned, p.Sig)
 }
@@ -681,6 +691,9 @@ func (d *OfficeDescriptor) Sign(domainKey *SigningKey) error {
 // Verify checks the descriptor signature, over every field as received,
 // and its validity period.
 func (d OfficeDescriptor) Verify(now time.Time) error {
+	if d.V != Version {
+		return fmt.Errorf("dearpost: unsupported office descriptor version %q", d.V)
+	}
 	if d.ValidUntil < uint64(now.Unix()) {
 		return errors.New("dearpost: office descriptor expired")
 	}
