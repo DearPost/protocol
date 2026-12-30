@@ -244,9 +244,10 @@ type DirectoryOffice struct {
 // DirectoryPolicy returns the policy the directory sets: for a listed
 // office its domain key must have the listed fingerprint, and its heads
 // need cosignatures of a strict majority of its listed witnesses. Other
-// domains are trusted on first use and need no cosignatures, but a
-// cosignature of a listed witness must still verify when present. A proof
-// is required of every domain alike.
+// domains are trusted on first use, and the cosignatures on their heads are
+// not looked at: refusing an invalid one where none is needed would guard
+// against nothing, and hold up letters after a witness changed its key. A
+// proof is required of every domain alike.
 func DirectoryPolicy(dir Directory) func(domain string) Policy {
 	return func(domain string) Policy {
 		o, ok := dir.Office(domain)
