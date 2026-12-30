@@ -232,35 +232,13 @@ func (r *AddressRecord) Sign(identity *SigningKey) error {
 	return err
 }
 
-// Verify checks the record signature and every device certificate.
+// Verify checks the record signature, every device certificate and that the
+// record holds no more than a record may (maxima.go).
 func (r AddressRecord) Verify() error {
-	addr, err := NormalizeAddress(r.Address)
-	if err != nil || addr != r.Address {
-		return ErrAddressSyntax
-	}
-	if r.Version == 0 {
-		return errors.New("dearpost: address record version must start at 1")
-	}
-	if err := verifySigned(r.IdentityKey, TypeAddressRecord, r.asReceived(), "sig", r.unsigned, r.Sig); err != nil {
+	if err := r.VerifySignature(); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	for _, d := range r.Devices {
-		if err := d.Verify(); err != nil {
-			return err
-		}
-		if d.Address != r.Address || !d.IdentityKey.Equal(r.IdentityKey) {
-			return errors.New("dearpost: device certificate does not match the record")
-		}
-		if seen[string(d.DeviceID)] {
-			return errors.New("dearpost: duplicate device_id")
-		}
-		seen[string(d.DeviceID)] = true
-	}
-	if r.Rebind != nil {
-		return r.verifyRebind()
-	}
-	return nil
+	return r.VerifyDevices(nil)
 }
 
 // Device returns the certificate for a device id, if present.

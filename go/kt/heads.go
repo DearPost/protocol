@@ -19,12 +19,19 @@ const (
 	// may cross it without the updates; UpdateRetention is how long a post
 	// office serves each update. The day between is margin for clocks and
 	// pruning (section 16.9).
-	UpdateWindow       = 7 * 24 * time.Hour
-	UpdateRetention    = 8 * 24 * time.Hour
-	MaxPendingVersions = 4 // versions of one address waiting for the tree
+	UpdateWindow    = 7 * 24 * time.Hour
+	UpdateRetention = 8 * 24 * time.Hour
+	// MaxPendingVersions is how many versions of one address may wait for
+	// the tree. A device that adds itself needs only the identity key, so
+	// it is admitted only while fewer than MaxPendingSelfAdds wait: the
+	// places above them are for the active devices, whose revocations
+	// therefore never find every place taken by somebody else.
+	MaxPendingVersions = 6
+	MaxPendingSelfAdds = 4
 	// AssignAhead is the furthest a post office assigns a version beyond
-	// its latest published epoch: the open epoch, three more for the four
-	// waiting versions of one address, and two for epochs that are full.
+	// its latest published epoch: the open epoch and one for each further
+	// waiting version of an address. The epochs a shorter queue leaves are
+	// for epochs that are full.
 	AssignAhead = 6
 	// MaxPromiseAhead is the furthest a promise may lie beyond the head it
 	// comes with: AssignAhead, plus the two epochs by which an accepted head
