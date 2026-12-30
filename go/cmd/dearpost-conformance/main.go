@@ -35,7 +35,7 @@ func main() {
 func run() int {
 	fs := flag.NewFlagSet("dearpost-conformance", flag.ContinueOnError)
 	domain := fs.String("domain", "", "a domain the post office serves (required)")
-	api := fs.String("api", "", "API base URL to check in place of the one the descriptor names")
+	api := fs.String("api", "", "API base URL to check in place of the one the descriptor names; for -write one the post office is configured with, as requests are signed for its host")
 	asJSON := fs.Bool("json", false, "write the report as JSON")
 	write := fs.Bool("write", false, "register test addresses and exchange letters; without it only GET requests are sent")
 	grantA := fs.String("grant-a", "", "operator's grant of the first test address: ADDRESS=CODE or the registration link")

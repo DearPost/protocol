@@ -17,6 +17,7 @@ import (
 var writeChecks = []struct{ id, section string }{
 	{"register.a", "9.1"},
 	{"register.b", "9.1"},
+	{"auth.host", "9.2"},
 	{"prekeys.upload", "9.7"},
 	{"kt.log", "16.5"},
 	{"lookup.a", "16.7"},
@@ -137,6 +138,7 @@ func (r *runner) write(ctx context.Context) {
 		return
 	}
 
+	w.step(ctx, "auth.host", func(ctx context.Context) (string, error) { return r.checkSignedHost(ctx, a) })
 	w.step(ctx, "prekeys.upload", func(ctx context.Context) (string, error) {
 		left, err := b.UploadPrekeys(ctx, prekeyUpload, false)
 		if err != nil {
@@ -367,6 +369,34 @@ func claim(ctx context.Context, from, of *client.Client, now time.Time) (string,
 		kinds += " " + p.Kind
 	}
 	return fmt.Sprintf("%d prekey (%s) for %d active device; the record and its proof verify", len(b.Prekeys), kinds[1:], len(active)), nil
+}
+
+// checkSignedHost sends a request signed for another post office, as that
+// one could pass it on: the post office must refuse it, whatever the Host
+// header says.
+func (r *runner) checkSignedHost(ctx context.Context, c *client.Client) (string, error) {
+	const other = "conformance.invalid"
+	signed, err := http.NewRequest(http.MethodGet, "https://"+other+"/v0/inbox", nil)
+	if err != nil {
+		return "", err
+	}
+	if err := dearpost.SignRequest(signed, nil, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, r.opt.Now()); err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.api+"/v0/inbox", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header = signed.Header
+	resp, err := r.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		return "", fmt.Errorf("a request signed for the post office at %s was answered %d, not 401: whoever gets a request of a device could use it here", other, resp.StatusCode)
+	}
+	return "a request signed for another post office is refused with 401", nil
 }
 
 // receive waits for the letter with the body from the sender in the inbox

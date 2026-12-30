@@ -141,9 +141,15 @@ func (r *runner) checkDescriptor() {
 // over HTTPS (section 9), plain HTTP only on a loopback host, for tests.
 func (r *runner) checkAPIField(api string) {
 	u, err := url.Parse(api)
+	var hostErr error
+	if err == nil {
+		_, hostErr = dearpost.RequestHost(u)
+	}
 	switch {
 	case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "":
 		r.add("descriptor.api", "9", Fail, "api %q is not a base URL", api)
+	case hostErr != nil:
+		r.add("descriptor.api", "9.2", Fail, "api %q: clients cannot sign requests for its host: %v", api, hostErr)
 	case u.Scheme == "http" && isLoopback(u):
 		r.add("descriptor.api", "9", Pass, "%s: plain HTTP on a loopback host, for tests only", api)
 	case u.Scheme != "https":

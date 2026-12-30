@@ -372,6 +372,7 @@ func TestDescriptorFields(t *testing.T) {
 		{"bad signature", nil, func(b []byte) []byte { b[len(b)-10] ^= 1; return b }, "descriptor.signature", Fail, "does not verify"},
 		{"other domain", func(d *dearpost.OfficeDescriptor) { d.Domain = "b.test" }, nil, "descriptor.domain", Fail, `names "b.test"`},
 		{"http api", func(d *dearpost.OfficeDescriptor) { d.API = "http://a.test" }, nil, "descriptor.api", Fail, "not an https URL"},
+		{"api host not in ASCII", func(d *dearpost.OfficeDescriptor) { d.API = "https://b\u00fccher.test" }, nil, "descriptor.api", Fail, "not ASCII"},
 		{"loopback api", func(d *dearpost.OfficeDescriptor) { d.API = "http://127.0.0.1:1" }, nil, "descriptor.api", Pass, "loopback"},
 		{"expired", func(d *dearpost.OfficeDescriptor) { d.ValidUntil = uint64(time.Now().Add(-time.Minute).Unix()) }, nil, "descriptor.valid-until", Fail, "expired"},
 		{"milliseconds", func(d *dearpost.OfficeDescriptor) { d.ValidUntil = uint64(time.Now().UnixMilli()) }, nil, "descriptor.valid-until", Fail, "more than a year"},
