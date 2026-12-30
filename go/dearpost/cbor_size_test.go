@@ -46,7 +46,7 @@ func TestEncodedSizeIsExact(t *testing.T) {
 		{V: Version, EnvelopeID: RandomBytes(EnvelopeIDSize), To: "a@b.test", Nonce: RandomBytes(12),
 			Keys: []SealedKey{{PrekeyID: 23}, {PrekeyID: 24}, {PrekeyID: 1 << 16}, {PrekeyID: 1 << 33, Enc: RandomBytes(300), SealedKey: RandomBytes(70000)}}},
 		{Ciphertext: RandomBytes(1 << 16), Keys: make([]SealedKey, 24)},
-		{V: Version, Kind: EnvelopeKindOldEmail, EnvelopeID: RandomBytes(EnvelopeIDSize), To: "a@b.test", Nonce: RandomBytes(12), Keys: []SealedKey{{DeviceID: RandomBytes(DeviceIDSize)}}},
+		{V: Version, Kind: EnvelopeKindOldEmail, EnvelopeID: RandomBytes(EnvelopeIDSize), To: "a@b.test", Nonce: RandomBytes(12), Keys: testEnvelope(1, 0).Keys},
 	} {
 		b, err := Marshal(env)
 		if err != nil {
@@ -59,7 +59,7 @@ func TestEncodedSizeIsExact(t *testing.T) {
 }
 
 func TestCheckShapeLimitsSize(t *testing.T) {
-	env := Envelope{V: Version, EnvelopeID: RandomBytes(EnvelopeIDSize), To: "anna@b.test", Nonce: RandomBytes(12), Keys: []SealedKey{{DeviceID: RandomBytes(DeviceIDSize)}}}
+	env := Envelope{V: Version, EnvelopeID: RandomBytes(EnvelopeIDSize), To: "anna@b.test", Nonce: RandomBytes(12), Keys: testEnvelope(1, 0).Keys}
 	env.Ciphertext = make([]byte, MaxEnvelopeSize-env.EncodedSize()-4) // the head grows by 4 bytes
 	if n := env.EncodedSize(); n != MaxEnvelopeSize {
 		t.Fatalf("test envelope is %d bytes", n)
