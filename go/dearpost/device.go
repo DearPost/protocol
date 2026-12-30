@@ -121,13 +121,23 @@ func (d *Device) Open(env Envelope) (SignedLetter, error) {
 		return s, ok
 	})
 	if err != nil {
+		var bad *ContentError
+		if errors.As(err, &bad) {
+			d.used(bad.PrekeyID)
+		}
 		return SignedLetter{}, err
 	}
-	if !d.lastResort[opened.PrekeyID] {
-		delete(d.prekeys, opened.PrekeyID)
-		d.stock.opened(opened.PrekeyID)
-	}
+	d.used(opened.PrekeyID)
 	return opened.Signed, nil
+}
+
+// used deletes the private part of a one-time prekey that opened a content
+// key. A last-resort prekey stays until PrunePrekeys.
+func (d *Device) used(id uint64) {
+	if !d.lastResort[id] {
+		delete(d.prekeys, id)
+		d.stock.opened(id)
+	}
 }
 
 // OpenOldEmail decrypts an old email envelope, checks that officeKey (the
@@ -155,9 +165,7 @@ func (d *Device) OpenOldEmailWith(env Envelope, keys OldEmailKeys) (OldEmail, er
 	if err != nil {
 		return OldEmail{}, err
 	}
-	if !d.lastResort[opened.PrekeyID] {
-		delete(d.prekeys, opened.PrekeyID)
-	}
+	d.used(opened.PrekeyID)
 	return opened.Mail, nil
 }
 

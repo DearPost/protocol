@@ -141,6 +141,9 @@ func (c *DeviceCertificate) Sign(identity *SigningKey) error {
 
 // Verify checks the certificate signature against its identity key.
 func (c DeviceCertificate) Verify() error {
+	if c.V != Version {
+		return fmt.Errorf("dearpost: unsupported device certificate version %q", c.V)
+	}
 	if len(c.DeviceID) != DeviceIDSize {
 		return errors.New("dearpost: bad device_id")
 	}
@@ -678,6 +681,9 @@ func (d *OfficeDescriptor) Sign(domainKey *SigningKey) error {
 // Verify checks the descriptor signature, over every field as received,
 // and its validity period.
 func (d OfficeDescriptor) Verify(now time.Time) error {
+	if d.V != Version {
+		return fmt.Errorf("dearpost: unsupported office descriptor version %q", d.V)
+	}
 	if d.ValidUntil < uint64(now.Unix()) {
 		return errors.New("dearpost: office descriptor expired")
 	}

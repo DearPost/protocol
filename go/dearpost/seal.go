@@ -20,6 +20,9 @@ const (
 	KEMPublicKeySize = xwing.PublicKeySize
 )
 
+// contentKeySize is the size of the key of a letter: AES-256 (section 7.2).
+const contentKeySize = 32
+
 var suite = hpke.NewSuite(hpke.KEM_XWING, hpke.KDF_HKDF_SHA256, hpke.AEAD_AES256GCM)
 
 // PrekeyPair is the private side of a prekey, kept on the device as a seed.
@@ -100,6 +103,9 @@ func Seal(o SealOptions) (Envelope, error) {
 	} else if len(envelopeID) != EnvelopeIDSize {
 		return Envelope{}, errors.New("dearpost: envelope id must be 16 bytes")
 	}
+	if err := o.Letter.checkType(true); err != nil {
+		return Envelope{}, err
+	}
 	if err := o.Letter.checkMove(); err != nil {
 		return Envelope{}, err
 	}
@@ -134,6 +140,36 @@ func Seal(o SealOptions) (Envelope, error) {
 	return sealContent(EnvelopeKindLetter, plaintext, envelopeID, o.Recipient, o.Prekeys, o.Now)
 }
 
+// checkType checks the rules of sections 6.5 and 7.1 for the type of a
+// letter: a device setup goes from and to the person's own address and
+// carries the recovery root and nothing else. A writer also seals no type
+// this version does not know, no recovery root in another type and only
+// photos of the two media types; a reader keeps such a letter without what
+// it does not understand.
+func (l Letter) checkType(sealing bool) error {
+	if l.Type == LetterTypeDeviceSetup {
+		if l.From != l.To || len(l.RecoveryRoot) != RecoveryRootSize || l.Body != "" || len(l.Photos) != 0 || len(l.InviteToken) != 0 || l.WrittenTo != "" {
+			return errors.New("dearpost: a device setup carries the recovery root to the own address, and nothing else")
+		}
+		return nil
+	}
+	if !sealing {
+		return nil
+	}
+	if l.Type != LetterTypeLetter && l.Type != LetterTypeMove {
+		return fmt.Errorf("dearpost: unknown letter type %q", l.Type)
+	}
+	if len(l.RecoveryRoot) != 0 {
+		return errors.New("dearpost: only a device setup carries the recovery root")
+	}
+	for _, p := range l.Photos {
+		if p.MediaType != "image/jpeg" && p.MediaType != "image/heic" {
+			return fmt.Errorf("dearpost: a photo of type %q", p.MediaType)
+		}
+	}
+	return nil
+}
+
 // sealContent encrypts plaintext once with a fresh content key and seals
 // that key to one claimed prekey of every active recipient device.
 func sealContent(kind string, plaintext, envelopeID []byte, recipient AddressRecord, prekeys []Prekey, now time.Time) (Envelope, error) {
@@ -149,7 +185,7 @@ func sealContent(kind string, plaintext, envelopeID []byte, recipient AddressRec
 		byDevice[string(p.DeviceID)] = p
 	}
 
-	contentKey := RandomBytes(32)
+	contentKey := RandomBytes(contentKeySize)
 	defer clear(contentKey)
 	nonce := RandomBytes(12)
 	block, _ := aes.NewCipher(contentKey)
@@ -215,10 +251,27 @@ type Opened struct {
 	PrekeyID uint64 // the caller MUST delete this one-time prekey now
 }
 
+// ContentError says that an envelope's key was opened with a prekey, but
+// that what it held is damaged, forged or against a rule. The caller MUST
+// delete that prekey now if it is a one-time prekey: it opened what it was
+// made for (section 7.3).
+type ContentError struct {
+	PrekeyID uint64
+	Err      error
+}
+
+func (e *ContentError) Error() string { return e.Err.Error() }
+func (e *ContentError) Unwrap() error { return e.Err }
+
 // Open decrypts a letter envelope addressed to this device and verifies the
 // sender's signature (section 7.3). It does not apply trust on first use;
 // the caller compares Signed.SenderCert.IdentityKey with the remembered key.
 // Old email envelopes are opened with OpenOldEmail.
+//
+// The caller discards a letter whose Type it does not know, and takes the
+// recovery root of a device setup only when SenderCert is an active, not
+// revoked device of its own record (section 6.5). A *ContentError means
+// that the prekey is used up although there is no letter.
 func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup) (Opened, error) {
 	if env.Kind != EnvelopeKindLetter {
 		return Opened{}, errors.New("dearpost: not a letter envelope")
@@ -227,51 +280,67 @@ func Open(env Envelope, myAddress string, myDeviceID []byte, lookup PrekeyLookup
 	if err != nil {
 		return Opened{}, err
 	}
+	signed, err := openLetter(plaintext, env.EnvelopeID, myAddress)
+	if err != nil {
+		return Opened{}, &ContentError{prekeyID, err}
+	}
+	return Opened{Signed: signed, PrekeyID: prekeyID}, nil
+}
+
+// openLetter decodes and verifies the content of a letter envelope.
+func openLetter(plaintext, envelopeID []byte, myAddress string) (SignedLetter, error) {
 	// The letter keeps the plain text as received, without a copy: its
 	// signature covers the bytes the sender encoded, fields this version
 	// does not know included (section 7.3).
 	if err := CheckDeterministic(plaintext); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	var f signedLetterFields
 	if err := Unmarshal(plaintext, &f); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	signed := SignedLetter(f)
+	var err error
 	if signed.rcv, err = newReceived(plaintext, f); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
-	if !bytes.Equal(signed.EnvelopeID, env.EnvelopeID) {
-		return Opened{}, errors.New("dearpost: envelope id mismatch")
+	if !bytes.Equal(signed.EnvelopeID, envelopeID) {
+		return SignedLetter{}, errors.New("dearpost: envelope id mismatch")
 	}
 	if len(signed.SeenHeads) > MaxSeenHeads {
-		return Opened{}, errors.New("dearpost: too many seen heads")
+		return SignedLetter{}, errors.New("dearpost: too many seen heads")
 	}
 	if err := signed.SenderCert.Verify(); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	if signed.SenderCert.Address != signed.Letter.From {
-		return Opened{}, errors.New("dearpost: sender certificate does not match the letter")
+		return SignedLetter{}, errors.New("dearpost: sender certificate does not match the letter")
 	}
 	if signed.Letter.To != myAddress {
-		return Opened{}, errors.New("dearpost: letter is not for this address")
+		return SignedLetter{}, errors.New("dearpost: letter is not for this address")
+	}
+	if signed.Letter.V != Version {
+		return SignedLetter{}, fmt.Errorf("dearpost: unsupported letter version %q", signed.Letter.V)
+	}
+	if err := signed.Letter.checkType(false); err != nil {
+		return SignedLetter{}, err
 	}
 	if err := signed.Letter.checkMove(); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	if err := signed.Letter.checkName(false); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	if err := signed.Letter.checkFormat(false); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	if err := signed.Letter.checkEarlier(false); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
 	if err := verifySigned(signed.SenderCert.DeviceKey, TypeSignedLetter, signed.rcv.raw, "sig", signed.unsigned, signed.Sig); err != nil {
-		return Opened{}, err
+		return SignedLetter{}, err
 	}
-	return Opened{Signed: signed, PrekeyID: prekeyID}, nil
+	return signed, nil
 }
 
 // openContent finds this device's sealed key, opens the content key with
@@ -311,14 +380,14 @@ func openContent(env Envelope, myAddress string, myDeviceID []byte, lookup Preke
 		return nil, 0, fmt.Errorf("dearpost: cannot open content key: %w", err)
 	}
 	defer clear(contentKey)
-	block, err := aes.NewCipher(contentKey)
-	if err != nil {
-		return nil, 0, err
+	if len(contentKey) != contentKeySize {
+		return nil, 0, &ContentError{mine.PrekeyID, errors.New("dearpost: content key of a wrong size")}
 	}
+	block, _ := aes.NewCipher(contentKey)
 	gcm, _ := cipher.NewGCM(block)
 	plaintext, err := gcm.Open(nil, env.Nonce, env.Ciphertext, env.EnvelopeID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("dearpost: cannot decrypt letter: %w", err)
+		return nil, 0, &ContentError{mine.PrekeyID, fmt.Errorf("dearpost: cannot decrypt letter: %w", err)}
 	}
 	return plaintext, mine.PrekeyID, nil
 }

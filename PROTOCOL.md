@@ -849,6 +849,9 @@ photo = {
 - A letter says nothing about whether it is a reply: the post offices decide that from acceptances they issue themselves ([section 13.2](#132-first-letters)), which travel next to the envelope, not in it.
 - `written` may lie far before `accepted` ([section 9.6](#96-receive-envelopes)): a letter leaves when it can ([section 8.4](#84-returns)). A reader never refuses or hides a letter for it.
 - A letter of type `move` has an empty `body`, no `photos` and none of the other optional fields. Clients discard one that breaks this rule, and any other letter that has `moved_from`.
+- A letter of type `device-setup` that breaks a rule of [section 6.5](#65-adding-a-device), such as one from another address, is discarded.
+- A writer uses no `type` it does not know. A reader discards a letter of such a type: it shows nothing and acknowledges it. Neither person learns of it, which a later version that adds a `type` has to take into account.
+- A writer puts `recovery_root` in no other type than `device-setup`, and a reader ignores it there. A reader leaves out a photo of another `media_type`, or whose `data` is something else than its `media_type` says, and shows the rest of the letter.
 - Old email is not a letter. A post office seals it as a separate object ([section 12.5](#125-sealing)).
 - A client keeps a letter as the sender signed it, the bytes of `signed-letter`, fields it does not know included ([section 3.2](#32-encoding)), and shows what it knows of it. A later version adds to letters only what a reader may leave out without missing what the writer wrote, such as a hint for display; anything else comes with a new `type`.
 
@@ -958,7 +961,7 @@ The sender's address, certificate and signature are inside the ciphertext. The o
 
 The recipient's device opens an envelope of kind `old-email` as described in [section 12.5](#125-sealing). For a letter it:
 
-1. Finds its entry in `keys`, opens `K` with the private part of the named prekey, and deletes that private part.
+1. Finds its entry in `keys` and opens `K`, which is 32 bytes, with the private part of the named prekey. Once `K` opened, it deletes the private part of a one-time prekey, also when a later step fails; that of a last-resort prekey stays for as long as [section 6.3](#63-prekeys) says.
 2. Decrypts the ciphertext and verifies the sender certificate against the sender's identity key and the letter signature against the sender device key.
 3. Checks that:
    - `letter.to` is its own address, or one it left ([section 6.8](#68-changing-the-address)) for a letter sealed before the change;
