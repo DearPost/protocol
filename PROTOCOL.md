@@ -54,7 +54,7 @@ The protocol exists to connect people who are far from each other through real l
 | Device certificate | A device's public keys signed by the identity key. |
 | Prekey | A KEM public key published in advance by a device, used to seal letters to it. |
 | One-time prekey | A prekey that the post office hands out once and then deletes. |
-| Last-resort prekey | A signed prekey used only when the device has no one-time prekeys left. Rotated at least weekly. |
+| Last-resort prekey | A prekey that the post office hands out, as often as needed, when it has no one-time prekey for a claim: none is left, or the limits of [section 13.5](#135-prekey-claims) keep those left for others. Old email always uses it. Replaced at least weekly. |
 | Letter | The plaintext a person writes: body text and optional photos. |
 | Envelope | A sealed letter plus the routing data a post office needs. |
 | Cache | The fixed-size storage where a post office holds every envelope it accepted until the recipient's devices pick it up or it expires. |
@@ -103,7 +103,7 @@ Signatures are computed over the encoding of the object with its `sig` field rem
 signed_bytes = "DearPost-v0.1:" || object_type || 0x00 || cbor(object without "sig")
 ```
 
-`object_type` is the ASCII name of the object, for example `device-certificate` or `envelope-header`. CBOR is chosen over JSON because post-quantum keys and signatures are large and must be signed byte for byte.
+`object_type` is the ASCII name of the object, for example `device-certificate` or `signed-letter`. CBOR is chosen over JSON because post-quantum keys and signatures are large and must be signed byte for byte.
 
 A map key names a field exactly as written in this document, case included: a key that differs from a field name only in case is a field the reader does not know.
 
@@ -454,13 +454,13 @@ Ordinary email for the role addresses of a domain whose post office takes old em
 
 ### 6.1. Identity key
 
-Each person has one identity key: a hybrid signing key pair. The private part is created on the first device and synchronised to the user's other devices through the platform's end-to-end encrypted keychain (iCloud Keychain on Apple platforms, Block Store on Android). It is never sent to a post office.
+Each address a person registers has one identity key, a hybrid signing key pair, and keeps it through every change of that address ([section 6.8](#68-changing-the-address)). So one identity is one address with the addresses it had before, and "a person" in this document is the holder of one identity key. Only a rebind gives an address another identity key ([section 6.7](#67-losing-everything-and-rebinding-an-address)). The private part is created on the first device and synchronised to the user's other devices through the platform's end-to-end encrypted keychain (iCloud Keychain on Apple platforms, Block Store on Android). It is never sent to a post office.
 
-A person may have several addresses. Each has its own identity key, recovery root and device keys, also when one app on one device holds them all, so contacts cannot tell from the keys that two addresses belong to one person. A post office that limits addresses per account ([section 9.1](#91-registration)) knows which of its addresses one account registered. Only a change of the address ([section 6.8](#68-changing-the-address)) takes an identity key to another address.
+Somebody may have several addresses side by side. Each is an identity of its own, with its own identity key, recovery root and device keys, also when one app on one device holds them all, so contacts cannot tell from the keys that two addresses belong to one person. A post office that limits addresses per account ([section 9.1](#91-registration)) knows which of its addresses one account registered. Only a change of the address ([section 6.8](#68-changing-the-address)) takes an identity key to another address.
 
 An **identity fingerprint** is `SHA-256(cbor(identity_public_key))`, shown to people inside the QR code of their invitation link ([section 7.5](#75-invitations)) and as the safety code, 12 groups of 5 digits.
 
-Each person also has a **recovery root**: 32 random bytes made on the first device together with the identity key. It is kept and travels like the identity key: in the platform keychain, in the recovery code (section 6.7), and to a new device from the device that confirms it (section 6.5). It is never sent to a post office. Device synchronisation derives its keys from it ([SYNC.md section 4.1](SYNC.md#41-keys)), and so is the identity key, so whoever has the root has both:
+Each identity also has a **recovery root**: 32 random bytes made on the first device together with the identity key. It is kept and travels like the identity key: in the platform keychain, in the recovery code (section 6.7), and to a new device from the device that confirms it (section 6.5). It is never sent to a post office. Device synchronisation derives its keys from it ([SYNC.md section 4.1](SYNC.md#41-keys)), and so is the identity key, so whoever has the root has both:
 
 ```
 identity signing seed = HKDF-SHA256(ikm = recovery root, salt = "DearPost-v0.1:recovery-root", info = "identity", 64 bytes)
@@ -838,10 +838,10 @@ letter = {
   "photos": [* photo],
   ? "format": [+ span],              ; type "letter" only: bold, italic, lists (section 7.1.2)
   ? "earlier": [1*8 bstr .size 16],  ; type "letter" only: earlier envelopes of this letter (section 7.1.3)
-  "invite_token": bstr,              ; optional, see 7.5
+  ? "invite_token": bstr,            ; type "letter" only: in the first letter after an invitation that has a token (section 7.5)
   ? "written_to": tstr,              ; the service address the writer chose (section 5.4)
   ? "moved_from": tstr,              ; type "move", and only there: the address left (section 6.8)
-  "recovery_root": bstr .size 32     ; type "device-setup" only (section 6.5)
+  ? "recovery_root": bstr .size 32   ; type "device-setup", and only there: always present (section 6.5)
 }
 
 photo = {
@@ -999,7 +999,7 @@ https://dearpost.app/invite#<base64url(cbor(invitation))>
 invitation = {
   "address": tstr,
   "identity_fingerprint": bstr .size 32,
-  "token": bstr .size 16,              ; random, one-time; absent in refusals of old email (section 12.3)
+  ? "token": bstr .size 16,            ; random, one-time; absent in refusals of old email (section 12.3)
   ? "qr": true                         ; the QR mark: only in the link the app shows as a QR code
 }
 ```
@@ -2986,7 +2986,12 @@ A post office that hides the history from one device thus cannot keep doing so f
 
 Asking for the notice may save the time the device began to watch an address it had not watched yet, and brings back a watch time left in the future, as below; it changes nothing else. Each time the device checks or asks for the notice, a watch time that a clock that ran ahead left in the future is brought back to the present, once a head the witnesses vouch for shows that the clock is not behind (above); without one, the device cannot tell a clock that ran ahead from one that is behind now, and keeps the time. A passed check cannot leave a time far ahead, since it needs a head fresh by the device clock (section 16.7). While the clock is behind there is no notice.
 
-**The owner's own changes.** After a device uploads a change (`PUT /v0/address-record?kt_since=<its last verified version>`), it checks the answer at once: the returned record MUST be byte for byte the record it uploaded, and the proof MUST verify as in section 16.7, ending at a pending binding for the new version. The device then remembers the upload, by version and record hash; the promise is checked like any other when its epoch is published. Registration is checked the same way. The next history check starts at the checkpoint as always and checks the uploaded version like any other version, but a version whose record hash is one the device uploaded is checked for the identity key only, so the change is not reported back to the device that made it.
+**The owner's own changes.** After a device uploads a change (`PUT /v0/address-record?kt_since=<its last verified version>`), it checks the answer at once: the returned record MUST be byte for byte the record it uploaded, and the proof MUST verify as in section 16.7, ending at a pending binding for the new version. The device then remembers the upload, by version and record hash; the promise is checked like any other when its epoch is published. Registration is checked the same way, but for a request sent again (below). The next history check starts at the checkpoint as always and checks the uploaded version like any other version, but a version whose record hash is one the device uploaded is checked for the identity key only, so the change is not reported back to the device that made it.
+
+A registration sent again after a lost answer is answered `201` too ([section 9.1](#91-registration)), and its device MUST NOT take that success for a failure:
+
+- **The record.** If the device built the request anew, the answer may carry the record of an earlier request of it ("already yours"). That record has other signatures and so other bytes. The device accepts it if it verifies, is signed by the device's own identity key and says what the record it sent says, apart from the signatures of the record and of the device certificate. It takes the returned record for its own, checks the proof for that one and remembers that one as its upload. Any other difference fails the check. If the request that created the address is sent again byte for byte, the answer carries exactly its record; a closed post office answers no other.
+- **The proof.** By then the version may be in the tree. The proof ends at its leaf, and `pending` is absent as step 7 of [section 16.7](#167-proofs-for-senders) says; while the version still waits, it ends at the pending binding.
 
 The owner's other devices see the change in their own history check: added devices are shown as "A new device was added" ([section 6.5](#65-adding-a-device)), not as alarms, when the owner's devices know them: a device that certifies another SHOULD record the new device in the copy the owner's devices synchronise ([section 8.5](#85-between-the-owners-devices)), so its siblings know it. A device that fails this check after an upload treats the change as not made and shows an error; it does not remember the upload.
 
@@ -3232,7 +3237,7 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
   | Move pointer, address settings | the signature of the identity key, of a device | the post office that keeps and serves them |
   | Address deletion | the identity key's signature | nobody: the post office only checks it |
   | Registration and rebind requests | the binding of their attestation ([9.1](#91-registration)), over the request without `attestation` | nobody: the post office only checks it |
-  | Old email | the signature of the recipient's post office | nobody: the device keeps what it shows |
+  | Old email | the signature of the post office that received the message: the recipient's or, with `written_to`, the one that forwards role mail ([12.10](#1210-role-mail-for-another-post-office)) | nobody: the device keeps what it shows |
   | Push gateway descriptor | the gateway key's signature | post offices that keep it |
   | Tree head | its chain ([16.5](#165-epochs-and-heads)) | logs, witnesses and clients |
   | Pending binding, signed steps, witness report | the signature of the log, of the witness | clients and maintainers that keep them as evidence |
