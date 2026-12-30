@@ -3,8 +3,8 @@
 // prekeys-v0.1.json, kt-v0.1.json, service-v0.1.json, change-v0.1.json,
 // limits-v0.1.json, oldmail-v0.1.json, directory-v0.1.json,
 // unknown-fields-v0.1.json, name-v0.1.json, format-v0.1.json,
-// earlier-v0.1.json and invitation-v0.1.json) and opens envelopes, old email
-// and push tokens sealed by other implementations.
+// earlier-v0.1.json, invitation-v0.1.json and request-v0.1.json) and opens
+// envelopes, old email and push tokens sealed by other implementations.
 //
 //	dearpost-vectors gen > ../testvectors/v0.1.json
 //	dearpost-vectors gen-registration > ../testvectors/registration-v0.1.json
@@ -22,6 +22,7 @@
 //	dearpost-vectors gen-format > ../testvectors/format-v0.1.json
 //	dearpost-vectors gen-earlier > ../testvectors/earlier-v0.1.json
 //	dearpost-vectors gen-invitation > ../testvectors/invitation-v0.1.json
+//	dearpost-vectors gen-request > ../testvectors/request-v0.1.json
 //	dearpost-vectors oldmail > ../testvectors/oldmail-v0.1.json
 //	dearpost-vectors open-old-email <file with hex envelope>
 package main
@@ -222,7 +223,7 @@ func bytesEqual(a, b []byte) bool { return string(a) == string(b) }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | gen-limits | gen-name | gen-format | gen-earlier | gen-invitation | oldmail | open-old-email <hexfile> | gen-role-mail")
+		fmt.Fprintln(os.Stderr, "usage: dearpost-vectors gen | gen-registration | gen-kt [file] | gen-directory [file] | gen-unknown | open <hexfile> | gen-push | open-push <hexfile> | gen-prekeys | gen-service | gen-change | gen-limits | gen-name | gen-format | gen-earlier | gen-invitation | gen-request | oldmail | open-old-email <hexfile> | gen-role-mail")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -266,6 +267,8 @@ func main() {
 		genInvitation()
 	case "gen-prekeys":
 		genPrekeys()
+	case "gen-request":
+		genRequest()
 	case "oldmail":
 		genOldMail()
 	case "open-old-email":

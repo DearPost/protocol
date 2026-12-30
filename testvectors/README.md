@@ -10,6 +10,7 @@ These files let an implementation of a DearPost client or post office check that
 | Section | File |
 |---|---|
 | [Objects, signatures and sealing](#objects-signatures-and-sealing) | `v0.1.json` |
+| [Signed requests](#signed-requests) | `request-v0.1.json` |
 | [Registration](#registration) | `registration-v0.1.json` |
 | [Push gateway](#push-gateway) | `push-v0.1.json` |
 | [Prekey stock](#prekey-stock) | `prekeys-v0.1.json` |
@@ -37,6 +38,16 @@ These files let an implementation of a DearPost client or post office check that
 4. Open the envelope with Bob's prekey seed and read the letter body.
 5. Seal a letter to Bob's last-resort prekey that `go run ./cmd/dearpost-vectors open <file>` opens.
 6. A post office: decode both deliveries of the envelope (`delivery.plain`, without meta, and `delivery.with_meta`), encode them again to the same bytes, and read the sender, the meta and the envelope's hash from each prefix (`*_prefix`) without reading into the envelope.
+
+## Signed requests
+
+`request-v0.1.json` is written by `go run ./cmd/dearpost-vectors gen-request`: requests signed by Bob's device key and by his identity key, whose public keys it repeats from `v0.1.json` ([PROTOCOL.md, section 9.2](../PROTOCOL.md#92-authentication)). Every implementation must:
+
+1. Form the `host` of each URL in `hosts` and `requests`, and none for `refused_urls`.
+2. Encode each of `requests` to the same `cbor` and the same signed bytes (`signed`), and verify `signature` with the key that `signer_header` names.
+3. A post office: accept each of `requests` only under its own `host`, whatever the HTTP `Host` header says.
+
+`old_request` names no host. A post office that still accepts such requests verifies it without the field; a client never signs one. The `request` objects of `v0.1.json` and `prekeys-v0.1.json` are in this old form too: they fix how a request is encoded and signed, not whom it is for.
 
 ## Registration
 
