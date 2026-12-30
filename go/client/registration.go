@@ -127,7 +127,7 @@ func (c *Client) RegisterWith(ctx context.Context, opt RegisterOptions) (dearpos
 			}
 		}
 	}
-	switch af := int64(c.Device.Cert.ActiveFrom); {
+	switch af := int64(c.Device.Certificate().ActiveFrom); {
 	case had:
 	case af < at.Add(-certProbeAge).Unix():
 		rec, err := c.registerOnce(ctx, opt, at, nil)
@@ -394,7 +394,7 @@ func (c *Client) buildRebind(ctx context.Context, attester Attester, prekeys int
 	if err := c.Device.SetActiveFrom(t.ActiveFrom); err != nil {
 		return none, err
 	}
-	rec, err := dearpost.NewRebindRecord(t, c.Device.Identity, []dearpost.DeviceCertificate{c.Device.Cert})
+	rec, err := dearpost.NewRebindRecord(t, c.Device.Identity, []dearpost.DeviceCertificate{c.Device.Certificate()})
 	if err != nil {
 		return none, err
 	}

@@ -589,11 +589,12 @@ func (c *Client) seal(ctx context.Context, letter dearpost.Letter, identity *dea
 	}
 	// A letter written before a change of address comes from the address the
 	// person has now, the one its certificate vouches for (section 6.8).
-	letter.From = c.Device.Cert.Address
+	cert := c.Device.Certificate()
+	letter.From = cert.Address
 	_, toDomain := dearpost.SplitAddress(letter.To)
 	env, err := dearpost.Seal(dearpost.SealOptions{
 		Letter:     letter,
-		SenderCert: c.Device.Cert,
+		SenderCert: cert,
 		SenderKey:  c.Device.Key,
 		Recipient:  b.Record,
 		Prekeys:    b.Prekeys,

@@ -541,7 +541,7 @@ func (c *Client) RenewMoves(ctx context.Context) error {
 		_, err := c.Lookup(ctx, l.Address)
 		var e *APIError
 		if IsCode(err, dearpost.ErrCodeAddressMoved) && errors.As(err, &e) &&
-			(e.Move.To == c.Device.Address || !e.Record.IdentityKey.Equal(c.Device.Cert.IdentityKey)) {
+			(e.Move.To == c.Device.Address || !e.Record.IdentityKey.Equal(c.Device.Certificate().IdentityKey)) {
 			// It leads here already, or it was left before a rebind: only
 			// the identity key of then could sign a pointer from it.
 			continue
@@ -627,7 +627,7 @@ func (c *Client) TakeNotice(ctx context.Context, n dearpost.AddressNotice) (*Cli
 
 // followAway goes with the person to another post office.
 func (c *Client) followAway(ctx context.Context, m dearpost.MovePointer) (*Client, error) {
-	if err := m.Verify(c.Device.Cert.IdentityKey); err != nil {
+	if err := m.Verify(c.Device.Certificate().IdentityKey); err != nil {
 		return nil, err
 	}
 	if m.Address != c.Device.Address || m.To == m.Address {
@@ -641,7 +641,7 @@ func (c *Client) followAway(ctx context.Context, m dearpost.MovePointer) (*Clien
 	if err != nil {
 		return nil, err
 	}
-	if err := dearpost.SamePerson(m.To, c.Device.Cert.IdentityKey, rec); err != nil {
+	if err := dearpost.SamePerson(m.To, c.Device.Certificate().IdentityKey, rec); err != nil {
 		return nil, err
 	}
 	if !slices.ContainsFunc(rec.Devices, func(d dearpost.DeviceCertificate) bool { return bytes.Equal(d.DeviceID, c.Device.ID) }) {

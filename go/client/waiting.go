@@ -73,7 +73,7 @@ const (
 // (section 6.5).
 func (c *Client) sendOrWait(ctx context.Context, letter dearpost.Letter, opt SendOptions) (dearpost.Envelope, error) {
 	if err := c.refreshCert(ctx); err != nil || !c.certActive() {
-		active := time.Unix(int64(c.Device.Cert.ActiveFrom), 0)
+		active := time.Unix(int64(c.Device.Certificate().ActiveFrom), 0)
 		c.keepWaiting(WaitingLetter{Letter: letter, ExpectedIdentity: opt.ExpectedIdentity, Acceptances: opt.Acceptances}, active)
 		return dearpost.Envelope{}, &WaitingError{ActiveFrom: active, Err: err}
 	}
@@ -98,7 +98,7 @@ func (c *Client) keepWaiting(w WaitingLetter, until time.Time) {
 // the post office's clock, with the 5 minutes it allows for the device's
 // (section 9.2): only then may a letter be sealed with it.
 func (c *Client) certActive() bool {
-	return c.Device.Cert.ActiveFrom <= uint64(c.officeNow().Add(dearpost.MaxClockSkew).Unix())
+	return c.Device.Certificate().ActiveFrom <= uint64(c.officeNow().Add(dearpost.MaxClockSkew).Unix())
 }
 
 // errNotListed means that the device's own record no longer lists it as
@@ -125,7 +125,7 @@ func (c *Client) refreshCert(ctx context.Context) error {
 	if !ok || rec.IsRevoked(c.Device.ID) {
 		return errNotListed
 	}
-	if cert.ActiveFrom != c.Device.Cert.ActiveFrom {
+	if cert.ActiveFrom != c.Device.Certificate().ActiveFrom {
 		return c.Device.AdoptCert(cert)
 	}
 	return nil
@@ -156,7 +156,7 @@ func (c *Client) SendWaiting(ctx context.Context) ([]WaitingResult, error) {
 	}
 	if err := c.refreshCert(ctx); err != nil || !c.certActive() {
 		c.waitMu.Lock()
-		c.WaitingUntil = time.Unix(int64(c.Device.Cert.ActiveFrom), 0)
+		c.WaitingUntil = time.Unix(int64(c.Device.Certificate().ActiveFrom), 0)
 		c.waitMu.Unlock()
 		return nil, err
 	}

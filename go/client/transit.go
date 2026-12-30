@@ -137,7 +137,7 @@ func (c *Client) Deliver(ctx context.Context, t *Transit, inboxRead bool, save f
 		return Waits, err
 	}
 	if !c.certActive() {
-		return Waits, &WaitingError{ActiveFrom: time.Unix(int64(c.Device.Cert.ActiveFrom), 0)}
+		return Waits, &WaitingError{ActiveFrom: time.Unix(int64(c.Device.Certificate().ActiveFrom), 0)}
 	}
 	to := t.Letter.To
 	err := c.try(ctx, t, save)
