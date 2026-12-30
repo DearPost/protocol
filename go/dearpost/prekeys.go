@@ -14,6 +14,12 @@ const (
 	// PathPrekeysReplace replaces the whole one-time stock of a device.
 	PathPrekeysReplace = "/v0/prekeys/replace"
 
+	// OneTimeStock is how many one-time prekeys a device keeps at its post
+	// office, and LowOneTimeStock the number below which its post office
+	// asks it to fill them up again (section 13.5).
+	OneTimeStock    = 10
+	LowOneTimeStock = 8
+
 	// MaxOneTimeStock is the least stock limit a post office must allow:
 	// the most one-time prekeys a device may hold there and send in one
 	// stock replace.

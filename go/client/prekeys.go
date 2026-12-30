@@ -104,6 +104,7 @@ func (c *Client) ReplacePrekeys(ctx context.Context, n int) (dearpost.PrekeysSta
 // Then it deletes private parts whose time is up, replaces the whole stock
 // with target prekeys when the device lost track or the stock is due for
 // rotation, and otherwise tops it up to target when fewer than low are left.
+// The device of a person uses dearpost.OneTimeStock and LowOneTimeStock.
 func (c *Client) MaintainPrekeys(ctx context.Context, target, low int) error {
 	st, err := c.PrekeyStatus(ctx)
 	if err != nil && !errors.Is(err, ErrStockMismatch) {
