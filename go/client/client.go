@@ -104,9 +104,11 @@ type Client struct {
 	ktMu   sync.Mutex
 	ktPath string
 
-	// The time of the post office's last answer (its Date header) and the
-	// device's time when it came: to tell a wrong device clock from a post
-	// office that hides (section 16.8). In memory only.
+	// The time of the post office's last answer (DearPost-Time, or the Date
+	// header without it) and the device's time when it came: to sign
+	// requests with the office's time (section 9.2), and to tell a wrong
+	// device clock from a post office that hides (section 16.8). In memory
+	// only.
 	dateMu      sync.Mutex
 	officeDate  time.Time
 	officeLocal time.Time
@@ -121,6 +123,11 @@ type Client struct {
 	// without an answer yet, in the same way (section 6.8): ChangeAddress
 	// sends them again, as they are.
 	PendingChange []byte
+
+	// PendingRebind holds the exact bytes of the commit of a rebind sent
+	// without an answer yet, in the same way (section 6.7): Rebind sends
+	// them again, as they are.
+	PendingRebind []byte
 
 	// Waiting holds the letters written on this device before it became
 	// active (section 6.5), oldest first, and WaitingUntil the device's
@@ -190,11 +197,13 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body []byte,
 		raw.data = data
 		out = raw.out
 	}
-	if err != nil {
+	if err != nil || out == nil {
 		return err
 	}
-	if out != nil && len(data) > 0 {
-		return dearpost.Unmarshal(data, out)
+	if err := dearpost.Unmarshal(data, out); err != nil {
+		// Not what the post office says to this request, such as an empty
+		// page of something in front of it: no answer.
+		return &noAnswerError{err}
 	}
 	return nil
 }
@@ -208,7 +217,7 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	var sign func(*http.Request) error
 	if signed {
 		sign = func(req *http.Request) error {
-			return dearpost.SignRequest(req, body, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now())
+			return dearpost.SignRequest(req, body, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.officeNow())
 		}
 	}
 	return c.requestAs(ctx, method, path, body, header, sign)
@@ -239,7 +248,11 @@ func (c *Client) requestAs(ctx context.Context, method, path string, body []byte
 	if err != nil {
 		return resp, nil, &noAnswerError{err}
 	}
-	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+	d, err := http.ParseTime(resp.Header.Get("Date"))
+	if s, terr := strconv.ParseInt(resp.Header.Get(dearpost.HeaderTime), 10, 64); terr == nil {
+		d, err = time.Unix(s, 0), nil // Date may be that of a proxy
+	}
+	if err == nil {
 		c.dateMu.Lock()
 		c.officeDate, c.officeLocal = d, c.Now()
 		c.dateMu.Unlock()
@@ -277,7 +290,7 @@ func apiError(resp *http.Response, data []byte) *APIError {
 var ErrClockSkew = errors.New("dearpost: the device clock differs from the post office's: check the device clock")
 
 // clockSkew returns how far the device clock is ahead of the post office's
-// by the Date of its last answer, and whether there was one.
+// by the time of its last answer, and whether there was one.
 func (c *Client) clockSkew() (time.Duration, bool) {
 	c.dateMu.Lock()
 	defer c.dateMu.Unlock()
@@ -381,7 +394,7 @@ func (c *Client) lookupOwn(ctx context.Context) (dearpost.AddressRecord, error) 
 // device's address (PROTOCOL.md, section 9.2).
 func (c *Client) signAsIdentity(body []byte) func(*http.Request) error {
 	return func(req *http.Request) error {
-		return dearpost.SignRequest(req, body, dearpost.HeaderIdentity, c.Device.Address, c.Device.Identity, c.Now())
+		return dearpost.SignRequest(req, body, dearpost.HeaderIdentity, c.Device.Address, c.Device.Identity, c.officeNow())
 	}
 }
 
@@ -604,7 +617,15 @@ func (c *Client) Post(ctx context.Context, env dearpost.Envelope, acceptances ..
 	if meta != "" {
 		h = http.Header{dearpost.HeaderMeta: {meta}}
 	}
-	return c.checkNoOffice(env.To, c.doWith(ctx, http.MethodPost, "/v0/envelopes", env, nil, true, h))
+	body, err := dearpost.Marshal(env)
+	if err != nil {
+		return err
+	}
+	resp, _, err := c.request(ctx, http.MethodPost, "/v0/envelopes", body, h, true)
+	if err == nil && resp.StatusCode != http.StatusAccepted {
+		err = apiError(resp, nil) // only 202 says that the letter was accepted
+	}
+	return c.checkNoOffice(env.To, err)
 }
 
 // Inbox returns the first page of items waiting for this device.
@@ -753,7 +774,7 @@ func (c *Client) fetchFrom(ctx context.Context, path string, buf []byte) ([]byte
 	if len(buf) > 0 {
 		req.Header.Set("Range", "bytes="+strconv.Itoa(len(buf))+"-")
 	}
-	if err := dearpost.SignRequest(req, nil, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now()); err != nil {
+	if err := dearpost.SignRequest(req, nil, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.officeNow()); err != nil {
 		return buf, err
 	}
 	resp, err := c.HTTP.Do(req)
@@ -1077,7 +1098,7 @@ type Stream struct {
 // OpenStream opens GET /v0/stream.
 func (c *Client) OpenStream(ctx context.Context) (*Stream, error) {
 	req, _ := http.NewRequest(http.MethodGet, c.Base+"/v0/stream", nil)
-	if err := dearpost.SignRequest(req, nil, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.Now()); err != nil {
+	if err := dearpost.SignRequest(req, nil, dearpost.HeaderDevice, dearpost.B64(c.Device.ID), c.Device.Key, c.officeNow()); err != nil {
 		return nil, err
 	}
 	u := c.Base + "/v0/stream"

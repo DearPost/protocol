@@ -20,6 +20,7 @@ type refusal struct {
 	code   string // "": an answer that is not of the protocol
 	taken  bool   // an envelope is accepted before this answer
 	hangUp bool   // the connection breaks instead of an answer
+	empty  bool   // an answer without a body
 }
 
 var noAnswer = refusal{hangUp: true}
@@ -36,6 +37,7 @@ type transitWorld struct {
 	log     *testLog
 	claims  int
 	posts   int
+	lookup  string              // what a lookup finds: "" the record, "gone" or "unproven"
 	arrived []dearpost.Envelope // accepted, each once
 	saved   []byte              // the letter as the app stored it last
 	srv     *httptest.Server
@@ -60,6 +62,9 @@ func (w *transitWorld) refuse(rw http.ResponseWriter, r refusal) {
 		panic(http.ErrAbortHandler)
 	}
 	rw.WriteHeader(r.status)
+	if r.empty {
+		return
+	}
 	if r.code == "" {
 		io.WriteString(rw, "<html>Bad Gateway</html>")
 		return
@@ -79,12 +84,21 @@ func (w *transitWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			w.refuse(rw, w.claim)
 			return
 		}
-		rec, err := dearpost.NewRecord(w.boris.Identity, w.boris.Address, 1, []dearpost.DeviceCertificate{w.boris.Cert}, nil)
-		if err != nil {
-			w.t.Error(err)
-		}
+		rec := w.record()
 		keys, _ := w.boris.MakePrekeys(1, false, w.now)
 		rw.Write(dearpost.MustMarshal(dearpost.PrekeyBundle{Record: rec, Prekeys: keys, KTProof: w.log.proof(w.t, w.boris.Address, []dearpost.AddressRecord{rec})}))
+	case "/v0/address/boris@b.test":
+		if w.lookup == "" {
+			rec := w.record()
+			rw.Write(dearpost.MustMarshal(dearpost.LookupResponse{Record: rec, KTProof: w.log.proof(w.t, w.boris.Address, []dearpost.AddressRecord{rec})}))
+			return
+		}
+		no := dearpost.ErrorResponse{Error: dearpost.ErrCodeNoSuchAddress}
+		if w.lookup == "gone" {
+			no.KTProof = w.log.proof(w.t, w.boris.Address, nil)
+		}
+		rw.WriteHeader(http.StatusNotFound)
+		rw.Write(dearpost.MustMarshal(no))
 	case "/v0/envelopes":
 		w.posts++
 		body, err := io.ReadAll(r.Body)
@@ -112,6 +126,14 @@ func (w *transitWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(rw, r)
 	}
+}
+
+func (w *transitWorld) record() dearpost.AddressRecord {
+	rec, err := dearpost.NewRecord(w.boris.Identity, w.boris.Address, 1, []dearpost.DeviceCertificate{w.boris.Cert}, nil)
+	if err != nil {
+		w.t.Error(err)
+	}
+	return rec
 }
 
 // write stores a letter written now, as Send in an app does before
@@ -322,6 +344,8 @@ func TestTransitCountsDays(t *testing.T) {
 		{"the own office is down", r(503, dearpost.ErrCodeOfficeDown), refusal{}, false},
 		{"a web server before a dead own office", r(502, ""), refusal{}, false},
 		{"a web server's 404", refusal{}, r(404, ""), false},
+		{"a web server's page in place of the claim", r(200, ""), refusal{}, false},
+		{"an empty answer to the claim", refusal{status: 200, empty: true}, refusal{}, false},
 		{"the own office fails", r(500, "internal"), refusal{}, false},
 		{"the cache is full", refusal{}, r(503, dearpost.ErrCodeCacheFull), false},
 		{"too many requests", refusal{}, r(429, dearpost.ErrCodeRateLimited), false},
@@ -397,6 +421,52 @@ func TestTransitSettledAtOnce(t *testing.T) {
 	w.claim = refusal{status: 404, code: dearpost.ErrCodeNoPostOffice}
 	if f, err := w.open(true); f != Returned || !IsCode(err, dearpost.ErrCodeNoPostOffice) {
 		t.Fatalf("%v, %v", f, err)
+	}
+}
+
+// Only 202 accepts a letter (section 9.5). A page that something in front
+// of the post office answers with 200 leaves open whether it arrived, and
+// so does 408 (section 9.2).
+func TestTransitAcceptedOnlyBy202(t *testing.T) {
+	w := newTransitWorld(t)
+	w.write()
+	for i := range 10 {
+		w.post = refusal{status: 200}
+		if i%2 == 1 {
+			w.post = refusal{status: 408, code: dearpost.ErrCodeSlowUpload}
+		}
+		if f, err := w.open(true); f != Waits || err == nil {
+			t.Fatalf("%v, %v", f, err)
+		}
+		if tr := w.load(); tr.Accepted != 0 || !tr.Unsettled || tr.Days != 0 {
+			t.Fatalf("accepted %d, unsettled %v, %d days", tr.Accepted, tr.Unsettled, tr.Days)
+		}
+		w.now = w.now.Add(day)
+		w.write()
+	}
+	w.post = refusal{}
+	if f, err := w.open(true); f != Accepted {
+		t.Fatalf("%v, %v", f, err)
+	}
+}
+
+// An answer to an envelope that the address does not exist proves nothing:
+// the post office may be wrong, or lie, and the person would write in the
+// open. Only a lookup with its proof brings the letter back at once.
+func TestTransitNoSuchAddressNeedsAProof(t *testing.T) {
+	for lookup, fate := range map[string]Fate{"gone": Returned, "unproven": Waits, "": Waits} {
+		w := newTransitWorld(t)
+		w.write()
+		w.post = noAnswer // sealed today, sent again by an app that does not know the address's log
+		w.open(true)
+		w.lookup, w.post = lookup, refusal{status: 404, code: dearpost.ErrCodeNoSuchAddress}
+		f, err := w.open(true)
+		if f != fate || err == nil || IsCode(err, dearpost.ErrCodeNoSuchAddress) != (fate == Returned) {
+			t.Errorf("lookup %q: %v, %v", lookup, f, err)
+		}
+		if f == Waits && w.load().Days != 1 {
+			t.Errorf("lookup %q: %d days counted", lookup, w.load().Days)
+		}
 	}
 }
 

@@ -100,8 +100,16 @@ func (c *Client) LoadKT(path string) error {
 	return nil
 }
 
-// saveKT writes the state to the file given to LoadKT, if any.
+// saveKT writes the state to the file given to LoadKT, if any. A failure is
+// a *saveError: the device's own trouble, never the recipient's.
 func (c *Client) saveKT() error {
+	if err := c.writeKT(); err != nil {
+		return &saveError{err}
+	}
+	return nil
+}
+
+func (c *Client) writeKT() error {
 	c.ktMu.Lock()
 	defer c.ktMu.Unlock()
 	if c.ktPath == "" {
@@ -130,8 +138,6 @@ func (c *Client) saveKT() error {
 	return os.Rename(tmp, c.ktPath)
 }
 
-// ktSince returns the kt_since query for an address the client has
-// verified before.
 // askAgainIfOutdated makes a request about an address once more if its
 // answer was refused only as older than a version that another request of
 // the client verified while this one was on its way: the answer then
@@ -148,6 +154,8 @@ func askAgainIfOutdated[T any](c *Client, address string, ask func() (T, error))
 	return out, err
 }
 
+// ktSince returns the kt_since query for an address the client has
+// verified before.
 func (c *Client) ktSince(address string) string {
 	if v := c.verifier().Since(address); v > 0 {
 		return "?kt_since=" + strconv.FormatUint(v, 10)

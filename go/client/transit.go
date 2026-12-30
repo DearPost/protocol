@@ -247,6 +247,13 @@ func (c *Client) postTransit(ctx context.Context, t *Transit, save func() error)
 	if err == nil || notAccepted(err) {
 		t.Unsettled = before
 	}
+	if IsCode(err, dearpost.ErrCodeNoSuchAddress) {
+		// This answer carries no proof (section 9.2), so it settles nothing.
+		// A lookup does, with one, or says where the person went.
+		if _, err = c.Lookup(ctx, t.Letter.To, t.Acceptances...); err == nil {
+			err = errors.New("client: the post office refused a letter to an address it has")
+		}
+	}
 	return err
 }
 
@@ -290,17 +297,17 @@ func (c *Client) sealTransit(ctx context.Context, t *Transit) error {
 // saveError is a failure of the app's own storage.
 type saveError struct{ err error }
 
-func (e *saveError) Error() string { return "client: the letter could not be kept: " + e.err.Error() }
+func (e *saveError) Error() string { return "client: could not be stored: " + e.err.Error() }
 func (e *saveError) Unwrap() error { return e.err }
 
 // notAccepted reports whether err is an answer that says an envelope was not
-// accepted: any 4xx or 503 of the protocol but office-down. Everything else
-// (no answer, office-down, another 5xx, an answer that is not of the
-// protocol) leaves open whether it was.
+// accepted: any 4xx or 503 of the protocol but 408 and office-down.
+// Everything else (no answer, office-down, another 5xx, an answer that is
+// not of the protocol) leaves open whether it was.
 func notAccepted(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Code != "" && ae.Code != dearpost.ErrCodeOfficeDown &&
-		(ae.Status/100 == 4 || ae.Status == http.StatusServiceUnavailable)
+		(ae.Status/100 == 4 && ae.Status != http.StatusRequestTimeout || ae.Status == http.StatusServiceUnavailable)
 }
 
 // settles reports whether err ends the letter's way at once: there is
@@ -316,8 +323,8 @@ func settles(err error) bool {
 	}
 	switch ae.Code {
 	case dearpost.ErrCodeNoSuchAddress, dearpost.ErrCodeNoPostOffice, dearpost.ErrCodeAddressClosed, dearpost.ErrCodeTooLarge:
-		// A claim gives the first and the third only with what proves them,
-		// and the second is ErrKTDown for a domain known to have an office.
+		// The first comes only from a claim or a lookup, which prove it, and
+		// the second is ErrKTDown for a domain known to have an office.
 		return true
 	}
 	return false

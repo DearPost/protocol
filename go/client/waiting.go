@@ -131,8 +131,8 @@ func (c *Client) refreshCert(ctx context.Context) error {
 	return nil
 }
 
-// officeNow is the post office's time by the device's clock and the Date
-// of the office's last answer.
+// officeNow is the post office's time by the device's clock and the time
+// of the office's last answer: the device's own until one came.
 func (c *Client) officeNow() time.Time {
 	d, _ := c.clockSkew()
 	return c.Now().Add(-d)

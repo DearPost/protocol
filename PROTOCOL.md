@@ -1099,12 +1099,12 @@ The sender's app shows a returned letter at its next delivery hour. A return car
 **A letter not accepted yet.** The 7 days run from the moment the post office accepts the envelope, never from when the letter was written. A letter that no post office has accepted, because the app was closed or there was no connection, waits on the device without a time limit and leaves when it can, also a month later.
 
 - **An envelope that grew too old.** The device keeps the time at which it claimed the prekeys. It sends an envelope for at most 6 days from then, which leaves a day to the bound of [section 6.3](#63-prekeys). After that it leaves the envelope behind and seals the letter anew, with new prekeys and a new `envelope_id`. `written` stays.
-- **It may have arrived.** An envelope was not accepted if every try of it was answered with a 4xx or 503 and a code of the protocol other than `office-down`. After any other outcome (no answer, `office-down`, another 5xx, an answer without the protocol's error body) it may have been.
+- **It may have arrived.** An envelope was not accepted if every try of it was answered with a 4xx other than 408 or with a 503, and a code of the protocol other than `office-down`. After any other outcome (no answer, 408, `office-down`, another 5xx, an answer without the protocol's error body, a 2xx other than 202) it may have been.
   - Before the device seals such a letter anew, it reads its inbox to the end, in the same run of the app. A return for the envelope left behind shows that the letter was accepted and settles it by the table above.
   - The new letter names the envelope in `earlier` ([section 7.1.3](#713-earlier-envelopes)).
   - Once the new envelope is sealed, a return for one left behind says nothing about the letter any more.
 - **It comes back** without having been accepted in two cases only:
-  - on an answer that settles it: `no-such-address`, `no-post-office` for a domain the client knows nothing of ([section 5.2](#52-is-this-address-secure)), `address-closed`, `too-large`, or the person's refusal of a changed key;
+  - on an answer that settles it: `no-such-address` with its proof, `no-post-office` for a domain the client knows nothing of ([section 5.2](#52-is-this-address-secure)), `address-closed`, `too-large`, or the person's refusal of a changed key;
   - after 7 counted days on which the reason lay with the recipient (below). Otherwise the person would never learn that the letter cannot arrive.
 - If an envelope that may have arrived can no longer be sent and the device's own post office does not come back, the client SHOULD let the person take the letter back to Drafts, and say that it may have arrived.
 
@@ -1331,13 +1331,13 @@ error-response = {
 }
 ```
 
-`kt_proof` is present with `no-such-address`, where it proves that there is no such address, with `address-moved`, where it proves `record`, and with `address-closed` where that carries `record`, and only there ([section 16.7](#167-proofs-for-senders)).
+`kt_proof` is present with `no-such-address` in answer to a lookup or a prekey claim, where it proves that there is no such address, with `address-moved`, where it proves `record`, and with `address-closed` where that carries `record`, and only there ([section 16.7](#167-proofs-for-senders)). The answer `no-such-address` to an envelope or an upload carries no proof and so proves nothing: the client looks the address up once and goes by that answer. Until one with a proof says the same, the letter waits, and the day counts ([section 8.4](#84-returns)).
 
 `until` is a Unix time. A limit is never a dead end: the client shows the day, and without `until` the way on that is open now ([section 9.1](#91-registration)). A client that does not know the field ignores it ([section 3.2](#32-encoding)) and shows the refusal alone.
 
 | `error` | Meaning |
 |---|---|
-| `no-such-address` | The post office exists and has no such address: ordinary email. |
+| `no-such-address` | The post office exists and has no such address: with a valid proof, ordinary email. |
 | `no-post-office` | The domain has no post office: ordinary email, unless the client knows the domain to have one ([section 5.2](#52-is-this-address-secure)). |
 | `office-down` | The post office exists but does not answer. 502: the other post office. 503: the device's own (below). Never fall back to ordinary email. |
 | `cache-full` | 503 with `Retry-After`: the recipient's cache, or the sender's share of it, is full ([section 8.3](#83-bounded-cache-and-backpressure)). |

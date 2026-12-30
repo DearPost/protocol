@@ -6,11 +6,86 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/DearPost/protocol/go/dearpost"
 )
+
+// An answer without the body it should have is no answer: an empty page of
+// the inbox would else be its end, on which a letter that may have arrived
+// is sealed anew.
+func TestEmptyAnswerIsNoAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer srv.Close()
+	d, err := dearpost.NewDevice("anna@a.test", nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ctx := New(srv.URL, d), context.Background()
+	if err := c.ReadInbox(ctx, func(dearpost.InboxItem) (bool, error) { return true, nil }); err == nil {
+		t.Error("read an inbox to the end that nobody showed")
+	}
+	if s, _, err := c.Settings(ctx); err == nil {
+		t.Errorf("settings %+v that nobody showed", s)
+	}
+	if err := c.Ack(ctx, dearpost.InboxItem{Kind: dearpost.ItemReturn, Return: &dearpost.ReturnNotice{EnvelopeID: dearpost.RandomBytes(16)}}); err != nil {
+		t.Errorf("an answer that has no body: %v", err)
+	}
+}
+
+// A full disk or another failure of the app's own storage is no day on
+// which the recipient could not be reached (section 8.4).
+func TestKeyLogStateNotKeptCountsNoDay(t *testing.T) {
+	w := newTransitWorld(t)
+	w.write()
+	w.log = newTestLog(t, "b.test", w.now)
+	c := New(w.srv.URL, w.sender)
+	c.Now = func() time.Time { return w.now }
+	c.ktPath = t.TempDir() + "/gone/state"
+	tr := w.load()
+	if f, err := c.Deliver(context.Background(), tr, true, func() error { return nil }); f != Waits || err == nil || tr.Days != 0 {
+		t.Fatalf("%v, %v, %d days counted", f, err, tr.Days)
+	}
+}
+
+// A device whose clock is wrong signs its requests with the post office's
+// time once an answer told it (section 9.2).
+func TestRequestsCarryTheOfficesTime(t *testing.T) {
+	office := time.Unix(1_800_000_000, 0)
+	for _, header := range []string{"Date", dearpost.HeaderTime} {
+		var last string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			last = r.Header.Get(dearpost.HeaderTime)
+			w.Header().Set("Date", office.Add(-time.Hour).UTC().Format(http.TimeFormat)) // of a proxy, unless it is the only one
+			if header == "Date" {
+				w.Header().Set("Date", office.UTC().Format(http.TimeFormat))
+			} else {
+				w.Header().Set(header, strconv.FormatInt(office.Unix(), 10))
+			}
+			w.Write(dearpost.MustMarshal(dearpost.InboxResponse{}))
+		}))
+		d, err := dearpost.NewDevice("anna@a.test", nil, office)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := New(srv.URL, d)
+		c.Now = func() time.Time { return office.Add(3 * time.Hour) }
+		for i, want := range []time.Time{c.Now(), office} {
+			if _, err := c.Inbox(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if last != strconv.FormatInt(want.Unix(), 10) {
+				t.Errorf("%s: request %d of time %s, want %d", header, i+1, last, want.Unix())
+			}
+		}
+		if !c.clockWrong() {
+			t.Error("the device's clock counts as right")
+		}
+		srv.Close()
+	}
+}
 
 // Only the post office refuses a request: a 408 is a lost answer (section
 // 9.2), and a page without a code of the protocol comes from something in

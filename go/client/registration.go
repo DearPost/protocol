@@ -323,46 +323,35 @@ func registrationRefused(err error) bool {
 // c.Device must be a new device of a new identity. The new device becomes
 // active when the 7-day hold ends; until then letters keep going to the
 // old devices. The returned record carries the rebind.
+//
+// If the answer to the commit is lost, the next call sends the same bytes
+// again (PendingRebind): the post office may have carried it out, and would
+// refuse another one.
 func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (dearpost.AddressRecord, error) {
-	if prekeys > dearpost.MaxFirstPrekeys {
-		return dearpost.AddressRecord{}, errTooManyFirstPrekeys
+	if c.PendingRebind == nil {
+		commit, err := c.buildRebind(ctx, attester, prekeys)
+		if err != nil {
+			return dearpost.AddressRecord{}, err
+		}
+		if c.PendingRebind, err = dearpost.Marshal(commit); err != nil {
+			return dearpost.AddressRecord{}, err
+		}
 	}
-	ch, err := c.Challenge(ctx)
-	if err != nil {
+	var sent dearpost.RebindCommit
+	if err := dearpost.Unmarshal(c.PendingRebind, &sent); err != nil {
 		return dearpost.AddressRecord{}, err
 	}
-	req := dearpost.RebindRequest{Address: c.Device.Address, IdentityKey: c.Device.Identity.Public(), Challenge: ch.Challenge}
-	if req.Attestation, err = attester.Attest(ctx, req.Binding()); err != nil {
-		return dearpost.AddressRecord{}, err
-	}
-	var t dearpost.RebindTicket
-	if err := c.do(ctx, http.MethodPost, "/v0/rebind", req, &t, false); err != nil {
-		return dearpost.AddressRecord{}, err
-	}
-	if err := t.Record.Verify(); err != nil {
-		return dearpost.AddressRecord{}, err
-	}
-	if t.Record.Address != c.Device.Address {
-		return dearpost.AddressRecord{}, errors.New("dearpost: ticket for another address")
-	}
-	if err := c.Device.SetActiveFrom(t.ActiveFrom); err != nil {
-		return dearpost.AddressRecord{}, err
-	}
-	rec, err := dearpost.NewRebindRecord(t, c.Device.Identity, []dearpost.DeviceCertificate{c.Device.Cert})
-	if err != nil {
-		return rec, err
-	}
-	keys, err := c.Device.MakePrekeys(prekeys, true, c.Now())
-	if err != nil {
-		return rec, err
-	}
+	rec := sent.Record
 	var out dearpost.LookupResponse
 	raw := &rawAnswer{out: &out}
-	err = c.do(ctx, http.MethodPost, "/v0/rebind/commit"+c.ktSince(rec.Address), dearpost.RebindCommit{Ticket: t.Ticket, Record: rec, Prekeys: keys}, raw, false)
+	err := c.send(ctx, http.MethodPost, "/v0/rebind/commit"+c.ktSince(rec.Address), c.PendingRebind, raw, false)
 	if err != nil {
+		if registrationRefused(err) {
+			c.PendingRebind = nil
+			c.Device.PrekeysRefused(sent.Prekeys, false, c.Now())
+		}
 		return out.Record, err
 	}
-	c.Device.RegisteredPrekeys(keys, c.Now())
 	// The device checks the pending binding of its record like any sender
 	// would, and from now on watches the address as its own (section 16).
 	if err := sameRecord(raw.data, rec); err != nil {
@@ -371,9 +360,46 @@ func (c *Client) Rebind(ctx context.Context, attester Attester, prekeys int) (de
 	if _, err := c.verifyLookup(rec.Address, &out.Record, out.KTProof); err != nil {
 		return out.Record, err
 	}
+	c.PendingRebind = nil // not before: an answer that does not verify is asked for again
+	c.Device.RegisteredPrekeys(sent.Prekeys, c.Now())
 	c.verifier().WatchOwn(rec.Address)
 	c.verifier().RecordUpload(rec.Address, rec)
 	return out.Record, c.saveKT()
+}
+
+// buildRebind asks for a ticket and signs the record of the new identity.
+func (c *Client) buildRebind(ctx context.Context, attester Attester, prekeys int) (dearpost.RebindCommit, error) {
+	none := dearpost.RebindCommit{}
+	if prekeys > dearpost.MaxFirstPrekeys {
+		return none, errTooManyFirstPrekeys
+	}
+	ch, err := c.Challenge(ctx)
+	if err != nil {
+		return none, err
+	}
+	req := dearpost.RebindRequest{Address: c.Device.Address, IdentityKey: c.Device.Identity.Public(), Challenge: ch.Challenge}
+	if req.Attestation, err = attester.Attest(ctx, req.Binding()); err != nil {
+		return none, err
+	}
+	var t dearpost.RebindTicket
+	if err := c.do(ctx, http.MethodPost, "/v0/rebind", req, &t, false); err != nil {
+		return none, err
+	}
+	if err := t.Record.Verify(); err != nil {
+		return none, err
+	}
+	if t.Record.Address != c.Device.Address {
+		return none, errors.New("dearpost: ticket for another address")
+	}
+	if err := c.Device.SetActiveFrom(t.ActiveFrom); err != nil {
+		return none, err
+	}
+	rec, err := dearpost.NewRebindRecord(t, c.Device.Identity, []dearpost.DeviceCertificate{c.Device.Cert})
+	if err != nil {
+		return none, err
+	}
+	keys, err := c.Device.MakePrekeys(prekeys, true, c.officeNow())
+	return dearpost.RebindCommit{Ticket: t.Ticket, Record: rec, Prekeys: keys}, err
 }
 
 // CancelRebind cancels a rebind of the client's address that is on hold.
