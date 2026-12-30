@@ -199,7 +199,7 @@ The result is a signed **office descriptor**:
 office-descriptor = {
   "v": "0.1",
   "domain": tstr,                 ; the domain being served
-  "api": tstr,                    ; where the post office API is: https://host[:port]
+  "api": tstr,                    ; where the post office API is: https://host[:port], the host in ASCII (xn--...)
   "domain_key": hybrid-public-key,; signs federation requests (10.1)
   "push_gateway": tstr,           ; optional, informative: a push gateway this office signals through (section 11)
   "kt": true,                     ; every post office runs key transparency (section 16)
@@ -1320,6 +1320,7 @@ The signature is made as in [section 3.2](#32-encoding) with object type `reques
 
 ```
 request = {
+  "host": tstr,                      ; the post office the request is made for (below)
   "method": tstr,                    ; e.g. "POST"
   "path": tstr,                      ; escaped path without the query
   "time": uint,                      ; as in DearPost-Time
@@ -1328,6 +1329,15 @@ request = {
   "signer": tstr                     ; the DearPost-Device (or DearPost-Office, DearPost-Identity) header value
 }
 ```
+
+**The host.** `host` names the post office a request is made for, so that no other one can use it. A person who moves takes their device and identity keys along ([section 6.8](#68-changing-the-address)): without `host`, the post office they left, or the one that hosted their domain before, could pass a request on to the new one within its 5 minutes and read the person's inbox there.
+
+- It is the host of the URL the request goes to, which is the `api` of the descriptor followed by the path: ASCII in lower case, without a dot at the end, and followed by `:` and the port in decimal unless the port is 443. `https://Post.Example.org/` gives `post.example.org`, `https://post.example.org:8443` gives `post.example.org:8443`. An IPv6 address keeps its brackets.
+- A client signs for the URL it sends the request to, and MUST NOT sign it again for the target of a redirect: a post office could point there at the one the person moved to.
+- A post office verifies the signature with the host of its own `api`, and with earlier ones for as long as devices may still use them. It takes them from its configuration, never from the request: whoever passes a request on writes its `Host` header and those of proxies as they like. A request signed for another host is answered 401 `unauthorized`.
+- Until the public release of the apps a post office may also accept a request signed without `host`, as test versions of the apps made them; a client MUST NOT make one, not even when a request with `host` is refused.
+
+**The query is not signed.** It only says how much of an answer the client wants (`kt_since`, `since`, `from`, `to`), and the client checks the answer against what it asked for ([section 16](#16-key-transparency)). Anything that changes what a request does belongs into the path or the body.
 
 **Signed by the identity key.** A person who lost every device still has the identity key, from the recovery code, but no device key. These requests may be signed by the identity key of an address instead of a device key:
 
@@ -1654,7 +1664,7 @@ prekey-replace = {
 }
 ```
 
-- The request is authenticated like every device request ([section 9.2](#92-authentication)): its signature covers a fresh time and nonce, the path, the signing device and the SHA-256 of the body. The body names the device's address, so a replace made for one post office is refused by any other.
+- The request is authenticated like every device request ([section 9.2](#92-authentication)): its signature covers the post office, a fresh time and nonce, the path, the signing device and the SHA-256 of the body, so a replace made for one post office is refused by any other.
 - Every prekey belongs to the signing device and is signed by its device key. There are 1 to 200 one-time prekeys, never more than the post office's stock limit, and at most one last-resort prekey, which is taken as in an upload. All ids are distinct and not below the device's `next_prekey_id` ([section 6.3](#63-prekeys)). The body is at most 1 MiB.
 - The answer is `200` with a `prekeys-status` ([section 6.3](#63-prekeys)). The post office then holds the request's one-time prekeys, less any claimed since, and `next_prekey_id` is one more than the request's highest id.
 - A device sends a replace after a restore from a backup, whose private parts may not match the prekeys at its post office; when it has lost track of its stock ([section 6.3](#63-prekeys)); and at least every 7 days as rotation, with its new last-resort prekey in the same request.
@@ -1691,7 +1701,7 @@ DearPost-Office: <sender domain>
 DearPost-Signature: <base64url(cbor(hybrid-signature))>
 ```
 
-The signature covers the same fields as in [section 9.2](#92-authentication), with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain, and applies its rate limit for the requesting registrable domain (its public suffix and one label more, as in [section 13.4](#134-cache-fairness)) before it reads the body. For a delivery, the domain MUST be the domain of the `from` address.
+The signature covers the same fields as in [section 9.2](#92-authentication) but `host`, with `DearPost-Office` as the signer, and uses the same `DearPost-Time`, `DearPost-Nonce` and `DearPost-Body-SHA256` headers. The receiving post office verifies it against the office descriptor of the named domain, and applies its rate limit for the requesting registrable domain (its public suffix and one label more, as in [section 13.4](#134-cache-fairness)) before it reads the body. For a delivery, the domain MUST be the domain of the `from` address.
 
 A post office bounds its own calls to other post offices: the calls in flight to one registrable domain and in all (the reference post office: 16 and 256), and the answers it reads, counted in its memory budget as the bytes arrive. The reference post office reads at most:
 

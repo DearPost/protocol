@@ -17,9 +17,9 @@ import (
 )
 
 func main() {
-	a := flag.String("a", "", "API base URL of the first office")
+	a := flag.String("a", "", "API base URL of the first office, one it is configured with (-api, -api-others): requests are signed for its host")
 	aDomain := flag.String("a-domain", "", "domain served by the first office")
-	b := flag.String("b", "", "API base URL of the second office")
+	b := flag.String("b", "", "API base URL of the second office, likewise")
 	bDomain := flag.String("b-domain", "", "domain served by the second office")
 	flag.Parse()
 	if *a == "" || *b == "" || *aDomain == "" || *bDomain == "" {
