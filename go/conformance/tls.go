@@ -39,9 +39,6 @@ func (r *runner) checkTLS(ctx context.Context) {
 		return
 	}
 	t, ok := r.opt.HTTP.Transport.(*http.Transport)
-	if r.opt.HTTP.Transport == nil {
-		t, ok = http.DefaultTransport.(*http.Transport), true
-	}
 	if !ok {
 		r.add("tls.certificate", "3.1", Skip, "the HTTP client's transport is not an *http.Transport")
 		r.add("tls.hybrid", "3.1", Skip, "the HTTP client's transport is not an *http.Transport")

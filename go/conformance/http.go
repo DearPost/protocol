@@ -36,9 +36,6 @@ type runner struct {
 
 func newRunner(opt Options) *runner {
 	rec := &recorder{next: opt.HTTP.Transport, now: opt.Now}
-	if rec.next == nil {
-		rec.next = http.DefaultTransport
-	}
 	c := *opt.HTTP
 	c.Transport = rec
 	return &runner{

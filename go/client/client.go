@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/DearPost/protocol/go/dearpost"
+	"github.com/DearPost/protocol/go/internal/outgoing"
 	"github.com/DearPost/protocol/go/kt"
 )
 
@@ -151,16 +152,8 @@ func New(base string, d *dearpost.Device) *Client {
 // handshake within 10 seconds, or sends no answer headers within
 // kt.RequestTimeout of the request. Bodies, of envelopes and of streams,
 // take as long as their context allows: the client sets no overall
-// timeout, which streams cannot have.
-func DefaultHTTP() *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	t.TLSHandshakeTimeout = 10 * time.Second
-	t.ResponseHeaderTimeout = kt.RequestTimeout
-	t.ExpectContinueTimeout = time.Second
-	t.IdleConnTimeout = 90 * time.Second
-	return &http.Client{Transport: t}
-}
+// timeout, which streams cannot have. It takes at most 64 KiB of headers.
+func DefaultHTTP() *http.Client { return outgoing.Client(kt.RequestTimeout) }
 
 // timeout returns the bound of one request of a check.
 func (c *Client) timeout() time.Duration {

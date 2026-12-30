@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -706,7 +708,7 @@ func (d *OfficeDescriptor) Sign(domainKey *SigningKey) error {
 }
 
 // Verify checks the descriptor signature, over every field as received,
-// and its validity period.
+// its validity period, and that its API is an origin.
 func (d OfficeDescriptor) Verify(now time.Time) error {
 	if d.V != Version {
 		return fmt.Errorf("dearpost: unsupported office descriptor version %q", d.V)
@@ -714,7 +716,41 @@ func (d OfficeDescriptor) Verify(now time.Time) error {
 	if d.ValidUntil < uint64(now.Unix()) {
 		return errors.New("dearpost: office descriptor expired")
 	}
+	if _, err := d.apiOrigin(); err != nil {
+		return err
+	}
+	return d.VerifySignature()
+}
+
+// VerifySignature checks only that the domain key signed the descriptor,
+// for evidence and for tools that say what is wrong with one.
+func (d OfficeDescriptor) VerifySignature() error {
 	return verifySigned(d.DomainKey, TypeOfficeDescriptor, d.asReceived(), "sig", d.unsigned, d.Sig)
+}
+
+// apiOrigin parses the API, which is an origin (section 5.1): scheme, host
+// and port, and nothing else. Anything more would let a descriptor choose
+// what a caller asks of a host.
+func (d OfficeDescriptor) apiOrigin() (*url.URL, error) {
+	u, err := url.Parse(d.API)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || !strings.EqualFold(d.API, u.Scheme+"://"+u.Host) {
+		return nil, errors.New("dearpost: the api of an office descriptor is not an origin, https://host[:port]")
+	}
+	return u, nil
+}
+
+// PlainAPI reports whether the API is plain HTTP on another host. Nobody
+// calls such an API unless their operator named that post office (a test
+// network): letters travel over HTTPS. On the caller's own computer plain
+// HTTP is for tests.
+func (d OfficeDescriptor) PlainAPI() bool {
+	u, err := d.apiOrigin()
+	return err == nil && u.Scheme == "http" && !loopback(u.Hostname())
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
 // ReturnNotice tells a sender that an envelope was not picked up (section 8.4).
