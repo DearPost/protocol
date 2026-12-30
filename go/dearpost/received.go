@@ -201,6 +201,65 @@ func skipItem(data []byte, off, depth int) (int, error) {
 	}
 }
 
+// atValue returns data from the value of the text key of the encoded CBOR
+// map at its start on, or nil if there is no such map or key. It reads
+// data in place, up to that value, and allocates nothing.
+func atValue(data []byte, key string) []byte {
+	major, n, off, err := head(data, 0)
+	if err != nil || major != 5 {
+		return nil
+	}
+	for range n {
+		kMajor, _, kText, err := head(data, off)
+		if err != nil {
+			return nil
+		}
+		kEnd, err := skipItem(data, off, 1)
+		if err != nil {
+			return nil
+		}
+		if kMajor == 3 && string(data[kText:kEnd]) == key {
+			return data[kEnd:]
+		}
+		if off, err = skipItem(data, kEnd, 1); err != nil {
+			return nil
+		}
+	}
+	return nil
+}
+
+// minKeyed is less than any object with a post-quantum public key takes
+// encoded: a prekey's key alone has 1216 bytes, a certificate's 1984 each,
+// and the signature on either another 3373. It leaves room for a later
+// version that signs a whole stock of prekeys at once.
+const minKeyed = 1 << 10
+
+// KeyList is a list of objects that each hold a post-quantum public key:
+// device certificates or prekeys. Every element becomes a large struct with
+// its received bytes, so a list of one byte elements would cost about two
+// thousand times its size to decode. A list too short for the keys of its
+// elements holds one that cannot verify, and is refused before anything is
+// allocated for it. This does not bound how many elements a list has.
+type KeyList[T any] []T
+
+// UnmarshalCBOR decodes the list if it is long enough for its elements.
+func (l *KeyList[T]) UnmarshalCBOR(data []byte) error {
+	return decodeList(data, minKeyed, (*[]T)(l))
+}
+
+// decodeList decodes an array into list, unless it has less than least bytes
+// for each of its elements.
+func decodeList[T any](data []byte, least int, list *[]T) error {
+	major, n, off, err := head(data, 0)
+	if err != nil {
+		return err // also a list of indefinite length, whose elements are not counted
+	}
+	if major == 4 && n > uint64((len(data)-off)/least) {
+		return fmt.Errorf("%w: list too short for its elements", ErrDecodeLimit)
+	}
+	return decMode.Unmarshal(data, list)
+}
+
 // cborEntry is one key and value of an encoded CBOR map, as encoded.
 type cborEntry struct{ key, value []byte }
 

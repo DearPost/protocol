@@ -396,11 +396,20 @@ type KTLogResponse struct {
 // MaxKTHeads is the most heads one KTHeadsResponse carries.
 const MaxKTHeads = 1024
 
+// HeadList is a list of heads. Like a KeyList it is refused, before it is
+// decoded, if it is too short for its elements: each holds three hashes.
+type HeadList []TreeHead
+
+// UnmarshalCBOR decodes the list if it is long enough for its elements.
+func (l *HeadList) UnmarshalCBOR(data []byte) error {
+	return decodeList(data, 3*KTHashSize, (*[]TreeHead)(l))
+}
+
 // KTHeadsResponse answers GET /v0/kt/log/{log}/heads. Last is the signed
 // head of the last epoch, present when that head is still signed.
 type KTHeadsResponse struct {
 	Descriptor OfficeDescriptor `cbor:"descriptor"`
-	Heads      []TreeHead       `cbor:"heads"`
+	Heads      HeadList         `cbor:"heads"`
 	Last       *SignedHead      `cbor:"last,omitempty"`
 }
 

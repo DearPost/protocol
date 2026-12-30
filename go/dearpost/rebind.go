@@ -3,6 +3,7 @@ package dearpost
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -32,6 +33,23 @@ func (r AddressRecord) RebindPending(now time.Time) bool {
 // record again without "rebind" once the hold has ended (section 6.7).
 const MaxRebindDepth = 2
 
+var errRebindDepth = fmt.Errorf("%w: too many rebinds without a clean record in between", ErrDecodeLimit)
+
+// checkRebindDepth refuses an encoded record that carries more rebinds
+// inside each other than Verify accepts. Every record inside another is
+// kept as received and encoded again to compare, along with all those
+// inside it, so decoding costs the square of the depth: it is checked
+// before.
+func checkRebindDepth(record []byte) error {
+	for range MaxRebindDepth {
+		record = atValue(atValue(record, "rebind"), "previous")
+	}
+	if b := atValue(record, "rebind"); len(b) > 0 && b[0] != cborNull {
+		return errRebindDepth
+	}
+	return nil
+}
+
 func (r AddressRecord) verifyRebind() error {
 	b := r.Rebind
 	p := b.Previous
@@ -49,7 +67,7 @@ func (r AddressRecord) verifyRebind() error {
 		// whose hold ended before this rebind was requested.
 		return errors.New("dearpost: rebind of an address whose previous rebind is still on hold")
 	case r.rebindDepth() > MaxRebindDepth:
-		return errors.New("dearpost: too many rebinds without a clean record in between")
+		return errRebindDepth
 	}
 	if err := p.Verify(); err != nil {
 		return err
@@ -170,9 +188,9 @@ type RebindTicket struct {
 
 // RebindCommit completes a rebind request (POST /v0/rebind/commit).
 type RebindCommit struct {
-	Ticket  []byte        `cbor:"ticket"`
-	Record  AddressRecord `cbor:"record"`  // version+1, signed by the new identity, with "rebind"
-	Prekeys []Prekey      `cbor:"prekeys"` // of the new device, with one last-resort prekey
+	Ticket  []byte          `cbor:"ticket"`
+	Record  AddressRecord   `cbor:"record"`  // version+1, signed by the new identity, with "rebind"
+	Prekeys KeyList[Prekey] `cbor:"prekeys"` // of the new device, with one last-resort prekey
 }
 
 // NewRebindRecord builds the record that rebinds an address to a new

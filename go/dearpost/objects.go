@@ -152,13 +152,13 @@ func (c DeviceCertificate) Verify() error {
 
 // AddressRecord lists the identity key and devices of an address (section 6.4).
 type AddressRecord struct {
-	Address     string              `cbor:"address"`
-	Version     uint64              `cbor:"version"`
-	IdentityKey HybridPublicKey     `cbor:"identity_key"`
-	Devices     []DeviceCertificate `cbor:"devices"`
-	Revoked     [][]byte            `cbor:"revoked"`
-	Rebind      *Rebind             `cbor:"rebind,omitempty"` // section 6.7, only on the record that rebinds the address
-	Sig         HybridSignature     `cbor:"sig"`
+	Address     string                     `cbor:"address"`
+	Version     uint64                     `cbor:"version"`
+	IdentityKey HybridPublicKey            `cbor:"identity_key"`
+	Devices     KeyList[DeviceCertificate] `cbor:"devices"`
+	Revoked     [][]byte                   `cbor:"revoked"`
+	Rebind      *Rebind                    `cbor:"rebind,omitempty"` // section 6.7, only on the record that rebinds the address
+	Sig         HybridSignature            `cbor:"sig"`
 
 	rcv received // as received, while unchanged (received.go)
 }
@@ -169,6 +169,9 @@ type addressRecordFields AddressRecord
 // and its hash in the key transparency log (section 16.3) cover it as its
 // owner's device encoded it.
 func (r *AddressRecord) UnmarshalCBOR(data []byte) error {
+	if err := checkRebindDepth(data); err != nil {
+		return err
+	}
 	var f addressRecordFields
 	rcv, err := decodeReceived(data, &f)
 	if err != nil {
@@ -757,8 +760,11 @@ type invitationFields struct {
 	QR                  cbor.RawMessage `cbor:"qr"`
 }
 
-// cborTrue is the encoding of true.
-const cborTrue = 0xf5
+// The encodings of true and null.
+const (
+	cborTrue = 0xf5
+	cborNull = 0xf6
+)
 
 // InviteLinkBase is the default prefix of invitation links.
 const InviteLinkBase = "https://dearpost.app/invite"
@@ -823,9 +829,9 @@ func ParseInvitationLink(link string) (Invitation, error) {
 
 // PrekeyBundle is the answer to a prekey claim: one prekey per active device.
 type PrekeyBundle struct {
-	Record  AddressRecord `cbor:"record"`
-	Prekeys []Prekey      `cbor:"prekeys"`
-	KTProof *KTProof      `cbor:"kt_proof,omitempty"` // section 16.7
+	Record  AddressRecord   `cbor:"record"`
+	Prekeys KeyList[Prekey] `cbor:"prekeys"`
+	KTProof *KTProof        `cbor:"kt_proof,omitempty"` // section 16.7
 }
 
 // SignedBytesOf returns the exact bytes a signature of obj covers, for test

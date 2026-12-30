@@ -97,6 +97,23 @@ X-Wing private keys are stored as their 32-byte seed. The HPKE KEM identifier fo
 
 All protocol objects are encoded as deterministic CBOR ([RFC 8949, section 4.2.1](https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1)): every head in its shortest form, every length definite, text strings in UTF-8, and the keys of a map in the bytewise order of their encodings, each once. Objects use only unsigned and negative integers, byte strings, text strings, arrays, maps, `false`, `true` and `null`: no tags, no floating-point numbers and no other simple values, in fields of later versions too.
 
+**Limits.** Decoding costs a reader little, whatever comes in, because an object keeps within these limits, in fields the reader does not know too. A reader refuses one over a limit as malformed, before it builds anything from it. A writer never makes one: except for rebinds, nothing this version can say comes near a limit.
+
+| | At most | Largest in this version |
+|---|---|---|
+| Elements of one array | 65,536 | 16,384: `changes` of a `kt-update` |
+| Pairs of one map | 4,096 | 15: the office descriptor |
+| Arrays and maps inside each other, the outermost counted | 32 | 11: a history with a record of 2 rebinds |
+| Records inside a record, through `rebind.previous` | 2 | 2 ([section 6.7](#67-losing-everything-and-rebinding-an-address)) |
+| Elements of a list of device certificates or prekeys | 1 for each full 1,024 bytes of the encoded elements | 1 for about 4,700 bytes: each holds a public key |
+| Elements of `heads` in the heads of a log ([section 16.10](#1610-gossip-in-letters)) | 1 for each full 96 bytes of the encoded elements | 1 for 166 bytes: each holds three hashes |
+
+- The last two rows bound no list by its length. They refuse one whose elements cannot be what they claim to be: a list of one-byte elements would otherwise cost a reader thousands of times its size.
+- All together, decoding takes memory and time in proportion to the size of the object. The reference library allocates at most 192 bytes for each byte of it, over all passes, and 64 KiB; a reader that builds a tree of all items first counts them against such a budget while it reads.
+- A refusal is final: the same bytes are refused every time. A post office answers a request that breaks a limit with `400 bad-request`, and `502 office-down` when the answer of another post office breaks one; the reference post office counts both, so that its operator learns of a limit that became too small.
+- A later version that needs more raises the limit in readers first: older ones refuse such an object, whatever its `v` says.
+- The objects that a person's own devices exchange have limits of their own ([SYNC.md section 8.1](SYNC.md#81-state-and-items)): a map there may have more pairs.
+
 Signatures are computed over the encoding of the object with its `sig` field removed, prefixed with a domain separation string:
 
 ```

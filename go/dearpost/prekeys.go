@@ -53,8 +53,8 @@ const (
 // new one-time stock of the signing device, and at most one last-resort
 // prekey. It is authenticated by the request signature (section 9.2).
 type PrekeyReplace struct {
-	Address string   `cbor:"address"`
-	Prekeys []Prekey `cbor:"prekeys"`
+	Address string          `cbor:"address"`
+	Prekeys KeyList[Prekey] `cbor:"prekeys"`
 }
 
 // Errors of prekey requests. ErrPrekeyIDRepeated and ErrPrekeyBatch mean a

@@ -67,9 +67,21 @@ func MarshalAppend(dst []byte, v any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ErrDecodeLimit says that data was refused by a limit that keeps decoding
+// cheap, not because it is malformed. No message of this version comes near
+// one, so a post office counts these refusals: many of them mean that a
+// limit became too small, or that somebody tries to use it up.
+var ErrDecodeLimit = errors.New("dearpost: over a limit of the decoder")
+
 // Unmarshal decodes CBOR into v. Duplicate map keys are rejected.
 func Unmarshal(data []byte, v any) error {
 	if err := decMode.Unmarshal(data, v); err != nil {
+		var elements *cbor.MaxArrayElementsError
+		var pairs *cbor.MaxMapPairsError
+		var levels *cbor.MaxNestedLevelError
+		if errors.As(err, &elements) || errors.As(err, &pairs) || errors.As(err, &levels) {
+			return fmt.Errorf("%w: %w", ErrDecodeLimit, err)
+		}
 		return fmt.Errorf("dearpost: decode: %w", err)
 	}
 	return nil
