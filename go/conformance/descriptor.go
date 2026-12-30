@@ -51,7 +51,7 @@ func (r *runner) checkDescriptor() {
 	}
 
 	fp := fingerprint(d.DomainKey)
-	if err := d.Verify(time.Unix(0, 0)); err != nil { // the validity is checked below
+	if err := d.VerifySignature(); err != nil { // the validity and the API are checked below
 		r.add("descriptor.signature", "5.1", Fail, "the signature does not verify under its domain_key: %v", err)
 	} else {
 		r.report.DomainKeyFingerprint = fp
@@ -142,8 +142,8 @@ func (r *runner) checkDescriptor() {
 func (r *runner) checkAPIField(api string) {
 	u, err := url.Parse(api)
 	switch {
-	case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "":
-		r.add("descriptor.api", "9", Fail, "api %q is not a base URL", api)
+	case err != nil || u.Host == "" || !strings.EqualFold(api, u.Scheme+"://"+u.Host):
+		r.add("descriptor.api", "5.1", Fail, "api %q is not an origin, https://host[:port]: requests are signed over their path", api)
 	case u.Scheme == "http" && isLoopback(u):
 		r.add("descriptor.api", "9", Pass, "%s: plain HTTP on a loopback host, for tests only", api)
 	case u.Scheme != "https":

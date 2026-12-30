@@ -172,7 +172,7 @@ To find the post office for `domain`, a client or post office:
 
 The request carries the domain as a query parameter, `/.well-known/dearpost?domain=<domain>`, because one post office can serve many domains from one host. The answer MUST have `Content-Type: application/cbor`.
 
-At the domain's own host (step 2), an HTTP 404 or 410, a name that does not resolve (NXDOMAIN, or no address), a refused connection, another 4xx status or a page of another type means there is no post office. At the target of an SRV record, which says the domain has a post office, any failure means the post office is down. A timeout, a 5xx answer or a failed DNS lookup other than a missing name means the post office exists but is down; a client MUST NOT then treat the address as ordinary email ([section 5.2](#52-is-this-address-secure)).
+At the domain's own host (step 2), an HTTP 404 or 410, a name that does not resolve (NXDOMAIN, or no address), a refused connection, another 4xx status, a redirect or a page of another type means there is no post office. The descriptor is served at the URL itself: a post office and a push gateway do not follow redirects. At the target of an SRV record, which says the domain has a post office, any failure means the post office is down. A timeout, a 5xx answer or a failed DNS lookup other than a missing name means the post office exists but is down; a client MUST NOT then treat the address as ordinary email ([section 5.2](#52-is-this-address-secure)).
 
 The result is a signed **office descriptor**:
 
@@ -180,7 +180,7 @@ The result is a signed **office descriptor**:
 office-descriptor = {
   "v": "0.1",
   "domain": tstr,                 ; the domain being served
-  "api": tstr,                    ; base URL of the post office API
+  "api": tstr,                    ; where the post office API is: https://host[:port]
   "domain_key": hybrid-public-key,; signs federation requests (10.1)
   "push_gateway": tstr,           ; optional, informative: a push gateway this office signals through (section 11)
   "kt": true,                     ; every post office runs key transparency (section 16)
@@ -200,6 +200,10 @@ key-change = {
   "sig": hybrid-signature         ; object type "domain-key-change", by the previous key, over { "domain_key": the new key }
 }
 ```
+
+`api` is an origin, `https://host[:port]`, without path, query, fragment or user info, because requests are signed over their path ([section 9.2](#92-authentication)) and because a descriptor chooses only a host, never what others ask of it. A post office does not use a descriptor whose `api` is anything else, whatever its signature. Plain `http` is only for tests on one computer and for test networks whose operators name each other's post offices in their configuration.
+
+**Only public addresses.** Any domain can name any host in its DNS and in its descriptor, so a post office or push gateway connects for discovery and to the API of another post office only at public unicast addresses, checked on the address it connects to, after the name was resolved: never at loopback, private, link-local, shared, reserved or multicast addresses. At the domain's own host such an address counts as a refused connection, at the target of an SRV record as a post office that is down. Post offices that the operator names in the configuration, for a private network, are exempt.
 
 `registration` tells an app how the post office registers new addresses ([section 9.1](#91-registration)), so that the app asks for Sign in with Apple or Google only where registration needs it: `attested` needs it, `open` does not, and `closed` registers a new address only with the operator's grant of it. A post office MUST state it. An app treats a descriptor without it, or with a value it does not know, as `attested`. Whether the registration endpoints answer tells nothing: an open post office serves challenges too, and a closed one serves them for rebinds.
 

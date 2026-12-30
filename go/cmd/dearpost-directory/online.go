@@ -10,6 +10,7 @@ import (
 
 	"github.com/DearPost/protocol/go/client"
 	"github.com/DearPost/protocol/go/dearpost"
+	"github.com/DearPost/protocol/go/internal/outgoing"
 )
 
 // online is what check -online and domain-key ask of the network: read-only
@@ -23,7 +24,8 @@ type online struct {
 
 func defaultOnline() online {
 	c := client.New("", nil)
-	pages := &http.Client{Timeout: 30 * time.Second}
+	pages := outgoing.Client(30 * time.Second)
+	pages.Timeout = 30 * time.Second
 	return online{
 		describe: func(ctx context.Context, domain string) (dearpost.OfficeDescriptor, error) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

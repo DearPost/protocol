@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -161,7 +160,7 @@ func NormalizeGatewayURL(s string) (string, error) {
 	switch scheme {
 	case "https":
 	case "http":
-		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if !loopback(host) {
 			return "", bad
 		}
 	default:

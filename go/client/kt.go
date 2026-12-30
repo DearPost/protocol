@@ -416,11 +416,10 @@ var ErrKeepsConnections = errors.New("dearpost: the HTTP transport cannot close 
 // closesIdle reports whether an HTTP client's transport closes its idle
 // connections when asked.
 func closesIdle(c *http.Client) bool {
-	t := c.Transport
-	if t == nil {
-		t = http.DefaultTransport
+	if c.Transport == nil {
+		return true // the standard transport does
 	}
-	_, ok := t.(interface{ CloseIdleConnections() })
+	_, ok := c.Transport.(interface{ CloseIdleConnections() })
 	return ok
 }
 
@@ -677,7 +676,7 @@ func (c *Client) descriptor(ctx context.Context, domain string, key *dearpost.Hy
 	if err := dearpost.Unmarshal(data, &d); err != nil {
 		return dearpost.OfficeDescriptor{}, &answerError{err}
 	}
-	if d.Domain != domain || d.Verify(c.Now()) != nil || key != nil && !d.DomainKey.Equal(*key) {
+	if d.Domain != domain || d.Verify(c.Now()) != nil || d.PlainAPI() || key != nil && !d.DomainKey.Equal(*key) {
 		return dearpost.OfficeDescriptor{}, &answerError{fmt.Errorf("dearpost: no valid descriptor for %s", domain)}
 	}
 	return d, nil

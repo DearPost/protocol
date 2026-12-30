@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/DearPost/protocol/go/dearpost"
+	"github.com/DearPost/protocol/go/internal/outgoing"
 )
 
 // Status is the outcome of one check.
@@ -235,6 +236,10 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.HTTP == nil {
 		o.HTTP = DefaultHTTP(o.Timeout)
+	} else if o.HTTP.Transport == nil {
+		c := *o.HTTP
+		c.Transport = outgoing.Transport(o.Timeout)
+		o.HTTP = &c
 	}
 	return o, nil
 }
@@ -244,15 +249,10 @@ func (o Options) withDefaults() (Options, error) {
 // proxy, so that the TLS checks see the post office itself, and no
 // redirect, which the protocol does not provide for.
 func DefaultHTTP(timeout time.Duration) *http.Client {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.Proxy = nil
-	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	t.TLSHandshakeTimeout = 10 * time.Second
-	t.ResponseHeaderTimeout = timeout
-	return &http.Client{
-		Transport:     t,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	c := outgoing.Client(timeout)
+	c.Transport.(*http.Transport).Proxy = nil
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
 }
 
 // baseURL checks an API base URL and returns it without a trailing slash.

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/DearPost/protocol/go/dearpost"
 )
@@ -24,8 +23,9 @@ func notEvidence(why string) error { return errors.Join(ErrNotEvidence, errors.N
 // proves nothing.
 func VerifyEvidence(ev dearpost.KTEvidence, trusted dearpost.HybridPublicKey) error {
 	d := ev.Descriptor
-	// The descriptor binds the log to its key; it may have expired since.
-	if err := d.Verify(time.Unix(int64(d.ValidUntil), 0)); err != nil || !d.KT || d.KTLog == "" {
+	// The descriptor binds the log to its key, whatever else it says; it
+	// may have expired since.
+	if err := d.VerifySignature(); err != nil || !d.KT || d.KTLog == "" {
 		return notEvidence("descriptor")
 	}
 	if !d.DomainKey.Equal(trusted) {
