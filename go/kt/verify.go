@@ -589,7 +589,7 @@ const PromiseCheckDelay = 10 * time.Minute
 func (v *Verifier) VerifyLookup(address string, rec *dearpost.AddressRecord, p *dearpost.KTProof) (*Verified, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	res, commit, err := v.checkLookup(address, rec, p, v.st.Anchors[address].Version)
+	res, commit, err := v.checkLookup(address, rec, p, v.st.Anchors[address].Version, nil)
 	if err == nil && commit != nil {
 		commit()
 	}
@@ -618,9 +618,10 @@ func (v *Verifier) Confirm(address string) {
 }
 
 // checkLookup verifies an answer to a request that sent since as the
-// version the client knows, and returns a function that remembers it. The
-// caller holds v.mu.
-func (v *Verifier) checkLookup(address string, rec *dearpost.AddressRecord, p *dearpost.KTProof, since uint64) (*Verified, func(), error) {
+// version the client knows, and returns a function that remembers it. hist
+// is the history answer the lookup came in, if it came in one. The caller
+// holds v.mu.
+func (v *Verifier) checkLookup(address string, rec *dearpost.AddressRecord, p *dearpost.KTProof, since uint64, hist *dearpost.KTHistoryResponse) (*Verified, func(), error) {
 	_, domain := dearpost.SplitAddress(address)
 	now := v.now()
 	pol := v.policy(domain)
@@ -671,7 +672,7 @@ func (v *Verifier) checkLookup(address string, rec *dearpost.AddressRecord, p *d
 	}
 	switch {
 	case sameGen:
-		if err := checkContinuity(a, rec, res, curFacts, now); err != nil {
+		if err := checkContinuity(a, rec, res, curFacts, hist, now); err != nil {
 			return nil, nil, err
 		}
 	case known && rec != nil:
@@ -1083,16 +1084,46 @@ func checkRecord(address string, rec *dearpost.AddressRecord, pin Pin, p *dearpo
 
 // checkContinuity runs the parts of steps 6 and 8 of section 16.7 that
 // remain once nothing the log signed contradicts the anchor: the answer
-// must reach the anchored version.
-func checkContinuity(a Anchor, rec *dearpost.AddressRecord, res *Verified, cur *facts, now time.Time) error {
+// must reach the anchored version. A history answer may show it in its
+// versions: the device sent the version of its last check, which says
+// nothing about the one it knows from a lookup (section 16.8).
+func checkContinuity(a Anchor, rec *dearpost.AddressRecord, res *Verified, cur *facts, hist *dearpost.KTHistoryResponse, now time.Time) error {
 	if rec == nil || a.Version > res.Version {
 		return fmt.Errorf("%w from version %d", ErrWentBack, a.Version)
 	}
-	if _, ok := cur.history[a.Version]; ok {
-		return nil // equal, or the contradiction check would have found it
+	h, ok := cur.history[a.Version]
+	if !ok && hist != nil {
+		h, ok = foldedAt(hist, a.Version, res.History)
+	}
+	if ok {
+		// What only the previous domain key signed was not compared above,
+		// but the log is still held to it (section 16.12).
+		if !bytes.Equal(h[:], a.History) {
+			return invalid("another history of version %d", a.Version)
+		}
+		return nil
 	}
 	if now.Sub(time.Unix(int64(a.Learned), 0)) < HistoryWindow {
 		return invalid("versions since %d are missing", a.Version)
 	}
 	return nil // older than the post office keeps: nothing to check
+}
+
+// foldedAt returns the history of a version that the versions of a history
+// answer pass through, if they lead to end, the history the log signed for
+// the current version.
+func foldedAt(resp *dearpost.KTHistoryResponse, version uint64, end Hash) (Hash, bool) {
+	h, err := HashFrom(resp.Base)
+	if err != nil {
+		return zero, false
+	}
+	at, found := h, version == resp.From
+	for i, kv := range resp.Versions {
+		n := resp.From + 1 + uint64(i)
+		h = HistoryHash(n, kv.Epoch, RecordHash(kv.Record), h)
+		if n == version {
+			at, found = h, true
+		}
+	}
+	return at, found && h == end
 }

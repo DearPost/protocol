@@ -2,6 +2,7 @@ package kt
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -279,6 +280,60 @@ func TestBadChain(t *testing.T) {
 	other.Prev = make([]byte, 32)
 	if err := v.CheckLink(seen, []dearpost.TreeHead{prev, other}, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unlinked heads: %v", err)
+	}
+}
+
+// A signed head whose history holds a head of another log or generation, or
+// that names another one than the head behind its chain, is evidence of a
+// bad chain too (section 16.11): only the links count.
+func TestBadChainOfAnotherLog(t *testing.T) {
+	f := newFixture(t)
+	f.tick()
+	prev := f.log.head().Head
+	after := func(h dearpost.TreeHead) dearpost.TreeHead {
+		n := h
+		n.Epoch, n.Time, n.Prev = h.Epoch+1, h.Time+3600, h.Chain()
+		return n
+	}
+	seen := func(h dearpost.TreeHead) dearpost.SeenHead {
+		s := (&dearpost.SignedHead{Head: h}).Seen()
+		s.Log, s.Gen = prev.Log, prev.Gen
+		sig, err := dearpost.SignCheckpoint(f.key, s.Checkpoint())
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Sig = sig
+		return s
+	}
+	for name, change := range map[string]func(*dearpost.TreeHead){
+		"log":        func(h *dearpost.TreeHead) { h.Log = "other.test" },
+		"generation": func(h *dearpost.TreeHead) { h.Gen++ },
+	} {
+		odd := after(prev)
+		change(&odd)
+		back := after(odd)
+		back.Log, back.Gen = prev.Log, prev.Gen
+		for _, heads := range [][]dearpost.TreeHead{{prev, odd, back}, {prev, odd}} {
+			v := f.verifier()
+			if err := v.LearnLog(f.log.name, dearpost.KTLogResponse{Descriptor: f.log.desc, Head: f.log.head()}); err != nil {
+				t.Fatal(err)
+			}
+			s := seen(heads[len(heads)-1])
+			if need, err := v.CheckSeen(s); err != nil || need == nil {
+				t.Fatalf("%s: need %+v %v", name, need, err)
+			}
+			mustAlarm(t, v.CheckLink(s, heads, nil), dearpost.EvidenceBadChain, f.key.Public())
+			// Heads nobody signed prove nothing.
+			unsigned := slices.Clone(heads)
+			unsigned[len(unsigned)-1].Size++
+			if err := v.CheckLink(s, unsigned, nil); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("%s: heads that do not end at the seen head: %v", name, err)
+			}
+		}
+		// Such a head follows no other one for a witness or an owner.
+		if CheckNext(prev, odd) == nil || CheckChain([]dearpost.TreeHead{prev, odd}) == nil {
+			t.Fatalf("%s: a head of another %s follows", name, name)
+		}
 	}
 }
 

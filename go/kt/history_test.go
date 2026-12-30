@@ -535,3 +535,66 @@ func TestEvidenceAfterCheckedPendingVersion(t *testing.T) {
 		}
 	}
 }
+
+// A device knows a version of its address from a lookup, and its first
+// history check comes after later ones entered the tree. The versions of the
+// answer show that the log did not go back on the one it knows
+// (section 16.8).
+func TestFirstHistoryCheckAfterLookup(t *testing.T) {
+	f := newFixture(t)
+	anna := newPerson(t, "anna@example.org", f.now)
+	f.log.put(anna.next(t))
+	f.tick()
+	early := f.verifier()
+	if _, err := look(early, f.log, anna.address); err != nil {
+		t.Fatal(err)
+	}
+	state, err := early.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.log.put(anna.next(t))
+		f.tick()
+	}
+	owner := Owner{Address: anna.address, Identity: anna.identity.Public(), KnownDevice: func([]byte) bool { return true }}
+	check := func(log *testLog, change func(*dearpost.KTHistoryResponse)) (*Verifier, error) {
+		v := f.verifier()
+		if err := v.Import(state); err != nil {
+			t.Fatal(err)
+		}
+		resp := log.history(anna.address, 0)
+		if change != nil {
+			change(&resp)
+		}
+		_, err := v.VerifyHistory(owner, 0, resp)
+		return v, err
+	}
+	v, err := check(f.log, nil)
+	if err != nil || v.Since(anna.address) != 3 || v.MonitorSince(anna.address) != 3 {
+		t.Fatalf("an honest history: %v, knows %d", err, v.Since(anna.address))
+	}
+
+	// Without the versions that show it, or with some that do not lead to
+	// the current one, the device knows no more than before.
+	for name, change := range map[string]func(*dearpost.KTHistoryResponse){
+		"no versions":      func(r *dearpost.KTHistoryResponse) { r.From, r.Versions = 3, nil },
+		"another epoch":    func(r *dearpost.KTHistoryResponse) { r.Versions[1].Epoch-- },
+		"another base":     func(r *dearpost.KTHistoryResponse) { r.Base = bytes.Repeat([]byte{7}, 32) },
+		"a malformed base": func(r *dearpost.KTHistoryResponse) { r.Base = nil },
+	} {
+		if v, err := check(f.log, change); err == nil || v.Since(anna.address) != 1 {
+			t.Fatalf("%s: %v, knows %d", name, err, v.Since(anna.address))
+		}
+	}
+	// A log that holds another history of the version the device knows.
+	other := newTestLog(t, f.log.name, f.key, &f.now)
+	other.close()
+	for _, ver := range f.log.recs[anna.address] {
+		other.put(ver.rec)
+		other.close()
+	}
+	if v, err := check(other, nil); err == nil || v.Since(anna.address) != 1 {
+		t.Fatalf("another history of version 1: %v, knows %d", err, v.Since(anna.address))
+	}
+}

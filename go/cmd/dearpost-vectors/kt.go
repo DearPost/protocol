@@ -1376,6 +1376,22 @@ func genHistory(w historyWorld) []ktHistoryCase {
 	c.Checks = append(c.Checks, check(now, 1, g.history(w.alice, 1), nil), check(now, 0, g.history(w.alice, 0), nil))
 	out = append(out, c)
 
+	// A device that knows a version from a lookup before its first history
+	// check passes: here the lookup of an answer whose versions are missing.
+	l = newRefLog(w.logName, w.domainKey, w.vrfKey, w.desc)
+	c = newCase("first-check-after-lookup", "The first answer leaves out its versions, so the history is rejected, but its lookup verified: the device knows version 1. Two more versions enter the tree. The next answer, still to since 0, has no signed steps from version 1, but its versions pass through it: it is accepted.")
+	l.put(w.a1)
+	l.close()
+	none := l.history(w.alice, 0)
+	none.From, none.Base, none.Versions = 1, hb(l.recs[w.alice][0].history), []dearpost.KTVersion{}
+	c.Checks = append(c.Checks, check(at(1), 0, none, nil))
+	l.put(w.a2)
+	l.close()
+	l.put(w.a3)
+	l.close()
+	c.Checks = append(c.Checks, check(at(3), 0, l.history(w.alice, 0), nil))
+	out = append(out, c)
+
 	// Run the cases to record what each check finds.
 	for i := range out {
 		_, err := ktRunHistory(&out[i], w.domainKey.Public())
@@ -1542,6 +1558,10 @@ func ktRunHistory(hc *ktHistoryCase, domainKey dearpost.HybridPublicKey) ([][]kt
 		case errors.Is(err, kt.ErrKeyWaits):
 			expect = "key-waits"
 		default:
+			return nil, fmt.Errorf("%s check %d: %w", hc.Name, i, err)
+		}
+		// The post offices of these cases answer every check.
+		if err := v.OwnOverdue(hc.Owner); err != nil {
 			return nil, fmt.Errorf("%s check %d: %w", hc.Name, i, err)
 		}
 		out := []ktEventVec{}

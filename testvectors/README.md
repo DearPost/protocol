@@ -241,6 +241,7 @@ Run the `checks` in order, each at its `now`:
    - `generation-gap`, with `since` (the time of the last check in the old generation) and `until` (the start of the new one);
    - `restored`;
    - nothing for the device's own uploads.
+5. After every check, whatever `expect` is, the overdue alarm must not be due: the post offices of these cases answer every check, and the run of failed checks ends when a new domain key begins to count (case `key-change-waits`).
 
 A device id that becomes another device, or that a record loses without revoking it, is reported as `unknown-device` at once, after `device-added` if the record lists it, whether or not the owner's devices know the id (case `replaced-device`). A confirmation is not reported (case `confirmed-device`).
 
@@ -252,6 +253,7 @@ A device id that becomes another device, or that a record loses without revoking
 | `waiting-versions` | evidence about a version that waits for the tree behind one already checked |
 | `unchanged-in-new-generation` | an answer without any version |
 | `key-change-signed`, `key-change-waits` | a new domain key with and without the old key's signature |
+| `first-check-after-lookup` | a version known from a lookup, which only the versions of the answer show again |
 
 ## Old email, settings, acceptances and reports
 

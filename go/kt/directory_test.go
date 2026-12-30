@@ -87,4 +87,30 @@ func TestDirectoryOf(t *testing.T) {
 	if _, err := v.VerifyLookup(anna.address, rec, p); err != nil {
 		t.Fatal(err)
 	}
+
+	// A post office that is not listed needs no cosignatures, and one that
+	// does not verify, say of a witness that changed its key after the
+	// directory was signed, does not hold up letters to it.
+	u := f.verifier()
+	u.Policy = DirectoryPolicy(notListed{DirectoryOf(dir), "example.org"})
+	p.Head.Cosigs = []dearpost.Cosignature{{Witness: "w1.org", Sig: c2.Sig}}
+	if _, err := u.VerifyLookup(anna.address, rec, p); err != nil {
+		t.Fatalf("a post office that is not listed: %v", err)
+	}
+	if _, err := v.VerifyLookup(anna.address, rec, p); err == nil {
+		t.Fatal("a listed post office without its witness")
+	}
+}
+
+// notListed is a directory that lacks one domain.
+type notListed struct {
+	Directory
+	domain string
+}
+
+func (d notListed) Office(domain string) (DirectoryOffice, bool) {
+	if domain == d.domain {
+		return DirectoryOffice{}, false
+	}
+	return d.Directory.Office(domain)
 }
