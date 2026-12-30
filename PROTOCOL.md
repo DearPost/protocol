@@ -602,6 +602,7 @@ The record is signed by the identity key, so a post office cannot add a device, 
 
 - Every id in `revoked` has exactly 16 bytes. The record in `rebind.previous` has the same maxima for itself.
 - A record over a maximum does not verify, wherever it comes from. A post office answers an upload of one with `400 bad-request`, and one that another post office serves with `502 office-down`.
+- Every number in a record is below 2^53. A post office answers an upload with a larger one with `400 bad-request`, and does not pass on one from another post office ([section 10.3](#103-look-up-and-claim-prekeys)). An app MUST NOT end or lose anything because of such a number: it treats the record as one that does not verify.
 - A revocation never takes a record over a maximum: it moves an id from one list to the other, or marks a listed one. So the owner can always revoke every device.
 - Where the previous version is over a maximum already, because it was stored before there were any, the next one may hold as much of that part as it did: its owner goes on revoking and confirming devices, and adds none until the record is below.
 - An app that uploads a record SHOULD leave out the certificates of revoked devices. A revoked device may read the history of the address for 30 days without one ([section 16.8](#168-monitoring-by-the-owner)).
