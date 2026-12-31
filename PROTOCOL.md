@@ -99,7 +99,7 @@ All protocol objects are encoded as deterministic CBOR ([RFC 8949, section 4.2.1
 
 **Limits.** Decoding costs a reader little, whatever comes in, because an object keeps within these limits, in fields the reader does not know too. A reader refuses one over a limit as malformed, before it builds anything from it. A writer never makes one: except for rebinds, nothing this version can say comes near a limit.
 
-| | At most | Largest in this version |
+| Counted | At most | Largest in this version |
 |---|---|---|
 | Elements of one array | 65,536 | 16,384: `changes` of a `kt-update` |
 | Pairs of one map | 4,096 | 15: the office descriptor |
