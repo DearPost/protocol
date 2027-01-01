@@ -174,6 +174,17 @@ func TestDirectoryKeeperConfirmations(t *testing.T) {
 	if err := k2.Load(k.State(), first.Answer()); err != nil || k2.Current().FreshUntil(now) != until {
 		t.Fatalf("restart: %v", err)
 	}
+	// A copy signed by keys the app no longer ships counts as none kept: the
+	// next fetch is due at once, though the last check was a moment ago.
+	st := k.State()
+	st.Copy = newTestDirectory(t).sign(now, 365*day, []int{0, 1}, "a.test")
+	k3 := &DirectoryKeeper{Keys: td.shipped, URL: hs.URL, HTTP: hs.Client(), Now: k.Now}
+	if err := k3.Load(st, first.Answer()); err != nil || k3.State().Checked != 0 || k3.State().ETag != "" {
+		t.Fatalf("kept by an app with other keys: %v, %+v", err, k3.State().Checked)
+	}
+	if err := k3.Refresh(ctx); err != nil || k3.State().Checked != uint64(now.Unix()) {
+		t.Fatalf("not fetched at once: %v", err)
+	}
 	// Nothing counts past valid_until.
 	srv.serve(td.confirm(doc, now), 0)
 	now = time.Unix(int64(first.ValidUntil), 0)

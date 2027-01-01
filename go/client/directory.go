@@ -120,9 +120,12 @@ func (k *DirectoryKeeper) now() time.Time {
 
 // Load starts the keeper from the state it kept and the copy shipped in
 // the app, both as dearpost.DirectoryURL answers and either of which may be
-// empty. It keeps the newer of the two whose signatures verify, expired or not: an expired copy still sets what
-// key transparency requires, and a fetch replaces it. It returns an error
-// only if neither verifies, and the keeper then holds none.
+// empty. It keeps the newer of the two whose signatures verify, expired or
+// not: an expired copy still sets what key transparency requires, and a
+// fetch replaces it. A stored copy that does not verify, as one signed by
+// the keys of an earlier version of the app, is as good as none: the next
+// Refresh asks at once. It returns an error only if neither verifies, and
+// the keeper then holds none.
 func (k *DirectoryKeeper) Load(st DirectoryState, shipped []byte) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -142,6 +145,9 @@ func (k *DirectoryKeeper) Load(st DirectoryState, shipped []byte) error {
 		return d
 	}
 	kept, inApp := verify(st.Copy), verify(shipped)
+	if kept == nil {
+		st = DirectoryState{}
+	}
 	switch newer := dearpost.NewerDirectory(kept, inApp, k.now()); {
 	case newer != nil && newer == kept:
 		k.set(kept, st)
