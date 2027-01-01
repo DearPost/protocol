@@ -3,7 +3,7 @@
 // directory/ folder of the protocol repository.
 //
 //	dearpost-directory keygen -out <seed file> [-name <name>]
-//	dearpost-directory build <source dir> -out <file> [-days 30]
+//	dearpost-directory build <source dir> -out <file> [-days 365]
 //	dearpost-directory sign -key <seed file> <in> -out <out>
 //	dearpost-directory verify -keys <keys file> <file>
 //	dearpost-directory show <file>
@@ -17,6 +17,9 @@
 //	<name> <base64url of the CBOR hybrid public key>
 //
 // Blank lines and lines that start with # are ignored.
+//
+// verify and show read a directory as sign writes it, or with the
+// confirmations of its post offices as dearpost.DirectoryURL answers it.
 package main
 
 import (
@@ -38,7 +41,7 @@ import (
 
 const usage = `usage:
   dearpost-directory keygen -out <seed file> [-name <name>]
-  dearpost-directory build <source dir> -out <file> [-days 30]
+  dearpost-directory build <source dir> -out <file> [-days 365]
   dearpost-directory sign -key <seed file> <in> -out <out>
   dearpost-directory verify -keys <keys file> <file>
   dearpost-directory show <file>
@@ -218,10 +221,13 @@ func decodePublicKey(s string) (dearpost.HybridPublicKey, error) {
 	return k, nil
 }
 
+// maxDays is how long a directory can be valid (section 15.1).
+const maxDays = int(dearpost.MaxDirectoryValidity / (24 * time.Hour))
+
 func (e env) build(args []string) error {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	out := fs.String("out", "", "file to write the unsigned directory to")
-	days := fs.Int("days", 30, "days the directory is valid, at most 30")
+	days := fs.Int("days", 365, "days the directory is valid, at most 400")
 	pos, err := e.parse(fs, args, 1)
 	if err != nil {
 		return err
@@ -229,8 +235,8 @@ func (e env) build(args []string) error {
 	if *out == "" {
 		return usageError("-out is required")
 	}
-	if *days < 1 || *days > 30 {
-		return usageError("-days is 1 to 30")
+	if *days < 1 || *days > maxDays {
+		return usageError(fmt.Sprintf("-days is 1 to %d", maxDays))
 	}
 	d, warnings, err := loadSource(pos[0])
 	if err != nil {
@@ -330,11 +336,7 @@ func (e env) verify(args []string) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(pos[0])
-	if err != nil {
-		return err
-	}
-	d, err := dearpost.ParseDirectory(data)
+	d, err := readDirectory(pos[0])
 	if err != nil {
 		return err
 	}
@@ -380,8 +382,40 @@ func (e env) verify(args []string) error {
 		fmt.Fprintf(e.stdout, "signed by %d of the %d directory keys: not enough, %d are needed\n", len(names), len(keys), dearpost.DirectorySigners)
 	}
 	timeErr := d.CheckTime(e.now())
-	fmt.Fprintf(e.stdout, "issued %s, valid until %s: %s\n", when(d.Issued), when(d.ValidUntil), validity(d, e.now(), timeErr))
+	fmt.Fprintf(e.stdout, "issued %s, valid until %s: %s\n", when(d.Issued), when(d.ValidUntil), validity(d.Directory, e.now(), timeErr))
+	e.freshness(d)
 	return errors.Join(sigErr, timeErr)
+}
+
+// readDirectory reads a directory as sign writes it, or one with its
+// confirmations as dearpost.DirectoryURL answers it.
+func readDirectory(path string) (*dearpost.ConfirmedDirectory, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	d, err := dearpost.ParseDirectory(data)
+	if err == nil {
+		return d.WithConfirmations()
+	}
+	if c, cerr := dearpost.ParseConfirmedDirectory(data); cerr == nil {
+		return c, nil
+	}
+	return nil, err
+}
+
+// freshness prints who confirmed a directory and until when apps offer its
+// post offices to new people.
+func (e env) freshness(d *dearpost.ConfirmedDirectory) {
+	for _, c := range d.Confirmations {
+		w, _ := d.Confirmer(c.Key)
+		fmt.Fprintf(e.stdout, "confirmed by %s on %s\n", w.Domain, when(c.Time))
+	}
+	state := "apps offer its list until then, or longer once it is confirmed again"
+	if d.Expired(e.now()) {
+		state = "apps offer no list from it until it is confirmed"
+	}
+	fmt.Fprintf(e.stdout, "counts as the newest until %s: %s\n", when(d.FreshUntil(e.now())), state)
 }
 
 func (e env) show(args []string) error {
@@ -390,22 +424,20 @@ func (e env) show(args []string) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(pos[0])
-	if err != nil {
-		return err
-	}
-	d, err := dearpost.ParseDirectory(data)
+	d, err := readDirectory(pos[0])
 	if err != nil {
 		return err
 	}
 	w := e.stdout
 	fmt.Fprintf(w, "DearPost post office directory, version %s\n", d.V)
 	fmt.Fprintf(w, "issued       %s\n", when(d.Issued))
-	fmt.Fprintf(w, "valid until  %s (%s)\n", when(d.ValidUntil), validity(d, e.now(), d.CheckTime(e.now())))
+	fmt.Fprintf(w, "valid until  %s (%s)\n", when(d.ValidUntil), validity(d.Directory, e.now(), d.CheckTime(e.now())))
 	fmt.Fprintf(w, "signatures   %d, not checked here: use verify\n", len(d.Sigs))
 	for _, s := range d.Sigs {
 		fmt.Fprintf(w, "             key %x\n", s.Key)
 	}
+	fmt.Fprintf(w, "confirmers   %s (%d of %d are needed)\n", strings.Join(d.ConfirmedBy, ", "), kt.Majority(len(d.ConfirmedBy)), len(d.ConfirmedBy))
+	e.freshness(d)
 	fmt.Fprintf(w, "\nPost offices (%d)\n", len(d.Offices))
 	for _, o := range d.Offices {
 		fmt.Fprintf(w, "\n  %s\n", strings.Join(o.Domains, ", "))

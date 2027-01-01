@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,8 +68,11 @@ func TestDirectoryVectors(t *testing.T) {
 
 	t.Run("directory", func(t *testing.T) {
 		data := un(v.Directory.CBOR)
-		d, err := dearpost.AcceptDirectory(data, shipped, now, nil)
+		d, err := dearpost.ParseDirectory(data)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(d.VerifySignatures(shipped), d.CheckTime(now)); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(d.SignedBytes(), un(v.Directory.Signed)) || d.Issued != v.Directory.Issued || d.ValidUntil != v.Directory.ValidUntil {
@@ -98,18 +102,41 @@ func TestDirectoryVectors(t *testing.T) {
 		}
 	})
 
+	t.Run("confirmation", func(t *testing.T) {
+		d, err := dearpost.ParseDirectory(un(v.Directory.CBOR))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c dearpost.DirectoryConfirmation
+		if err := dearpost.Unmarshal(un(v.Confirmation.CBOR), &c); err != nil {
+			t.Fatal(err)
+		}
+		if hx(d.Digest()) != v.Confirmation.Digest || c.Time != v.Confirmation.Time || len(d.Confirmed(c)) != 1 {
+			t.Fatal("the confirmation does not count")
+		}
+		by, ok := d.Confirmer(c.Key)
+		if !ok || by.Domain != "a.test" || by.Key.VerifyRaw(un(v.Confirmation.Signed), c.Sig) != nil {
+			t.Fatal("the signed bytes of the confirmation")
+		}
+	})
+
 	t.Run("cases", func(t *testing.T) {
 		if len(v.Cases) == 0 {
 			t.Fatal("no cases")
 		}
 		for _, c := range v.Cases {
-			var held *dearpost.Directory
-			if c.HeldIssued != 0 {
-				held = &dearpost.Directory{Issued: c.HeldIssued}
+			var held *dearpost.ConfirmedDirectory
+			if c.Held != "" {
+				if held, err = dearpost.ParseConfirmedDirectory(un(c.Held)); err != nil {
+					t.Fatal(c.Name, err)
+				}
 			}
-			_, err := dearpost.AcceptDirectory(un(c.CBOR), shipped, now, held)
-			if got := dirError(err); got != c.Error {
-				t.Errorf("%s: %q (%v), want %q", c.Name, got, err, c.Error)
+			got, err := dearpost.AcceptDirectory(un(c.CBOR), shipped, now, held)
+			if err == nil && got.FreshUntil(now) != c.FreshUntil {
+				t.Errorf("%s: fresh until %d, want %d", c.Name, got.FreshUntil(now), c.FreshUntil)
+			}
+			if e := dirError(err); e != c.Error {
+				t.Errorf("%s: %q (%v), want %q", c.Name, e, err, c.Error)
 			}
 		}
 	})

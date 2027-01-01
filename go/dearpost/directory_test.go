@@ -62,7 +62,21 @@ func (f *dirFixture) directory() Directory {
 			{Domain: "w2.test", Operator: "Witness Two", Key: f.wit["w2.test"].Public()},
 			{Domain: "w3.test", Operator: "Witness One", Key: f.wit["w3.test"].Public()},
 		},
+		ConfirmedBy: []string{"a.test", "b.test", "w1.test"},
 	}
+}
+
+// answer encodes a directory as DirectoryURL answers it.
+func answer(doc []byte, cs ...DirectoryConfirmation) []byte {
+	if cs == nil {
+		cs = []DirectoryConfirmation{}
+	}
+	return MustMarshal(map[string]any{"directory": doc, "confirmations": cs})
+}
+
+// accept is AcceptDirectory of a directory without confirmations.
+func accept(doc []byte, keys []HybridPublicKey, now time.Time, held *ConfirmedDirectory) (*ConfirmedDirectory, error) {
+	return AcceptDirectory(answer(doc), keys, now, held)
 }
 
 // signed builds d and signs it with the directory keys at the positions given.
@@ -113,7 +127,7 @@ func signGeneric(t *testing.T, m map[string]any, keys ...*SigningKey) []byte {
 func TestDirectoryRoundTrip(t *testing.T) {
 	f := newDirFixture(t)
 	data := f.signed(t, f.directory(), 0, 2)
-	d, err := AcceptDirectory(data, f.public, f.now, nil)
+	d, err := accept(data, f.public, f.now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +165,7 @@ func TestDirectorySignatures(t *testing.T) {
 		"a key not listed": {f.keys[0], other},
 	} {
 		data := signGeneric(t, m, keys...)
-		if _, err := AcceptDirectory(data, f.public, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
+		if _, err := accept(data, f.public, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -164,15 +178,15 @@ func TestDirectorySignatures(t *testing.T) {
 	broken.Sigs[1].Sig.Ed25519 = bytes.Clone(broken.Sigs[1].Sig.Ed25519)
 	broken.Sigs[1].Sig.Ed25519[0] ^= 1
 	m["sigs"] = broken.Sigs
-	if _, err := AcceptDirectory(MustMarshal(m), f.public, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
+	if _, err := accept(MustMarshal(m), f.public, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
 		t.Fatalf("broken signature counted: %v", err)
 	}
 	m["sigs"] = append(broken.Sigs, d.Sigs[1])
-	if _, err := AcceptDirectory(MustMarshal(m), f.public, f.now, nil); err != nil {
+	if _, err := accept(MustMarshal(m), f.public, f.now, nil); err != nil {
 		t.Fatalf("two valid signatures besides a broken one: %v", err)
 	}
 	// A directory key listed twice by the app is still one key.
-	if _, err := AcceptDirectory(signGeneric(t, generic(t, f.directory()), f.keys[0]), []HybridPublicKey{f.public[0], f.public[0]}, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
+	if _, err := accept(signGeneric(t, generic(t, f.directory()), f.keys[0]), []HybridPublicKey{f.public[0], f.public[0]}, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
 		t.Fatalf("one key counted twice: %v", err)
 	}
 }
@@ -186,7 +200,7 @@ func TestDirectoryUnknownFields(t *testing.T) {
 	m["offices"].([]any)[0].(map[any]any)["onion"] = "example.onion"
 	m["witnesses"].([]any)[0].(map[any]any)["since"] = uint64(1)
 	data := signGeneric(t, m, f.keys[0], f.keys[1])
-	d, err := AcceptDirectory(data, f.public, f.now, nil)
+	d, err := accept(data, f.public, f.now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +212,7 @@ func TestDirectoryUnknownFields(t *testing.T) {
 	}
 	// Changing an unknown field breaks the signatures.
 	m["later"] = "another value"
-	if _, err := AcceptDirectory(MustMarshal(m), f.public, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
+	if _, err := accept(MustMarshal(m), f.public, f.now, nil); !errors.Is(err, ErrDirectorySignatures) {
 		t.Fatalf("changed unknown field: %v", err)
 	}
 	// Adding a signature keeps the unknown fields as they are.
@@ -208,7 +222,7 @@ func TestDirectoryUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, err := AcceptDirectory(data, f.public, f.now, nil); err != nil || !bytes.Contains(d.SignedBytes(), []byte("later")) {
+	if d, err := accept(data, f.public, f.now, nil); err != nil || !bytes.Contains(d.SignedBytes(), []byte("later")) {
 		t.Fatalf("signed with an unknown field: %v", err)
 	}
 }
@@ -269,7 +283,7 @@ func TestDirectoryEncoding(t *testing.T) {
 func TestDirectoryTime(t *testing.T) {
 	f := newDirFixture(t)
 	data := f.signed(t, f.directory(), 0, 1)
-	d, _ := ParseDirectory(data)
+	d, _ := ParseConfirmedDirectory(answer(data))
 	issued, until := time.Unix(int64(d.Issued), 0), time.Unix(int64(d.ValidUntil), 0)
 	for _, c := range []struct {
 		now  time.Time
@@ -280,36 +294,37 @@ func TestDirectoryTime(t *testing.T) {
 		{until.Add(-time.Second), nil},
 		{until, ErrDirectoryExpired},
 	} {
-		if _, err := AcceptDirectory(data, f.public, c.now, nil); !errors.Is(err, c.want) && (err != nil || c.want != nil) {
+		if _, err := accept(data, f.public, c.now, nil); !errors.Is(err, c.want) && (err != nil || c.want != nil) {
 			t.Errorf("at %v: %v, want %v", c.now.Sub(issued), err, c.want)
 		}
 	}
-	if !d.Expired(until) || d.Expired(until.Add(-time.Second)) {
-		t.Fatal("Expired")
-	}
 	// Never back to an older or the same directory.
-	if _, err := AcceptDirectory(data, f.public, f.now, d); !errors.Is(err, ErrDirectoryNotNewer) {
+	if _, err := accept(data, f.public, f.now, d); !errors.Is(err, ErrDirectoryNotNewer) {
 		t.Fatalf("the same directory again: %v", err)
 	}
 	later := f.directory()
 	later.Issued++
-	newer, err := AcceptDirectory(f.signed(t, later, 1, 2), f.public, f.now, d)
+	newer, err := accept(f.signed(t, later, 1, 2), f.public, f.now, d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AcceptDirectory(data, f.public, f.now, newer); !errors.Is(err, ErrDirectoryNotNewer) {
+	if _, err := accept(data, f.public, f.now, newer); !errors.Is(err, ErrDirectoryNotNewer) {
 		t.Fatalf("rollback: %v", err)
 	}
 	too := f.directory()
 	too.ValidUntil++
 	if _, err := BuildDirectory(too); !errors.Is(err, ErrDirectoryInvalid) {
-		t.Fatalf("valid for more than 30 days: %v", err)
+		t.Fatalf("valid for more than 400 days: %v", err)
 	}
 }
 
 func TestDirectoryRules(t *testing.T) {
 	f := newDirFixture(t)
 	for name, change := range map[string]func(*Directory){
+		"no confirmers":          func(d *Directory) { d.ConfirmedBy = nil },
+		"confirmer no witness":   func(d *Directory) { d.ConfirmedBy = []string{"a.test", "c.test"} },
+		"confirmer twice":        func(d *Directory) { d.ConfirmedBy = []string{"a.test", "a.test"} },
+		"uppercase confirmer":    func(d *Directory) { d.ConfirmedBy = []string{"A.test"} },
 		"no offices":             func(d *Directory) { d.Offices = nil },
 		"office without witness": func(d *Directory) { d.Offices[1].Witnesses = nil },
 		"witness not listed":     func(d *Directory) { d.Offices[1].Witnesses = []string{"x.test"} },
@@ -356,7 +371,117 @@ func TestDirectoryRules(t *testing.T) {
 	// The rules hold for a signed directory too.
 	d := f.directory()
 	d.Offices[0].Witnesses = []string{"a.test"}
-	if _, err := AcceptDirectory(signGeneric(t, generic(t, d), f.keys[0], f.keys[1]), f.public, f.now, nil); !errors.Is(err, ErrDirectoryInvalid) {
+	if _, err := accept(signGeneric(t, generic(t, d), f.keys[0], f.keys[1]), f.public, f.now, nil); !errors.Is(err, ErrDirectoryInvalid) {
 		t.Fatalf("signed directory with an office that witnesses itself: %v", err)
+	}
+}
+
+// confirm is a confirmation of a directory by a post office or witness of
+// the fixture.
+func (f *dirFixture) confirm(t *testing.T, d *Directory, by string, at time.Time) DirectoryConfirmation {
+	t.Helper()
+	k := f.offices[by]
+	if k == nil {
+		k = f.wit[by]
+	}
+	c, err := ConfirmDirectory(d, k, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDirectoryConfirmations(t *testing.T) {
+	f := newDirFixture(t)
+	const day = 24 * time.Hour
+	doc := f.signed(t, f.directory(), 0, 1)
+	d, err := ParseDirectory(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := f.now.Add(100 * day)
+	until := func(cs ...DirectoryConfirmation) time.Duration {
+		t.Helper()
+		c, err := AcceptDirectory(answer(doc, cs...), f.public, now, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(int64(c.FreshUntil(now)), 0)
+		if c.Expired(at.Add(-time.Second)) != at.Add(-time.Second).After(time.Unix(int64(c.FreshUntil(at.Add(-time.Second))), 0)) || c.Expired(now) != !now.Before(at) {
+			t.Fatal("Expired does not follow FreshUntil")
+		}
+		return at.Sub(f.now)
+	}
+	a := f.confirm(t, d, "a.test", now.Add(-2*day))
+	b := f.confirm(t, d, "b.test", now.Add(-5*day))
+	w := f.confirm(t, d, "w1.test", now.Add(-9*day))
+	for name, c := range map[string]struct {
+		cs   []DirectoryConfirmation
+		want time.Duration
+	}{
+		"none":          {nil, 30 * day},
+		"one of three":  {[]DirectoryConfirmation{a}, 30 * day},
+		"one twice":     {[]DirectoryConfirmation{a, a}, 30 * day},
+		"two of three":  {[]DirectoryConfirmation{a, w}, (100 - 9 + 30) * day},
+		"all three":     {[]DirectoryConfirmation{w, b, a}, (100 - 5 + 30) * day},
+		"one in future": {[]DirectoryConfirmation{a, f.confirm(t, d, "b.test", now.Add(MaxClockSkew+time.Second)), w}, (100 - 9 + 30) * day},
+	} {
+		if got := until(c.cs...); got != c.want {
+			t.Errorf("%s: fresh for %v, want %v", name, got, c.want)
+		}
+	}
+	// What is no confirmation of this directory by a confirmer does not count.
+	later := b
+	later.Time += 60
+	another := f.directory()
+	another.ValidUntil--
+	otherDoc, _ := ParseDirectory(f.signed(t, another, 0, 1))
+	for name, c := range map[string]DirectoryConfirmation{
+		"time changed":     later,
+		"another document": f.confirm(t, otherDoc, "b.test", now),
+	} {
+		if got := until(a, c); got != 30*day {
+			t.Errorf("%s: fresh for %v", name, got)
+		}
+	}
+	// Who is no confirmer confirms nothing, nor does anybody a directory
+	// whose validity ended.
+	if _, err := ConfirmDirectory(d, f.offices["c.test"], now); !errors.Is(err, ErrDirectoryConfirmer) {
+		t.Fatalf("c.test: %v", err)
+	}
+	if _, err := ConfirmDirectory(d, f.offices["a.test"], f.now.Add(400*day)); !errors.Is(err, ErrDirectoryExpired) {
+		t.Fatalf("after its validity: %v", err)
+	}
+	// One more signature of a directory key leaves confirmations valid.
+	more, err := SignDirectory(doc, f.keys[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dm, _ := ParseDirectory(more); len(dm.Confirmed(a, b)) != 2 {
+		t.Fatal("a third signature took the confirmations away")
+	}
+	// An answer built here reads as the same one, whatever the order.
+	one, err := d.WithConfirmations(b, a, later, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, _ := d.WithConfirmations(w, a, b, a)
+	if !bytes.Equal(one.Answer(), two.Answer()) || len(one.Confirmations) != 3 {
+		t.Fatal("the answer depends on the order of its confirmations")
+	}
+	got, err := AcceptDirectory(one.Answer(), f.public, now, nil)
+	if err != nil || len(got.Confirmations) != 3 || !bytes.Equal(got.Answer(), one.Answer()) || !bytes.Equal(got.Bytes(), doc) {
+		t.Fatalf("round trip: %v", err)
+	}
+	// The client replaces what it holds only by something newer.
+	plain, _ := d.WithConfirmations(a)
+	if _, err := AcceptDirectory(one.Answer(), f.public, now, plain); err != nil {
+		t.Fatalf("confirmed later: %v", err)
+	}
+	if _, err := AcceptDirectory(plain.Answer(), f.public, now, one); !errors.Is(err, ErrDirectoryNotNewer) {
+		t.Fatalf("confirmed earlier: %v", err)
+	}
+	if NewerDirectory(one, plain, now) != one || NewerDirectory(plain, one, now) != one || NewerDirectory(nil, one, now) != one || NewerDirectory(one, nil, now) != one {
+		t.Fatal("NewerDirectory")
 	}
 }

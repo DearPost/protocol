@@ -2,12 +2,13 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func (s *dirServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(s.status)
 		return
 	}
-	tag := `"` + strconv.Itoa(len(s.doc)) + "-" + strconv.Itoa(int(s.doc[len(s.doc)-1])) + `"`
+	tag := fmt.Sprintf("\"%x\"", sha256.Sum256(s.doc))
 	if r.Header.Get("If-None-Match") != "" {
 		s.cond++
 		if r.Header.Get("If-None-Match") == tag {
@@ -60,7 +61,7 @@ func (s *dirServer) count() (int, int) {
 }
 
 // testDirectory signs directories that list the given primary domains,
-// each witnessed by w.test.
+// each witnessed by w.test, which also confirms the directory.
 type testDirectory struct {
 	t       *testing.T
 	keys    []*dearpost.SigningKey
@@ -81,7 +82,8 @@ func newTestDirectory(t *testing.T) *testDirectory {
 func (d *testDirectory) sign(issued time.Time, valid time.Duration, signers []int, domains ...string) []byte {
 	d.t.Helper()
 	dir := dearpost.Directory{V: dearpost.Version, Issued: uint64(issued.Unix()), ValidUntil: uint64(issued.Add(valid).Unix()),
-		Witnesses: []dearpost.DirectoryWitness{{Domain: "w.test", Operator: "Witness", Key: d.witness.Public()}}}
+		Witnesses:   []dearpost.DirectoryWitness{{Domain: "w.test", Operator: "Witness", Key: d.witness.Public()}},
+		ConfirmedBy: []string{"w.test"}}
 	for _, domain := range domains {
 		k, _ := dearpost.NewSigningKey()
 		dir.Offices = append(dir.Offices, dearpost.DirectoryOffice{Domains: []string{domain}, DomainKeyFingerprint: k.Public().Fingerprint(),
@@ -97,7 +99,88 @@ func (d *testDirectory) sign(issued time.Time, valid time.Duration, signers []in
 			d.t.Fatal(err)
 		}
 	}
-	return data
+	return d.confirm(data)
+}
+
+// confirm returns a signed directory as dearpost.DirectoryURL answers it,
+// confirmed by w.test at the times given.
+func (d *testDirectory) confirm(doc []byte, at ...time.Time) []byte {
+	d.t.Helper()
+	dir, err := dearpost.ParseDirectory(doc)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	var cs []dearpost.DirectoryConfirmation
+	for _, t := range at {
+		c, err := dearpost.ConfirmDirectory(dir, d.witness, t)
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		cs = append(cs, c)
+	}
+	c, err := dir.WithConfirmations(cs...)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return c.Answer()
+}
+
+// A directory that nobody signs again stays the newest as long as its
+// confirmers say so, and a confirmed copy replaces the same one confirmed
+// earlier.
+func TestDirectoryKeeperConfirmations(t *testing.T) {
+	ctx := context.Background()
+	const day = 24 * time.Hour
+	now := time.Unix(1_900_000_000, 0)
+	td := newTestDirectory(t)
+	srv := &dirServer{}
+	hs := httptest.NewServer(srv)
+	defer hs.Close()
+	k := &DirectoryKeeper{Keys: td.shipped, URL: hs.URL, HTTP: hs.Client(), Now: func() time.Time { return now }}
+	first, err := dearpost.ParseConfirmedDirectory(td.sign(now, 365*day, []int{0, 1}, "a.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := first.Bytes()
+	offered := func() bool { _, err := k.Registration(); return err == nil }
+	srv.serve(first.Answer(), 0)
+	if err := k.Refresh(ctx); err != nil || !offered() {
+		t.Fatalf("a directory just signed: %v", err)
+	}
+	now = now.Add(31 * day)
+	if err := k.Refresh(ctx); err != nil || offered() {
+		t.Fatalf("31 days old and not confirmed, still offered: %v", err)
+	}
+	if _, ok := k.Office("a.test"); !ok {
+		t.Fatal("its requirements ended with its freshness")
+	}
+	// Three hundred days of weekly confirmations.
+	for now.Before(time.Unix(1_900_000_000, 0).Add(330 * day)) {
+		now = now.Add(7 * day)
+		srv.serve(td.confirm(doc, now.Add(-time.Hour)), 0)
+		if err := k.Refresh(ctx); err != nil || !offered() {
+			t.Fatalf("confirmed an hour ago: %v", err)
+		}
+	}
+	// A mirror with earlier confirmations takes nothing back.
+	until := k.Current().FreshUntil(now)
+	srv.serve(td.confirm(doc, now.Add(-20*day)), 0)
+	now = now.Add(2 * day)
+	if err := k.Refresh(ctx); err != nil || k.Current().FreshUntil(now) != until {
+		t.Fatalf("earlier confirmations: %v", err)
+	}
+	// What is kept across a restart has its confirmations.
+	k2 := &DirectoryKeeper{Keys: td.shipped, Now: k.Now}
+	if err := k2.Load(k.State(), first.Answer()); err != nil || k2.Current().FreshUntil(now) != until {
+		t.Fatalf("restart: %v", err)
+	}
+	// Nothing counts past valid_until.
+	srv.serve(td.confirm(doc, now), 0)
+	now = time.Unix(int64(first.ValidUntil), 0)
+	k.Refresh(ctx)
+	if offered() {
+		t.Fatal("offered after its validity ended")
+	}
 }
 
 // The file of keys in this repository reads as programs need it, and two of
@@ -107,7 +190,7 @@ func TestReadDirectoryKeys(t *testing.T) {
 	if err != nil || len(keys) != 3 {
 		t.Fatalf("%d keys: %v", len(keys), err)
 	}
-	data, err := os.ReadFile("../../directory/v0.1.cbor")
+	data, err := os.ReadFile("../../directory/directory.cbor")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +259,7 @@ func TestDirectoryKeeper(t *testing.T) {
 		t.Fatal("an office the newer copy dropped is still listed")
 	}
 	st := k.State()
-	if st.ETag == "" || st.Checked != uint64(now.Unix()) || string(st.Copy) != string(d.Bytes()) {
+	if st.ETag == "" || st.Checked != uint64(now.Unix()) || string(st.Copy) != string(d.Answer()) {
 		t.Fatalf("state %+v", st)
 	}
 
@@ -243,7 +326,7 @@ func TestDirectoryKeeper(t *testing.T) {
 	// The state survives a restart, and a newer copy in an app update
 	// wins over the one kept.
 	st = k.State()
-	k2 := &DirectoryKeeper{Keys: td.shipped}
+	k2 := &DirectoryKeeper{Keys: td.shipped, Now: k.Now}
 	if err := k2.Load(st, shipped); err != nil || k2.Current().Issued != d.Issued || k2.State().ETag != st.ETag {
 		t.Fatalf("restart: %v", err)
 	}

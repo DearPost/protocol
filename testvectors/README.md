@@ -302,8 +302,9 @@ A post office that seals old email can check its envelopes with `go run ./cmd/de
 
 1. Derive every public key and its fingerprint from its seed. `keys.directory` are the three directory keys an app ships, with their lines of a `dearpost-directory` keys file; no app ships `keys.unlisted`.
 2. Accept `directory.cbor` at `check_time`: produce `directory.signed` from the bytes as received (the document without its `"sigs"` entry, the map one entry shorter, after `"DearPost-v0.1:directory" || 0x00`), find that `directory.signers` signed it, and derive for each office in `directory.offices` the quorum of its witnesses.
-3. For each of `cases`, a directory fetched at `check_time` while the client holds one issued at `held_issued` (none if absent): accept it if `error` is empty, and otherwise refuse it for that reason:
-   - `invalid`: not deterministic CBOR, or breaks a rule of section 15.1;
+3. Read `confirmation.cbor`, a confirmation of that directory ([section 15.6](../PROTOCOL.md#156-confirmations)): produce `confirmation.digest` from the directory, `confirmation.signed` from the confirmation, and find that the domain key of `a.test` signed it.
+4. For each of `cases`, a directory with its confirmations (`cbor`, in the form of `GET /v0/directory`) fetched at `check_time` while the client holds another (`held`, in the same form; none if absent): if `error` is empty, accept it and count it as the newest until `fresh_until`; otherwise refuse it for that reason:
+   - `invalid`: not deterministic CBOR, or breaks a rule of section 15.1 or the form of section 15.3;
    - `version`;
    - `signatures`: fewer than two shipped keys signed it;
    - `future`;

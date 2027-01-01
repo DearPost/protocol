@@ -19,18 +19,20 @@ import (
 // TypeDirectory is the object type of a directory signature.
 const TypeDirectory = "directory"
 
-// DirectoryURL is where the maintainers publish the signed directory. Its
-// signatures are what makes it authentic, so a mirror serves as well.
-const DirectoryURL = "https://dearpost.org/directory/v0.1.cbor"
+// DirectoryURL is where the post office of dearpost.org answers with the
+// signed directory and its confirmations. The signatures are what makes
+// them authentic, so a mirror serves as well.
+const DirectoryURL = "https://dearpost.org/v0/directory"
 
 // Limits of a directory (section 15.1), so that a client never parses an
 // unbounded document.
 const (
 	MaxDirectorySize      = 1 << 20
-	MaxDirectoryValidity  = 30 * 24 * time.Hour
+	MaxDirectoryValidity  = 400 * 24 * time.Hour
 	MaxDirectoryOffices   = 512
 	MaxDirectoryWitnesses = 256
 	MaxDirectorySigs      = 8
+	MaxConfirmers         = 8
 	MaxOfficeDomains      = 32
 	MaxOfficeContacts     = 64
 	MaxOfficeWitnesses    = 32
@@ -58,12 +60,15 @@ var (
 // the bytes it was parsed from, unknown fields included, never an encoding
 // of these fields.
 type Directory struct {
-	V          string               `cbor:"v"`
-	Issued     uint64               `cbor:"issued"`
-	ValidUntil uint64               `cbor:"valid_until"`
-	Offices    []DirectoryOffice    `cbor:"offices"`
-	Witnesses  []DirectoryWitness   `cbor:"witnesses"`
-	Sigs       []DirectorySignature `cbor:"sigs"`
+	V          string             `cbor:"v"`
+	Issued     uint64             `cbor:"issued"`
+	ValidUntil uint64             `cbor:"valid_until"`
+	Offices    []DirectoryOffice  `cbor:"offices"`
+	Witnesses  []DirectoryWitness `cbor:"witnesses"`
+	// ConfirmedBy are the domains of the witnesses whose post offices
+	// confirm that the directory is the newest (section 15.6).
+	ConfirmedBy []string             `cbor:"confirmed_by"`
+	Sigs        []DirectorySignature `cbor:"sigs"`
 
 	raw []byte
 }
@@ -199,8 +204,8 @@ func (d *Directory) VerifySignatures(keys []HybridPublicKey) error {
 	return nil
 }
 
-// CheckTime checks that the directory was not issued in the future and has
-// not expired (section 15.3).
+// CheckTime checks that the directory was not issued in the future and that
+// its validity has not ended (section 15.3).
 func (d *Directory) CheckTime(now time.Time) error {
 	t := now.Unix()
 	if t < 0 {
@@ -213,35 +218,6 @@ func (d *Directory) CheckTime(now time.Time) error {
 		return ErrDirectoryExpired
 	}
 	return nil
-}
-
-// Expired reports whether the directory's validity ended. The key
-// transparency requirements of an expired directory still apply until a
-// newer one replaces it; only its list for registration does not.
-func (d *Directory) Expired(now time.Time) bool {
-	return now.Unix() < 0 || d.ValidUntil <= uint64(now.Unix())
-}
-
-// AcceptDirectory parses a fetched directory and accepts it only if at
-// least two different keys of keys signed it, it was not issued in the
-// future, it has not expired, and it was issued after held, the newest
-// directory the client verified before (nil if none): a client never goes
-// back to an older directory (section 15.3).
-func AcceptDirectory(data []byte, keys []HybridPublicKey, now time.Time, held *Directory) (*Directory, error) {
-	d, err := ParseDirectory(data)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.VerifySignatures(keys); err != nil {
-		return nil, err
-	}
-	if err := d.CheckTime(now); err != nil {
-		return nil, err
-	}
-	if held != nil && d.Issued <= held.Issued {
-		return nil, ErrDirectoryNotNewer
-	}
-	return d, nil
 }
 
 // SignDirectory adds the signature of one directory key to a directory and
@@ -319,6 +295,8 @@ func (d *Directory) check() error {
 		return invalidDirectory("%d offices", len(d.Offices))
 	case len(d.Witnesses) > MaxDirectoryWitnesses:
 		return invalidDirectory("%d witnesses", len(d.Witnesses))
+	case len(d.ConfirmedBy) == 0 || len(d.ConfirmedBy) > MaxConfirmers:
+		return invalidDirectory("%d confirmers", len(d.ConfirmedBy))
 	case len(d.Sigs) > MaxDirectorySigs:
 		return invalidDirectory("%d signatures", len(d.Sigs))
 	}
@@ -337,6 +315,11 @@ func (d *Directory) check() error {
 			return invalidDirectory("witness %s has the key of another witness", w.Domain)
 		}
 		witnessKeys[string(w.Key.Fingerprint())] = true
+	}
+	for i, c := range d.ConfirmedBy {
+		if w, ok := d.Witness(c); !ok || w.Domain != c || slices.Contains(d.ConfirmedBy[:i], c) {
+			return invalidDirectory("confirmer %q is not a witness or is listed twice", c)
+		}
 	}
 	domains, keys := map[string]bool{}, map[string]bool{}
 	for _, o := range d.Offices {

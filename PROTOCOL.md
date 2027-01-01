@@ -235,7 +235,7 @@ When the SRV target belongs to another organisation (a domain hosted by someone 
 **The domain key is remembered.** Clients, post offices and witnesses remember the domain key of a domain on first contact (trust on first use), by its fingerprint `SHA-256(cbor(domain_key))`. A descriptor with another key is a change of domain key, which a post office makes when its key may have leaked or was lost, and which whoever takes over the domain's DNS or web server can try to make. The new key counts **at once** if
 
 - the remembered key signed it: `key_change.previous` is the remembered key and its signature over the new key verifies. An operator who still has the old key changes it without anyone noticing. `key_change` names no domain, so one statement serves every domain of the post office. It carries one change; whoever missed an earlier one waits as below. The post office keeps it in its descriptors for at least a year;
-- or the [directory](#15-post-office-directory) lists its fingerprint: the newest directory the client verified, also after it expired ([section 15.3](#153-serving-fetching-and-keeping)). For a domain in the directory nothing else but a signature of the listed key counts for a client, however long the domain shows another one. Post offices and witnesses hold no directory: for them a listed domain is like any other (below);
+- or the [directory](#15-post-office-directory) lists its fingerprint: the newest directory the client verified, also when it no longer counts as the newest ([section 15.3](#153-serving-fetching-and-keeping)). For a domain in the directory nothing else but a signature of the listed key counts for a client, however long the domain shows another one. Post offices and witnesses do not go by the directory: for them a listed domain is like any other (below);
 - or, at a post office, its operator accepts it.
 
 Otherwise the new key **waits**: it counts once the domain has shown the same new key for 72 hours. Every look at the descriptor in that time MUST find that key, and no two looks in a row may be more than 48 hours apart. A look that finds the remembered key ends the wait, and one that finds a third key starts it again. So whoever holds the domain's DNS for a day changes nothing, and a post office that lost its key is back after three days without work for anyone else.
@@ -247,7 +247,7 @@ While a key waits, nothing is lost and nothing is sent back. A post office:
 - looks at the descriptor again by itself at least every 24 hours, about every 6 hours at the reference post office, whether or not anyone writes;
 - bounds the domains whose keys wait, in all and per registrable domain (at the reference post office 4096 and 16), and forgets a wait that has not been looked at for 48 hours.
 
-**Why post offices and witnesses do not follow the directory.** A listed post office that lost its key would be cut off from every other one until each of them had a newer directory, and letters to it would come back after 7 days. With the 72 hours it is back without anyone's work. Little is lost by it, because clients hold a listed post office to the listed key themselves. Whoever holds the domain's DNS for 72 hours can then exchange requests with other post offices in its name, but no client seals a letter to a key they show: its proof fails under the listed key. Nor does a witness that cosigns heads under the new key help them, since the head itself must carry the signature of the listed one. An operator who wants to be sure sooner, or to ask first, compares the fingerprint with the other operator.
+**Why post offices and witnesses do not follow the directory.** A listed post office that lost its key would be cut off from every other one until each of them had a newer directory, and letters to it would come back after 7 days. With the 72 hours it is back without anyone's work. Little is lost by it, because clients hold a listed post office to the listed key themselves. Whoever holds the domain's DNS for 72 hours can then exchange requests with other post offices in its name, but no client seals a letter to a key they show: its proof fails under the listed key. Nor does a witness that cosigns heads under the new key help them, since the head itself must carry the signature of the listed one. An operator who wants to be sure sooner, or to ask first, compares the fingerprint with the other operator. A post office that confirms the directory ([section 15.6](#156-confirmations)) holds it only for that.
 
 A client treats such a post office like one that is down and looks again at the next attempt. A request signed with the remembered key while the domain shows another one is refused like any request whose key the descriptor does not carry ([section 10.1](#101-request-signing)).
 
@@ -1430,7 +1430,7 @@ error-response = {
 | `challenge-expired`, `request-expired`, `attestation-failed`, `account-limit`, `device-limit` | Registration and rebind ([section 9.1](#91-registration)). |
 | `no-such-domain` | The device's owner hosts no such domain here ([section 5.3](#53-domains-hosted-for-their-owners)). |
 | `push-unavailable` | The post office cannot reach the push gateway right now ([section 9.7](#97-device-management)). 503 with `Retry-After`. |
-| `not-found` | 404: the upload or item does not exist, or no longer ([sections 9.5](#95-send-an-envelope) and [9.6](#96-receive-envelopes)). |
+| `not-found` | 404: the upload or item does not exist, or no longer ([sections 9.5](#95-send-an-envelope) and [9.6](#96-receive-envelopes)), or the post office holds no directory ([section 15.6](#156-confirmations)). |
 | `conflict` | 409: an upload part at another offset than the one the post office holds, or while another request writes the upload (then with `Retry-After`). Also a record version that does not follow the current one. An envelope is never answered 409 `conflict`: a reused envelope id is a retry or another recipient's envelope ([section 8.2](#82-storing-an-envelope)). |
 | `bad-request` | 400: the request arrived and is malformed. Do not send it again as it is, except a letter, whose tries are counted ([section 8.4](#84-returns)). |
 | `internal` | 500: the post office failed at something of its own. The request may have been carried out: send the same bytes again with backoff. |
@@ -1988,7 +1988,7 @@ A notice appears in the name of the app, so the gateway, which the publisher of 
 
 In every other case, of a post office outside the directory, above the bounds, or for an app without the texts, the signal is an ordinary empty push. The answer to the post office does not say which it was.
 
-The gateway goes by the newest directory it accepted under the rules of [section 15.3](#153-serving-fetching-and-keeping), with the directory keys its operator gave it. It asks for a newer one more often than an app does, about once an hour in the reference gateway, so that a post office taken off the list soon loses its notices. A directory counts until a newer one replaces it, also after it expired and while it cannot be fetched: nobody may miss the warning that someone takes their address because a signature is late. A gateway without a directory shows no notices.
+The gateway goes by the newest directory it accepted under the rules of [section 15.3](#153-serving-fetching-and-keeping), with the directory keys its operator gave it. It asks for a newer one more often than an app does, about once an hour in the reference gateway, so that a post office taken off the list soon loses its notices. A directory counts until a newer one replaces it, also when nobody confirmed it lately and while it cannot be fetched: nobody may miss the warning that someone takes their address because a signature is late. A gateway without a directory shows no notices.
 
 A gateway or a post office of an earlier version ignores the field, and the push is an ordinary one.
 
@@ -2688,9 +2688,10 @@ The directory lists the post offices that apps offer when someone registers an a
 directory = {
   "v": "0.1",
   "issued": uint,                     ; Unix time
-  "valid_until": uint,                ; Unix time, after issued and at most 30 days after it
+  "valid_until": uint,                ; Unix time, after issued and at most 400 days after it
   "offices": [+ directory-office],    ; at most 512
-  "witnesses": [* directory-witness], ; at most 256
+  "witnesses": [+ directory-witness], ; at most 256
+  "confirmed_by": [+ tstr],           ; domains from "witnesses" whose post offices confirm the directory (15.6); at most 8
   "sigs": [+ directory-signature]     ; at most 8, section 15.2
 }
 
@@ -2717,7 +2718,7 @@ A client refuses a directory that breaks any of these rules:
 - It is deterministic CBOR ([section 3.2](#32-encoding)) without tags, of at most 1 MiB.
 - Domains are lowercase, in A-label form. No domain belongs to two offices, no two offices have the same `domain_key_fingerprint`, and no two witnesses have the same domain or the same key.
 - `country` is two capital letters A to Z. `operator` is 1 to 128 bytes, without control characters or space around it. `privacy_policy` and `limits` are `https` URLs of at most 512 bytes. Every abuse contact is an address in its normal form ([section 4](#4-addresses)), and the office lists `abuse@` of each of its domains.
-- An office lists each of its witnesses once, and each is in `witnesses`.
+- An office lists each of its witnesses once, and each is in `witnesses`. So is each domain in `confirmed_by`, which names it once.
 - **No office witnesses itself.** A witness of an office is never the office: its domain is none of the office's domains, and the fingerprint of its key is not the office's `domain_key_fingerprint`. A witness that is a listed post office, by domain or by key, is listed under one of that office's domains, with its domain key and its operator.
 
 Fields this version does not know, at any level, are covered by the signatures and otherwise ignored.
@@ -2735,7 +2736,7 @@ directory-signature = {
 signed_bytes = "DearPost-v0.1:directory" || 0x00 || directory without "sigs"
 ```
 
-There are three directory keys, hybrid signing keys ([section 3.1](#31-algorithms)) kept offline, each apart from the others, so that a directory needs two of them and the loss of one stops nothing. Apps ship their public keys. Each key adds one signature to a directory; signatures do not cover each other, so they are added in any order.
+There are three directory keys, hybrid signing keys ([section 3.1](#31-algorithms)) kept offline, each apart from the others, so that a directory needs two of them and the loss of one stops nothing. They sign when the list changes, and at least once a year. That a signed list is still the newest, the post offices say that confirm it (section 15.6): they can neither add a post office to it nor change one. Apps ship their public keys. Each key adds one signature to a directory; signatures do not cover each other, so they are added in any order.
 
 The directory without `"sigs"` is the document as received with its `"sigs"` entry taken out and the count of its map one less: a client takes the other entries byte for byte as they came, never an encoding of its own, so that fields it does not know are covered. A directory counts if the signatures of at least 2 different keys the app ships verify. Signatures of other keys, another signature of a key that signed already, and signatures that do not verify are ignored.
 
@@ -2743,21 +2744,38 @@ A directory key is replaced through app updates: the maintainers sign with a new
 
 ### 15.3. Serving, fetching and keeping
 
-The maintainers publish the signed directory at `https://dearpost.org/directory/v0.1.cbor`, with `Content-Type: application/cbor`. Its authenticity comes only from its signatures, so any mirror may serve it too. They sign a new directory at least every 14 days, with `valid_until` 30 days after `issued`, and at once after any change of the list.
+`GET https://dearpost.org/v0/directory`, with no signature, answers with the newest signed directory and its confirmations, with `Content-Type: application/cbor` and an `ETag`:
 
-Apps ship the latest signed directory and the 3 public directory keys. They fetch the directory at most once a day, with a conditional GET (`If-None-Match`, `If-Modified-Since`), and before they show the registration list if they last checked it more than a day ago; a fetch that failed is tried again later (the reference client: an hour later in the background, a minute later before the registration list). A push gateway goes by the same rules, but asks about once an hour ([section 11.5](#115-gateway-api)). A client accepts a directory only if:
+```
+confirmed-directory = {
+  "directory": bstr,                  ; the directory, as it was signed
+  "confirmations": [* any]            ; each a directory-confirmation (15.6); at most 16
+}
+```
+
+The answer is deterministic CBOR like the directory. Its authenticity comes only from the signatures in it, so any mirror may serve it too. The maintainers sign a new directory after any change of the list, and a new one before the old one has 60 days left.
+
+Apps ship the latest directory with its confirmations, in the same form, and the 3 public directory keys. They fetch the directory at most once a day, with a conditional GET (`If-None-Match`, `If-Modified-Since`), and before they show the registration list if they last checked it more than a day ago; a fetch that failed is tried again later (the reference client: an hour later in the background, a minute later before the registration list). A push gateway goes by the same rules, but asks about once an hour ([section 11.5](#115-gateway-api)). A client accepts a directory only if:
 
 1. it is a document of [section 15.1](#151-document) of a version it knows (`"v": "0.1"`);
 2. the signatures of at least 2 different directory keys it ships verify (section 15.2);
 3. `issued` is not more than 5 minutes after the client's clock;
-4. `valid_until` is not more than 30 days after `issued`, and later than the client's clock;
-5. `issued` is later than that of the directory it holds. A client never goes back to an older directory.
+4. `valid_until` is later than the client's clock;
+5. it is newer than what the client holds: `issued` is later than that of the directory it holds, or it is the same directory, with the same `signed_bytes`, and its confirmations make it fresh for longer (below). A client never goes back to an older directory.
 
-Otherwise it keeps the one it holds. The copy shipped in the app is checked for 1 and 2 only, and the client keeps the newer of it and the one it stored.
+Otherwise it keeps what it holds. The copy shipped in the app is checked for 1 and 2 only, and the client keeps the newer of it and the one it stored. A newer directory replaces an older one also when nobody has confirmed it.
 
-**Expiry.** An app offers the registration list only from a directory that has not expired. Without one, and without network, it says calmly that the list could not be loaded, and still lets the person enter another domain. Offering a post office that a newer directory dropped to someone new is the one harm expiry prevents.
+**Freshness.** A directory counts as the newest until
 
-**Requirements never relax.** What key transparency requires of a listed post office, its domain key fingerprint and the quorum of its witnesses, comes from the newest directory the client verified, and keeps applying after that directory expired, until a newer verified directory replaces it. It is never relaxed because a directory expired or a fetch failed. A post office that a newer directory no longer lists falls back to the rules for other post offices ([section 5.1](#51-finding-a-post-office)), with the domain key the client already remembers; one that a newer directory lists is held to its entry from then on.
+```
+fresh_until = min(valid_until, max(issued, confirmed) + 30 days)
+```
+
+where `confirmed` is the time by which a strict majority of its confirmers, `floor(n / 2) + 1` of the `n` in `confirmed_by`, had confirmed it: of the newest valid confirmation of each of them, in order from the newest, the time of the one that makes the majority. With fewer, only `issued` counts. So a directory that was just signed needs no confirmation for 30 days, and one of two confirmers may be away for more than three weeks before anybody notices.
+
+An app offers the registration list only from a directory whose `fresh_until` is later than its clock. Without one, and without network, it says calmly that the list could not be loaded, and still lets the person enter another domain. Offering a post office that a newer directory dropped to someone new is the one harm this prevents.
+
+**Requirements never relax.** What key transparency requires of a listed post office, its domain key fingerprint and the quorum of its witnesses, comes from the newest directory the client verified, and keeps applying after `fresh_until` and `valid_until`, until a newer verified directory replaces it. It is never relaxed because nobody confirmed a directory or a fetch failed. A post office that a newer directory no longer lists falls back to the rules for other post offices ([section 5.1](#51-finding-a-post-office)), with the domain key the client already remembers; one that a newer directory lists is held to its entry from then on.
 
 ### 15.4. Witnesses
 
@@ -2774,6 +2792,33 @@ A post office can be listed if it passes the protocol conformance suite `dearpos
 The maintainers read the reports of the witnesses of every listed post office (`GET /v0/kt/witness/{log}`, [section 16.9](#169-witnesses)). A post office whose log withholds updates, restarts while stalled or leaves evidence of misbehaviour is delisted. They act only on evidence that verifies by itself, or on a stall, or a restart during one, reported by a strict majority of the witnesses the directory lists for the office: one witness alone cannot have a post office delisted. A post office that stops meeting the conditions above is delisted too.
 
 Apps no longer offer a delisted post office at registration, and the push gateway no longer shows its notices. Its people keep their addresses, their letters go on as before, and their apps are still woken.
+
+### 15.6. Confirmations
+
+The directory keys are offline, so they cannot say every week that a directory is still the newest. The post offices it names in `"confirmed_by"` do, with their domain keys:
+
+```
+directory-confirmation = {
+  "v": "0.1",
+  "directory": bstr .size 32,         ; SHA-256(signed_bytes) of the directory (15.2)
+  "time": uint,                       ; Unix time
+  "key": bstr .size 32,               ; fingerprint of the domain key that signed
+  "sig": hybrid-signature             ; object type "directory-confirmation"
+}
+```
+
+A confirmation says that the post office knows of no newer directory. A client counts it if it is of the directory it came with, `key` is the fingerprint of the key that directory lists for one of its confirmers, its signature verifies under that key, and `time` is not more than 5 minutes after the client's clock. Of two confirmations by one confirmer the newest counts. The client ignores everything else in the list, also what it cannot read, as if it were missing.
+
+A post office that confirms the directory:
+
+- gets each new directory from the maintainers, or from another confirmer, and checks it by the rules of section 15.3 with the public directory keys its operator gave it. It never goes back to an older one, also not after a restart;
+- confirms the newest directory it holds if that names it in `"confirmed_by"`, with its current domain key, and until `valid_until`. It signs a new confirmation at the beginning of every period of 7 days since the Unix epoch, and at once when a new directory names it. So the confirmers sign at about the same time, and an app that asks in between is answered that nothing changed;
+- asks the other confirmers about once an hour for their `GET /v0/directory`, keeps their newest confirmations of the directory it holds, and takes over a newer directory it finds there;
+- answers `GET /v0/directory` with its directory and the confirmations it has. A post office without a directory answers 404 `not-found`.
+
+A confirmer that changes its domain key counts again once a new directory lists the new key.
+
+**What this guards against.** Whoever breaks into a confirmer, or into dearpost.org, can add no post office and change none: every list carries two signatures of keys that are on no server. They can hold a newer list back. New people are then offered the older one for as long as a majority of its confirmers confirms it, so to hide that a post office was taken off the list takes the keys of a majority. Without them the older list is no longer offered after at most 30 days. Two confirmers are the least a directory SHOULD name, on servers of their own.
 
 ## 16. Key transparency
 
@@ -3340,7 +3385,7 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
 
 ## 17. Versioning and conformance
 
-- Objects that are signed or sealed and outlive a request carry `"v"`: device certificates, descriptors, letters, envelopes, old email, address settings, acceptances, tree heads and the directory. An address record has none of its own, only those of its certificates, and the bodies of requests and answers go by the API path, which carries the major version (`/v0/`).
+- Objects that are signed or sealed and outlive a request carry `"v"`: device certificates, descriptors, letters, envelopes, old email, address settings, acceptances, tree heads, the directory and its confirmations. An address record has none of its own, only those of its certificates, and the bodies of requests and answers go by the API path, which carries the major version (`/v0/`).
 - A later version adds optional fields to an object without a new `"v"`. A change that a reader of an older version would get wrong brings a new `"v"`, and a reader refuses an object whose `"v"` it does not know. Fields a reader does not know are handled as [section 3.2](#32-encoding) says; by object:
 
   | Object | What covers the fields | Kept and passed on as received by |
@@ -3357,7 +3402,8 @@ Integrity rests on SHA-256 and on hybrid signatures and remains secure against q
   | Push gateway descriptor | the gateway key's signature | post offices that keep it |
   | Tree head | its chain ([16.5](#165-epochs-and-heads)) | logs, witnesses and clients |
   | Pending binding, signed steps, witness report | the signature of the log, of the witness | clients and maintainers that keep them as evidence |
-  | Directory | the directory keys' signatures ([15.2](#152-signatures)) | apps |
+  | Directory | the directory keys' signatures ([15.2](#152-signatures)) | post offices that confirm it, apps |
+  | Directory confirmation | the domain key's signature ([15.6](#156-confirmations)) | post offices that confirm the directory, apps |
 
   Checkpoints, cosignatures, seen heads, request signatures and the signature of a domain key change cover values built from named fields, not an encoding of their own, so a field a reader does not know next to them changes nothing and is ignored. Envelopes and the `meta` of deliveries have rules of their own ([sections 9.5](#95-send-an-envelope) and [10.2](#102-deliver-an-envelope)). In the bodies of requests and answers, fields the reader does not know are ignored.
 - Before 1.0 any version may break compatibility.

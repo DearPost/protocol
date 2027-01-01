@@ -2,7 +2,7 @@
 
 This folder is the source of the post office directory. This page tells the operator of a post office how to apply to be listed, and the maintainers how to sign the directory.
 
-DearPost apps offer the post offices of this directory when someone registers an address, and hold each listed post office to what the directory says about its keys ([PROTOCOL.md, section 15](../PROTOCOL.md#15-post-office-directory)). The maintainers build the directory from this folder, sign it with their keys and publish it at `https://dearpost.org/directory/v0.1.cbor`.
+DearPost apps offer the post offices of this directory when someone registers an address, and hold each listed post office to what the directory says about its keys ([PROTOCOL.md, section 15](../PROTOCOL.md#15-post-office-directory)). The maintainers build the directory from this folder and sign it with their keys. The post office of dearpost.org answers with it, and with the confirmations of the post offices that vouch for it being the newest, at `https://dearpost.org/v0/directory`.
 
 Being listed allows two things, and nothing else needs it:
 
@@ -66,6 +66,8 @@ One file for each witness that is not listed yet, `witnesses/<domain>.json`:
 
 The name is the domain the witness cosigns under: the reference post office cosigns under its first domain. The key is the domain key of that domain's descriptor: `dearpost-directory domain-key witness.example.com` prints it. A witness that is itself a listed post office has its domain key and operator here too. No two witnesses share a key.
 
+The maintainers add `"confirms": true` to the witnesses whose post offices confirm the directory ([section 15.6](../PROTOCOL.md#156-confirmations)). You need not apply for it.
+
 ## How to apply
 
 1. Fork the protocol repository and add your files.
@@ -84,7 +86,7 @@ The maintainers check the request, run the conformance suite against your post o
 
 ## Staying listed
 
-The maintainers sign a new directory at least every 14 days and after every change of this folder. Tell us before you change your domain key: apps accept a new key at once only if your old key signed it ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)), and a witness's cosignatures under a new key count only once the directory lists that key. The push gateway shows your notices under the new key only from then on, too.
+The maintainers sign a new directory after every change of this folder, and at least once a year. Tell us before you change your domain key: apps accept a new key at once only if your old key signed it ([section 5.1](../PROTOCOL.md#51-finding-a-post-office)), and a witness's cosignatures under a new key count only once the directory lists that key. The push gateway shows your notices under the new key only from then on, too.
 
 The maintainers read the reports of every listed post office's witnesses. A post office whose log withholds updates, restarts while stalled, or leaves evidence of misbehaviour is delisted. The maintainers act on evidence that verifies by itself, or on a stall reported by a majority of the post office's listed witnesses. One witness alone cannot have a post office delisted.
 
@@ -110,18 +112,26 @@ It cannot show what an operator does inside: whether they log who writes to whom
 
 ### Signing
 
+Three directory keys are kept offline, each apart from the others, and every directory carries the signatures of at least two. The apps ship the three public keys, which are in `keys.txt` here. A new directory is signed:
+
+- after every change of this folder;
+- before the last one has 60 days left. A directory is valid for a year.
+
 ```bash
 go run ./cmd/dearpost-directory keygen -out <seed file> >> <keys file>  # once per key, offline
 go run ./cmd/dearpost-directory build ../directory -out directory.cbor
 go run ./cmd/dearpost-directory show directory.cbor
 go run ./cmd/dearpost-directory sign -key <seed file> directory.cbor -out directory.cbor
-go run ./cmd/dearpost-directory verify -keys <keys file> directory.cbor
+go run ./cmd/dearpost-directory verify -keys ../directory/keys.txt directory.cbor
 ```
 
-The three keys are kept offline, each apart from the others, and every directory carries the signatures of at least two. `keygen` writes the 64-byte seed to a new file readable by its owner only and prints only the public key line and its fingerprint. The apps ship the three public keys.
+`keygen` writes the 64-byte seed to a new file readable by its owner only and prints only the public key line and its fingerprint.
 
-The signed directory is `v0.1.cbor` in this folder, the file `https://dearpost.org/directory/v0.1.cbor` serves. The three public keys are in `keys.txt`, so anyone can check it:
+The signed directory is `directory.cbor` in this folder. Nothing signs it every week. The post offices marked `"confirms": true` say that it is still the newest, with their domain keys ([section 15.6](../PROTOCOL.md#156-confirmations)): each confirms it once a week, and the apps offer its list for 30 days after a majority of them did. To publish a new one, give it to one of these post offices (`postoffice -directory <file>`, [deployment](https://github.com/DearPost/postoffice/blob/main/docs/deploy.md)); the others take it over within about an hour.
+
+Anyone can check what is published, and who confirmed it when:
 
 ```bash
-go run ./cmd/dearpost-directory verify -keys ../directory/keys.txt ../directory/v0.1.cbor
+curl -fsS https://dearpost.org/v0/directory -o published.cbor
+go run ./cmd/dearpost-directory verify -keys ../directory/keys.txt published.cbor
 ```

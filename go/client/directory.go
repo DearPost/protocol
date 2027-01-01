@@ -18,8 +18,8 @@ import (
 
 // How often a client asks for the directory (PROTOCOL.md, section 15.3).
 const (
-	// DirectoryCheckEvery is how long a copy that the server confirmed
-	// serves before the client asks again: at most once a day.
+	// DirectoryCheckEvery is how long a copy serves after the server
+	// answered before the client asks again: at most once a day.
 	DirectoryCheckEvery = 24 * time.Hour
 	// DirectoryRetry is how long a client waits after a failed fetch
 	// before it tries again in the background; before the registration
@@ -87,21 +87,22 @@ type DirectoryKeeper struct {
 	HTTP *http.Client
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
-	// Every is how long a copy that the server confirmed serves before the
-	// keeper asks again; zero means DirectoryCheckEvery, as apps do. A push
+	// Every is how long a copy that the server answered with serves before
+	// the keeper asks again; zero means DirectoryCheckEvery, as apps do. A push
 	// gateway asks more often (section 11.5).
 	Every time.Duration
 
 	mu     sync.Mutex
 	st     DirectoryState
-	cur    *dearpost.Directory
+	cur    *dearpost.ConfirmedDirectory
 	view   kt.Directory
 	failed time.Time // the last fetch that failed, in memory
 }
 
 // DirectoryState is what a DirectoryKeeper keeps across restarts.
 type DirectoryState struct {
-	// Copy is the newest directory the keeper verified, as received.
+	// Copy is the newest directory the keeper verified, with its
+	// confirmations, as received.
 	Copy         []byte `cbor:"copy,omitempty"`
 	ETag         string `cbor:"etag,omitempty"`
 	LastModified string `cbor:"last_modified,omitempty"`
@@ -118,19 +119,19 @@ func (k *DirectoryKeeper) now() time.Time {
 }
 
 // Load starts the keeper from the state it kept and the copy shipped in
-// the app, either of which may be empty. It keeps the newer of the two
-// whose signatures verify, expired or not: an expired copy still sets what
+// the app, both as dearpost.DirectoryURL answers and either of which may be
+// empty. It keeps the newer of the two whose signatures verify, expired or not: an expired copy still sets what
 // key transparency requires, and a fetch replaces it. It returns an error
 // only if neither verifies, and the keeper then holds none.
 func (k *DirectoryKeeper) Load(st DirectoryState, shipped []byte) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	var errs []error
-	verify := func(data []byte) *dearpost.Directory {
+	verify := func(data []byte) *dearpost.ConfirmedDirectory {
 		if len(data) == 0 {
 			return nil
 		}
-		d, err := dearpost.ParseDirectory(data)
+		d, err := dearpost.ParseConfirmedDirectory(data)
 		if err == nil {
 			err = d.VerifySignatures(k.Keys)
 		}
@@ -141,10 +142,10 @@ func (k *DirectoryKeeper) Load(st DirectoryState, shipped []byte) error {
 		return d
 	}
 	kept, inApp := verify(st.Copy), verify(shipped)
-	switch {
-	case kept != nil && (inApp == nil || kept.Issued >= inApp.Issued):
+	switch newer := dearpost.NewerDirectory(kept, inApp, k.now()); {
+	case newer != nil && newer == kept:
 		k.set(kept, st)
-	case inApp != nil:
+	case newer != nil:
 		// The app brought a newer copy: what the server said of the
 		// one kept says nothing about it.
 		k.set(inApp, DirectoryState{Copy: shipped, Checked: st.Checked})
@@ -158,9 +159,9 @@ func (k *DirectoryKeeper) Load(st DirectoryState, shipped []byte) error {
 	return nil
 }
 
-func (k *DirectoryKeeper) set(d *dearpost.Directory, st DirectoryState) {
-	st.Copy = d.Bytes()
-	k.cur, k.view, k.st = d, kt.DirectoryOf(d), st
+func (k *DirectoryKeeper) set(d *dearpost.ConfirmedDirectory, st DirectoryState) {
+	st.Copy = d.Answer()
+	k.cur, k.view, k.st = d, kt.DirectoryOf(d.Directory), st
 }
 
 // State returns what the keeper keeps, to store after a Refresh.
@@ -174,7 +175,7 @@ func (k *DirectoryKeeper) State() DirectoryState {
 
 // Current returns the newest directory the keeper verified, expired or
 // not, or nil.
-func (k *DirectoryKeeper) Current() *dearpost.Directory {
+func (k *DirectoryKeeper) Current() *dearpost.ConfirmedDirectory {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.cur
@@ -195,7 +196,7 @@ func (k *DirectoryKeeper) Office(domain string) (kt.DirectoryOffice, bool) {
 // Registration returns the post offices to offer at registration, from a
 // copy that has not expired, or ErrNoDirectory. Offering a post office that
 // a newer directory dropped to someone new is the one harm expiry prevents.
-func (k *DirectoryKeeper) Registration() (*dearpost.Directory, error) {
+func (k *DirectoryKeeper) Registration() (*dearpost.ConfirmedDirectory, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.cur == nil || k.cur.Expired(k.now()) {
@@ -248,7 +249,7 @@ func (k *DirectoryKeeper) refresh(ctx context.Context, retry time.Duration) erro
 }
 
 // fetch asks for the directory once and keeps a copy that is newer.
-func (k *DirectoryKeeper) fetch(ctx context.Context, st DirectoryState, cur *dearpost.Directory, now time.Time) error {
+func (k *DirectoryKeeper) fetch(ctx context.Context, st DirectoryState, cur *dearpost.ConfirmedDirectory, now time.Time) error {
 	u := k.URL
 	if u == "" {
 		u = dearpost.DirectoryURL
@@ -285,7 +286,7 @@ func (k *DirectoryKeeper) fetch(ctx context.Context, st DirectoryState, cur *dea
 	default:
 		return fmt.Errorf("dearpost: directory: HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, dearpost.MaxDirectorySize+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, dearpost.MaxConfirmedDirectorySize+1))
 	if err != nil {
 		return err
 	}
@@ -300,7 +301,7 @@ func (k *DirectoryKeeper) fetch(ctx context.Context, st DirectoryState, cur *dea
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.cur != nil && k.cur.Issued >= d.Issued {
+	if dearpost.NewerDirectory(k.cur, d, now) != d {
 		return nil // another fetch kept a copy as new meanwhile
 	}
 	k.set(d, DirectoryState{ETag: resp.Header.Get("ETag"), LastModified: resp.Header.Get("Last-Modified"), Checked: uint64(now.Unix())})
@@ -308,7 +309,7 @@ func (k *DirectoryKeeper) fetch(ctx context.Context, st DirectoryState, cur *dea
 }
 
 // checked records that the server answered without a newer copy than cur.
-func (k *DirectoryKeeper) checked(cur *dearpost.Directory, now time.Time) error {
+func (k *DirectoryKeeper) checked(cur *dearpost.ConfirmedDirectory, now time.Time) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.cur == cur {

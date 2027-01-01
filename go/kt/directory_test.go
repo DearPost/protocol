@@ -44,6 +44,7 @@ func TestDirectoryOf(t *testing.T) {
 			{Domain: "w1.org", Operator: "One", Key: w1.Public()},
 			{Domain: "w2.org", Operator: "Two", Key: w2.Public()},
 		},
+		ConfirmedBy: []string{"w1.org"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +54,10 @@ func TestDirectoryOf(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dir, err := dearpost.AcceptDirectory(data, shipped, f.now, nil)
+	dir, err := dearpost.ParseDirectory(data)
+	if err == nil {
+		err = dir.VerifySignatures(shipped)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

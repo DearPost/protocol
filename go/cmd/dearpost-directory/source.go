@@ -37,6 +37,9 @@ type sourceWitness struct {
 	Domain   string `json:"domain"`
 	Operator string `json:"operator"`
 	Key      string `json:"key"` // base64url of the CBOR hybrid public key
+	// Confirms says that this post office confirms the directory (section
+	// 15.6).
+	Confirms bool   `json:"confirms,omitempty"`
 	Note     string `json:"note,omitempty"`
 }
 
@@ -59,6 +62,9 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 			return err
 		}
 		d.Witnesses = append(d.Witnesses, dearpost.DirectoryWitness{Domain: s.Domain, Operator: s.Operator, Key: k})
+		if s.Confirms {
+			d.ConfirmedBy = append(d.ConfirmedBy, s.Domain)
+		}
 		return nil
 	})
 	if err != nil {
@@ -90,6 +96,7 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 	// domain, so that no office is first by its place in the list.
 	slices.SortFunc(d.Offices, func(a, b dearpost.DirectoryOffice) int { return strings.Compare(a.Domains[0], b.Domains[0]) })
 	slices.SortFunc(d.Witnesses, func(a, b dearpost.DirectoryWitness) int { return strings.Compare(a.Domain, b.Domain) })
+	slices.Sort(d.ConfirmedBy)
 	// Check the rules with times that pass them.
 	check := d
 	check.Issued, check.ValidUntil = 1, 2
@@ -104,6 +111,9 @@ func loadSource(dir string) (dearpost.Directory, []string, error) {
 		if len(o.Witnesses) < 3 {
 			warnings = append(warnings, fmt.Sprintf("%s: %d witnesses; with fewer than 3, one witness that is away stops clients from accepting its new heads", o.Domains[0], len(o.Witnesses)))
 		}
+	}
+	if len(d.ConfirmedBy) == 1 {
+		warnings = append(warnings, "one confirmer: with its server alone somebody could hide from new people that a post office was taken off the list")
 	}
 	for _, w := range d.Witnesses {
 		if !used[w.Domain] {

@@ -88,7 +88,7 @@ func (w *world) office(primary string, fields map[string]any) {
 }
 
 func (w *world) witness(domain, operator string, key dearpost.HybridPublicKey) {
-	w.write(filepath.Join("witnesses", domain+".json"), map[string]any{"domain": domain, "operator": operator, "key": dearpost.B64(dearpost.MustMarshal(key))})
+	w.write(filepath.Join("witnesses", domain+".json"), map[string]any{"domain": domain, "operator": operator, "key": dearpost.B64(dearpost.MustMarshal(key)), "confirms": w.offices[domain] != nil})
 }
 
 func (w *world) write(name string, v any) {
@@ -195,12 +195,56 @@ func TestBuildSignVerify(t *testing.T) {
 	if w.run("verify", "-keys", keys, w.path("dir2.cbor")) != 1 || !strings.Contains(w.out.String(), "expired") {
 		t.Fatalf("expired directory verified: %s", w.out.String())
 	}
-	if w.run("build", w.src, "-out", w.path("x.cbor"), "-days", "31") != 2 {
-		t.Fatal("valid for 31 days")
+	if w.run("build", w.src, "-out", w.path("x.cbor"), "-days", "401") != 2 {
+		t.Fatal("valid for 401 days")
 	}
 	os.WriteFile(w.path("bad.seed"), make([]byte, 32), 0o600)
 	if w.run("sign", "-key", w.path("bad.seed"), w.path("dir.cbor"), "-out", w.path("x.cbor")) != 1 {
 		t.Fatal("signed with a short seed")
+	}
+}
+
+// verify and show read a directory with the confirmations of its post
+// offices too, and say until when apps offer its list.
+func TestVerifyConfirmed(t *testing.T) {
+	w := newWorld(t)
+	var lines []string
+	for _, n := range []string{"k1", "k2"} {
+		lines = append(lines, strings.TrimSpace(w.must("keygen", "-out", w.path(n+".seed"))))
+	}
+	os.WriteFile(w.path("keys"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	w.must("build", w.src, "-out", w.path("d.cbor"))
+	for _, n := range []string{"k1", "k2"} {
+		w.must("sign", "-key", w.path(n+".seed"), w.path("d.cbor"), "-out", w.path("d.cbor"))
+	}
+	data, _ := os.ReadFile(w.path("d.cbor"))
+	d, err := dearpost.ParseDirectory(data)
+	if err != nil || strings.Join(d.ConfirmedBy, " ") != "a.test b.test" || d.ValidUntil != d.Issued+365*86400 {
+		t.Fatalf("built %v %+v", err, d)
+	}
+	w.now = w.now.Add(40 * 24 * time.Hour)
+	if out := w.must("verify", "-keys", w.path("keys"), w.path("d.cbor")); !strings.Contains(out, "no list from it until it is confirmed") {
+		t.Fatalf("40 days old, not confirmed:\n%s", out)
+	}
+	var cs []dearpost.DirectoryConfirmation
+	for _, o := range []string{"a.test", "b.test"} {
+		c, err := dearpost.ConfirmDirectory(d, w.offices[o], w.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs = append(cs, c)
+	}
+	confirmed, err := d.WithConfirmations(cs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(w.path("answer.cbor"), confirmed.Answer(), 0o644)
+	for _, out := range []string{w.must("verify", "-keys", w.path("keys"), w.path("answer.cbor")), w.must("show", w.path("answer.cbor"))} {
+		for _, s := range []string{"confirmed by a.test on ", "confirmed by b.test on ", "apps offer its list until then"} {
+			if !strings.Contains(out, s) {
+				t.Fatalf("no %q in:\n%s", s, out)
+			}
+		}
 	}
 }
 
