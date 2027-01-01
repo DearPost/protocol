@@ -2,6 +2,7 @@ package dearpost
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -107,9 +108,16 @@ func ConfirmDirectory(d *Directory, key *SigningKey, now time.Time) (DirectoryCo
 
 // DueConfirmation reports whether a post office that confirmed the newest
 // directory it holds at last, in Unix time, signs a new confirmation now.
+// One from the future, signed while its clock was wrong, counts as none.
 func DueConfirmation(last uint64, now time.Time) bool {
-	every := int64(DirectoryConfirmEvery / time.Second)
-	return now.Unix()/every > int64(last)/every
+	every := uint64(DirectoryConfirmEvery / time.Second)
+	return last > latestTime(now) || uint64(max(now.Unix(), 0))/every > last/every
+}
+
+// latestTime is the latest time a confirmation counts with: clocks may
+// differ by MaxClockSkew.
+func latestTime(now time.Time) uint64 {
+	return uint64(max(now.Unix(), 0)) + uint64(MaxClockSkew/time.Second)
 }
 
 // Digest identifies the directory in its confirmations: the SHA-256 of the
@@ -141,8 +149,8 @@ func (d *Directory) confirms(c DirectoryConfirmation, digest []byte) bool {
 // it, as DirectoryURL answers. Get one from ParseConfirmedDirectory.
 type ConfirmedDirectory struct {
 	*Directory
-	// Confirmations are those that verify, the newest of each confirmer,
-	// in the order of their keys.
+	// Confirmations are those that verify, in the order of their keys, the
+	// newest of each first.
 	Confirmations []DirectoryConfirmation
 
 	answer []byte
@@ -188,22 +196,33 @@ func ParseConfirmedDirectory(data []byte) (*ConfirmedDirectory, error) {
 }
 
 // Confirmed returns, of the confirmations given, those that verify for
-// this directory, the newest of each confirmer, in the order of their keys.
+// this directory, each once, in the order of their keys, the newest of each
+// first.
 func (d *Directory) Confirmed(cs ...DirectoryConfirmation) []DirectoryConfirmation {
 	digest := d.Digest()
 	var out []DirectoryConfirmation
 	for _, c := range cs {
-		i := slices.IndexFunc(out, func(o DirectoryConfirmation) bool { return bytes.Equal(o.Key, c.Key) })
-		if i >= 0 && out[i].Time >= c.Time || !d.confirms(c, digest) {
-			continue
-		}
-		if i >= 0 {
-			out[i] = c
-		} else {
+		same := func(o DirectoryConfirmation) bool { return bytes.Equal(o.Key, c.Key) && o.Time == c.Time }
+		if !slices.ContainsFunc(out, same) && d.confirms(c, digest) {
 			out = append(out, c)
 		}
 	}
-	slices.SortFunc(out, func(a, b DirectoryConfirmation) int { return bytes.Compare(a.Key, b.Key) })
+	slices.SortFunc(out, func(a, b DirectoryConfirmation) int {
+		return cmp.Or(bytes.Compare(a.Key, b.Key), cmp.Compare(b.Time, a.Time))
+	})
+	return out
+}
+
+// NewestConfirmations returns, of confirmations in the order of Confirmed, the newest of
+// each confirmer that counts now: one from the future, beyond the clock
+// skew, does not.
+func NewestConfirmations(cs []DirectoryConfirmation, now time.Time) []DirectoryConfirmation {
+	var out []DirectoryConfirmation
+	for _, c := range cs {
+		if c.Time <= latestTime(now) && (len(out) == 0 || !bytes.Equal(out[len(out)-1].Key, c.Key)) {
+			out = append(out, c)
+		}
+	}
 	return out
 }
 
@@ -231,15 +250,11 @@ func (c *ConfirmedDirectory) Answer() []byte { return bytes.Clone(c.answer) }
 // FreshUntil returns the Unix time until which the directory counts as the
 // newest: 30 days after it was issued or, if later, after the time by
 // which a strict majority of its confirmers had confirmed it, and never
-// past valid_until. A confirmation from the future, beyond the clock skew,
-// does not count yet.
+// past valid_until. See NewestConfirmations for which confirmations count.
 func (c *ConfirmedDirectory) FreshUntil(now time.Time) uint64 {
-	latest := uint64(max(now.Unix(), 0)) + uint64(MaxClockSkew/time.Second)
 	var times []uint64
-	for _, x := range c.Confirmations {
-		if x.Time <= latest {
-			times = append(times, x.Time)
-		}
+	for _, x := range NewestConfirmations(c.Confirmations, now) {
+		times = append(times, x.Time)
 	}
 	slices.Sort(times)
 	from := c.Issued

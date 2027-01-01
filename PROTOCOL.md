@@ -2807,13 +2807,13 @@ directory-confirmation = {
 }
 ```
 
-A confirmation says that the post office knows of no newer directory. A client counts it if it is of the directory it came with, `key` is the fingerprint of the key that directory lists for one of its confirmers, its signature verifies under that key, and `time` is not more than 5 minutes after the client's clock. Of two confirmations by one confirmer the newest counts. The client ignores everything else in the list, also what it cannot read, as if it were missing.
+A confirmation says that the post office knows of no newer directory. A client counts it if it is of the directory it came with, `key` is the fingerprint of the key that directory lists for one of its confirmers, its signature verifies under that key, and `time` is not more than 5 minutes after the client's clock. Of those of one confirmer only the newest counts that meets all this, so one signed while a clock was wrong does not hide the others. The client ignores everything else in the list, also what it cannot read, as if it were missing.
 
 A post office that confirms the directory:
 
 - gets each new directory from the maintainers, or from another confirmer, and checks it by the rules of section 15.3 with the public directory keys its operator gave it. It never goes back to an older one, also not after a restart;
 - confirms the newest directory it holds if that names it in `"confirmed_by"`, with its current domain key, and until `valid_until`. It signs a new confirmation at the beginning of every period of 7 days since the Unix epoch, and at once when a new directory names it. So the confirmers sign at about the same time, and an app that asks in between is answered that nothing changed;
-- asks the other confirmers about once an hour for their `GET /v0/directory`, keeps their newest confirmations of the directory it holds, and takes over a newer directory it finds there;
+- asks the other confirmers about once an hour for their `GET /v0/directory`, keeps the newest confirmation of each that a client would count now, and takes over a newer directory it finds there;
 - answers `GET /v0/directory` with its directory and the confirmations it has. A post office without a directory answers 404 `not-found`.
 
 A confirmer that changes its domain key counts again once a new directory lists the new key.

@@ -360,6 +360,8 @@ func genDirectory(w io.Writer) {
 		answer(oldDoc, confirm(oldDoc, "a.test", check-day), confirm(data, "b.test", check-day+60)), nil, "")
 	answered("confirmed-in-future", "b.test's confirmation is of 301 seconds after check_time: it does not count yet.",
 		answer(oldDoc, confirm(oldDoc, "a.test", check-day), confirm(oldDoc, "b.test", check+301)), nil, "")
+	answered("confirmed-in-future-and-now", "The same with a confirmation by b.test of a day ago: the newest one that counts is that.",
+		answer(oldDoc, confirm(oldDoc, "a.test", check-day), confirm(oldDoc, "b.test", check+301), confirm(oldDoc, "b.test", check-day)), nil, "")
 	answered("confirmed-five-minutes-ahead", "b.test's confirmation is of 300 seconds after check_time: within the clock skew.",
 		answer(oldDoc, confirm(oldDoc, "a.test", check), confirm(oldDoc, "b.test", check+300)), nil, "")
 	answered("not-a-confirmation", "Next to the two confirmations stands something of a later version: it is ignored.",

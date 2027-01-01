@@ -419,12 +419,13 @@ func TestDirectoryConfirmations(t *testing.T) {
 		cs   []DirectoryConfirmation
 		want time.Duration
 	}{
-		"none":          {nil, 30 * day},
-		"one of three":  {[]DirectoryConfirmation{a}, 30 * day},
-		"one twice":     {[]DirectoryConfirmation{a, a}, 30 * day},
-		"two of three":  {[]DirectoryConfirmation{a, w}, (100 - 9 + 30) * day},
-		"all three":     {[]DirectoryConfirmation{w, b, a}, (100 - 5 + 30) * day},
-		"one in future": {[]DirectoryConfirmation{a, f.confirm(t, d, "b.test", now.Add(MaxClockSkew+time.Second)), w}, (100 - 9 + 30) * day},
+		"none":           {nil, 30 * day},
+		"one of three":   {[]DirectoryConfirmation{a}, 30 * day},
+		"one twice":      {[]DirectoryConfirmation{a, a}, 30 * day},
+		"two of three":   {[]DirectoryConfirmation{a, w}, (100 - 9 + 30) * day},
+		"all three":      {[]DirectoryConfirmation{w, b, a}, (100 - 5 + 30) * day},
+		"future and now": {[]DirectoryConfirmation{a, f.confirm(t, d, "b.test", now.Add(time.Hour)), b}, (100 - 5 + 30) * day},
+		"one in future":  {[]DirectoryConfirmation{a, f.confirm(t, d, "b.test", now.Add(MaxClockSkew+time.Second)), w}, (100 - 9 + 30) * day},
 	} {
 		if got := until(c.cs...); got != c.want {
 			t.Errorf("%s: fresh for %v, want %v", name, got, c.want)
@@ -459,6 +460,15 @@ func TestDirectoryConfirmations(t *testing.T) {
 	}
 	if dm, _ := ParseDirectory(more); len(dm.Confirmed(a, b)) != 2 {
 		t.Fatal("a third signature took the confirmations away")
+	}
+	// A clock that was once wrong does not silence a confirmer.
+	for _, c := range []struct {
+		last time.Time
+		due  bool
+	}{{time.Unix(0, 0), true}, {now, false}, {now.Add(-7 * day), true}, {now.Add(400 * day), true}, {now.Add(time.Minute), false}} {
+		if DueConfirmation(uint64(c.last.Unix()), now) != c.due {
+			t.Errorf("confirmed at %v, due at %v: want %v", c.last, now, c.due)
+		}
 	}
 	// An answer built here reads as the same one, whatever the order.
 	one, err := d.WithConfirmations(b, a, later, w)
