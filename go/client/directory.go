@@ -23,7 +23,8 @@ const (
 	DirectoryCheckEvery = 24 * time.Hour
 	// DirectoryRetry is how long a client waits after a failed fetch
 	// before it tries again in the background; before the registration
-	// list it waits DirectoryRetryNow.
+	// list it waits DirectoryRetryNow, and not at all while it has no
+	// list to offer.
 	DirectoryRetry    = time.Hour
 	DirectoryRetryNow = time.Minute
 )
@@ -215,18 +216,20 @@ func (k *DirectoryKeeper) Registration() (*dearpost.ConfirmedDirectory, error) {
 // checked a day (Every) ago or more, and no fetch failed in the last hour.
 // It returns nil when no fetch is due.
 func (k *DirectoryKeeper) Refresh(ctx context.Context) error {
-	return k.refresh(ctx, DirectoryRetry)
+	return k.refresh(ctx, DirectoryRetry, false)
 }
 
 // RefreshForRegistration fetches the directory before the registration
 // list is shown, if the copy was last checked a day ago or more, and no
 // fetch failed in the last minute. If it fails, the list comes from the
-// copy held while that has not expired.
+// copy held while that has not expired. Once it has, every call fetches:
+// somebody is waiting for the list.
 func (k *DirectoryKeeper) RefreshForRegistration(ctx context.Context) error {
-	return k.refresh(ctx, DirectoryRetryNow)
+	_, err := k.Registration()
+	return k.refresh(ctx, DirectoryRetryNow, err != nil)
 }
 
-func (k *DirectoryKeeper) refresh(ctx context.Context, retry time.Duration) error {
+func (k *DirectoryKeeper) refresh(ctx context.Context, retry time.Duration, always bool) error {
 	now := k.now()
 	k.mu.Lock()
 	st, cur, failed := k.st, k.cur, k.failed
@@ -237,10 +240,10 @@ func (k *DirectoryKeeper) refresh(ctx context.Context, retry time.Duration) erro
 	}
 	// A clock that went back makes a check due rather than none.
 	checked := time.Unix(int64(st.Checked), 0)
-	if st.Checked != 0 && !now.Before(checked) && now.Sub(checked) < every {
+	if !always && st.Checked != 0 && !now.Before(checked) && now.Sub(checked) < every {
 		return nil
 	}
-	if !failed.IsZero() && !now.Before(failed) && now.Sub(failed) < retry {
+	if !always && !failed.IsZero() && !now.Before(failed) && now.Sub(failed) < retry {
 		return nil
 	}
 	err := k.fetch(ctx, st, cur, now)

@@ -330,6 +330,13 @@ func TestDirectoryKeeper(t *testing.T) {
 	if _, err := k.Registration(); !errors.Is(err, ErrNoDirectory) {
 		t.Fatalf("list from an expired copy: %v", err)
 	}
+	// Somebody waits for the list: every try asks, the background does not.
+	n, _ = srv.count()
+	k.RefreshForRegistration(ctx)
+	k.Refresh(ctx)
+	if m, _ := srv.count(); m != n+1 {
+		t.Fatalf("%d requests while there is no list to offer", m-n)
+	}
 	if _, ok := k.Office("a.test"); !ok {
 		t.Fatal("requirements relaxed because the copy expired")
 	}
