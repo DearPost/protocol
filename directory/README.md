@@ -13,7 +13,7 @@ Any post office, listed or not, exchanges letters with every other one and wakes
 
 ## What a post office needs
 
-A post office is listed when it:
+A post office can be listed when it:
 
 1. **Passes the protocol conformance suite**, `dearpost-conformance`, run against it, and the [test vectors](../testvectors/).
 2. **Publishes a privacy policy** at an `https` URL: what it stores, for how long, and whom it answers.
@@ -26,6 +26,10 @@ A post office is listed when it:
    - Witnesses guard against a break-in on your post office, so give their servers credentials of their own (hosting accounts, SSH keys, administrators' machines).
 7. **Registers new addresses**: its descriptor does not say `"registration": "closed"`.
 8. **Wakes the apps through a push gateway**: its descriptor names one ([section 11.3](../PROTOCOL.md#113-gateway-descriptor)), and `dearpost-conformance` warns when it does not. Only the gateway of the DearPost apps, `https://push.dearpost.app`, can wake them; the reference post office uses it by default. Without it people learn of a letter only when they open the app. The gateway knows a listed post office by its `domain_key_fingerprint`, also for the domains it hosts for their owners.
+9. **Keeps to the [design principles](../PROTOCOL.md#1-design-principles)**: it deletes envelopes once they are picked up, keeps no archive of letters, and no record of who sends a letter to whom or from which IP address.
+10. **Has a name of its own**: nobody could take its domains or the name of its operator for DearPost or for a post office of the DearPost project ([Name](../README.md#name)).
+
+The maintainers decide whom to list: the apps offer these post offices to new people in their own name. Meeting the conditions gives no right to be listed, and no post office needs the directory to exchange letters.
 
 ## What to write
 
@@ -95,6 +99,7 @@ A delisted post office loses registration in the apps and, within about an hour,
 - [ ] `dearpost-directory check -online` passes on the branch of the request.
 - [ ] `cd go && go run ./cmd/dearpost-conformance -domain example.org` passes against every domain of the post office, without the warning that it names no push gateway. By default it only reads.
 - [ ] The privacy policy and the limits were read by a person, and they say what [a post office needs](#what-a-post-office-needs).
+- [ ] Its domains and the name of its operator cannot be taken for DearPost.
 - [ ] A letter to `abuse@` of each domain was answered by a person.
 - [ ] The witnesses run on servers of their own, by the applicant's word.
 - [ ] The daily look at listed post offices takes in this one, and its result was read every day of the first two weeks.

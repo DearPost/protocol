@@ -1,4 +1,8 @@
-<!-- Say what this changes and why. Delete the part below if it does not add or change a post office of the directory. -->
+<!-- Say what this changes and why. -->
+
+- [ ] I agree to the [terms for contributions](https://github.com/DearPost/protocol/blob/main/CONTRIBUTING.md#your-change-and-its-licence)
+
+<!-- Delete the part below if this does not add or change a post office of the directory. -->
 
 ## Post office directory
 

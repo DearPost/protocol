@@ -203,6 +203,7 @@ func TestLetterWithUnknownFields(t *testing.T) {
 	certBytes := signFields(t, p.alice.Identity, TypeDeviceCertificate, cert)
 	letter := mustFields(t, Letter{V: Version, Type: LetterTypeLetter, From: "alice@a.test", To: "bob@b.test", Written: 1, Body: "Hello, Bob", Photos: []Photo{}})
 	letter["later_mood"] = MustMarshal("calm")
+	letter["example.org:paper"] = MustMarshal("an extension of somebody else")
 	envelopeID := RandomBytes(EnvelopeIDSize)
 	signed := map[string]cbor.RawMessage{
 		"letter":      MustMarshal(letter),

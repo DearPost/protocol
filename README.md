@@ -80,7 +80,9 @@ In the Go client:
 
 ## Name
 
-The protocol is called DearPost, like the app. Other clients and post offices are welcome and may describe themselves as "compatible with DearPost", but may not name their product DearPost.
+The protocol is called DearPost, like the app. Other clients and post offices are welcome and may describe themselves as "compatible with DearPost", but may not name their product DearPost, or anything that could be mistaken for it ([how to name your work](https://dearpost.org/compatible/)). The license covers what is in this repository, not the name DearPost or its logo.
+
+The DearPost project decides what goes into the protocol. Anyone can propose a change or add an extension ([Contributing](CONTRIBUTING.md)).
 
 ## License
 
